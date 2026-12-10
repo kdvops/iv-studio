@@ -22,7 +22,7 @@ import { contextIrGraph, fromContextIr, writeHarness, writeLocal, writeStoryLoca
 import { cleanSequenceLoras, MAX_REF_PICTURES, QUIET_TAKE, renderOutGraph, retakeGraph, SAVES, SEQUENCE_DEFAULTS, takeGraph, takeKindOf, takeReferences, takeScript, validateSequence } from './sequence.js'
 import { checkSetup, comboOptions, fileBase, markNotUsed, modelFileMap, whyUnreached } from './setup.js'
 import { comfyPlace, installPacks, missingPacks, packsNeedingRuntime, packsOutdated } from './nodepacks.js'
-import { checkUpdates, copySnapshot, MANAGER_PACK, packFolders, readRecord, reenable, restart, undo, update, writeRecord } from './comfyupdate.js'
+import { checkUpdates, copySnapshot, installPackRemote, MANAGER_PACK, packFolders, readRecord, reenable, restart, undo, update, writeRecord } from './comfyupdate.js'
 import { comfyUp, isDesktopLauncher, isLocalUrl } from './comfylauncher.js'
 import { finalFrom, finalGraph, graphProblems, modelsIn, NODES as SEEDANCE_NODES, planSeedance, tiersIn, SEEDANCE, SEEDANCE_HF, seedanceCliParams, seedanceGraph, seedanceMentions, sizeOf, takesFrom, FINAL_FROM_DRAFT } from './seedance.js'
 import { checkSpend, infoFor, priceGraph } from './pricing.js'
@@ -60,9 +60,11 @@ export function shotName(prompt, character) {
   return s.length > 40 ? `${s.slice(0, 40).replace(/\s+\S*$/, '')}…` : s || 'Untitled shot'
 }
 
-// the bundled ffprobe, outside the asar in a packaged app
-const FFPROBE = ffmpegStatic.ffprobePath?.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
-const FFMPEG = ffmpegStatic.ffmpegPath?.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
+// the bundled ffprobe, outside the asar in a packaged app. A headless build (Docker) ships no bundled
+// binaries, so IV_FFPROBE / IV_FFMPEG point at the system ones instead.
+const unwrapAsar = (p) => p?.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
+const FFPROBE = process.env.IV_FFPROBE || unwrapAsar(ffmpegStatic.ffprobePath)
+const FFMPEG = process.env.IV_FFMPEG || unwrapAsar(ffmpegStatic.ffmpegPath)
 
 const DEFAULT_CHARACTERS = [
   { id: 'tess', name: 'Tess Marlow', lora: 'MiniMax H3\\tess\\tess_mmh3-000040.safetensors', strength: 0.8, trigger: 't3ss4', voiceRefmod: 'characters/tess_audio', visualRefmod: 'characters/tess_visual' }
@@ -214,6 +216,9 @@ export class Studio {
     this.comfy.fileMapper = () => this.modelFiles()
     // a video over ComfyUI's 100 MB upload limit goes up as a smaller copy (GitHub #58)
     this.comfy.fitter = (file) => fitForUpload(file, { ffmpeg: FFMPEG, ffprobe: FFPROBE, dir: path.join(dataDir, 'media') })
+    // the app sets this: () => true when Settings → ComfyUI → "Manage its ComfyUI remotely" is on, so a ComfyUI on
+    // the network can also be managed through ComfyUI-Manager (node packs, model downloads) instead of this PC only
+    this.remoteManage = null
     this.outputDir = outputDir || null
     this.progress = new Map() // promptId -> {value, max, node}
     this.live = new Map() // promptId -> the latest live preview step { image (data URL), step, total, take, at }
@@ -401,6 +406,10 @@ export class Studio {
     const linux = !['nt', 'win32'].includes(os)
     const { packs, place } = await this.packsToInstall(info, { folder, linux })
     if (!packs.length) return { results: [], restart: false }
+    if (!place) {
+      // a ComfyUI on the network (remote manage on): ComfyUI-Manager there installs each pack by git URL
+      return await this.installPacksRemote(packs.map((p) => ({ pack: p, label: p.label, dir: p.dir })), onProgress)
+    }
     const results = await installPacks(packs, { ...place, resourcesDir: this.resourcesDir, onProgress })
     return { customNodes: place.customNodes, python: place.python, results, restart: results.some((r) => r.status === 'installed' || (r.status === 'skipped' && !r.runtime)) }
   }
@@ -410,6 +419,9 @@ export class Studio {
   // Python (null when they can't be found and nothing is missing).
   async packsToInstall(info, { folder = null, linux = false } = {}) {
     const why = new Map(missingPacks(this.manifest, info, { linux }).map((p) => [p, 'missing']))
+    // a ComfyUI on the network (remote manage on): its folders aren't this PC's to inspect, so only what's missing
+    // counts — ComfyUI-Manager there installs those by git URL; place stays null so callers branch on it
+    if (!isLocalUrl(this.comfy.url) && this.remoteManage?.()) return { packs: [...why.keys()], why, place: null }
     // a pack whose nodes load but whose runtime was never downloaded (DLSS 5's VE_CLI.exe, GitHub #36)
     const place = await comfyPlace(this.comfy, folder).catch((err) => (why.size ? Promise.reject(err) : null))
     if (place) for (const p of packsNeedingRuntime(this.manifest, place.customNodes, { linux })) if (!why.has(p)) why.set(p, 'runtime')
@@ -435,10 +447,14 @@ export class Studio {
   }
 
   // ---------- updating ComfyUI, its node packs and ComfyUI-Manager (comfyupdate.js) ----------
-  // Only a ComfyUI on this PC. launcher: the one IV Studio starts ComfyUI with (comfylauncher.js launcherFor), to tell
+  // A ComfyUI on this PC, or one on the network when remote manage is on (Settings → ComfyUI). The cloud is never
+  // managed from here. launcher: the one IV Studio starts ComfyUI with (comfylauncher.js launcherFor), to tell
   // the ComfyUI Desktop app (which updates ComfyUI and Manager itself) from the rest.
   localOnly() {
-    if (this.comfy.remote || !isLocalUrl(this.comfy.url)) throw new Error('Updates run on this PC’s ComfyUI only.')
+    if (this.comfy.remote) throw new Error('Updates run on this PC’s ComfyUI only.')
+    if (!isLocalUrl(this.comfy.url) && !this.remoteManage?.()) {
+      throw new Error('Updates run on the PC that ComfyUI runs on. For a ComfyUI on your network, turn on Settings → ComfyUI → Manage its ComfyUI remotely — it needs ComfyUI-Manager installed there.')
+    }
   }
 
   // A ComfyUI without ComfyUI-Manager answers { manager: { present: false } } (the window offers to install it).
@@ -463,13 +479,16 @@ export class Studio {
   async updateComfy({ folder = null, launcher = null, onProgress = () => {}, ivPacks = true, restartComfy = null, listen } = {}) {
     this.localOnly()
     await this.beforeRender?.() // the voice engine gives its GPU back, as before a render
-    const place = await comfyPlace(this.comfy, folder)
-    const comfyRoot = path.dirname(place.customNodes)
+    // a ComfyUI on the network: its files aren't this PC's, so no folder checks, no local snapshot copy and no
+    // enabled-pack scan — Manager there does the updating, and Undo restores through its API while ComfyUI is up
+    const remote = !isLocalUrl(this.comfy.url) && !!this.remoteManage?.()
+    const place = remote ? null : await comfyPlace(this.comfy, folder)
+    const comfyRoot = place ? path.dirname(place.customNodes) : null
     const before = (await this.comfy.systemStats()).system?.comfyui_version || null
     // the packs switched on now: Undo switches back on any that Manager's restore switches off (comfyupdate.js reenable)
-    const enabledPacks = packFolders(place.customNodes)
+    const enabledPacks = place ? packFolders(place.customNodes) : []
     const { snapshot, results, reported } = await update(this.comfy, { desktop: isDesktopLauncher(launcher), onProgress, ...(listen ? { listen } : {}) })
-    const record = { snapshot, snapshotCopy: copySnapshot(this.dataDir, comfyRoot, snapshot), comfyRoot, customNodes: place.customNodes, enabledPacks, at: new Date().toISOString(), comfyuiBefore: before, comfyuiAfter: null, results, reported, ivPacks: [] }
+    const record = { snapshot, snapshotCopy: place ? copySnapshot(this.dataDir, comfyRoot, snapshot) : null, comfyRoot, customNodes: place ? place.customNodes : null, enabledPacks, at: new Date().toISOString(), comfyuiBefore: before, comfyuiAfter: null, results, reported, ivPacks: [] }
     writeRecord(this.dataDir, record) // before the restart, so Undo works even if ComfyUI doesn't come back
     if (ivPacks) record.ivPacks = await this.installIvPacks({ folder, onProgress })
     writeRecord(this.dataDir, record)
@@ -498,9 +517,11 @@ export class Studio {
     const record = readRecord(this.dataDir)
     if (!record?.snapshot) throw new Error('There’s no update to undo.')
     const isUp = await comfyUp(this.comfy.url, 2000)
+    // a ComfyUI on the network: its folders aren't this PC's to look at — Undo goes through Manager's API while it's up
+    const remote = !isLocalUrl(this.comfy.url) && !!this.remoteManage?.()
     let comfyRoot = record.comfyRoot || null
-    if (isUp) comfyRoot = path.dirname((await comfyPlace(this.comfy, folder)).customNodes)
-    else if (!comfyRoot && folder) comfyRoot = fs.existsSync(path.join(folder, 'ComfyUI')) ? path.join(folder, 'ComfyUI') : folder
+    if (isUp && !remote) comfyRoot = path.dirname((await comfyPlace(this.comfy, folder)).customNodes)
+    else if (!remote && !comfyRoot && folder) comfyRoot = fs.existsSync(path.join(folder, 'ComfyUI')) ? path.join(folder, 'ComfyUI') : folder
     const customNodes = record.customNodes || (comfyRoot && path.join(comfyRoot, 'custom_nodes'))
     // after the restore ran: switch the packs back on, restart if any moved
     const finish = async (via) => {
@@ -534,7 +555,15 @@ export class Studio {
   // node packs does. Never throws: [{ pack, ok, status, message }] in the same shape as Manager's results.
   async installIvPacks({ folder = null, onProgress = () => {} } = {}) {
     const { packs, place } = await this.ivPacksNeeded({ folder })
-    if (!packs.length || !place) return []
+    if (!packs.length) return []
+    // a ComfyUI on the network (remote manage on): ComfyUI-Manager there installs each pack by git URL
+    if (!place) {
+      const { results } = await this.installPacksRemote(packs, onProgress)
+      return results.map((r) => {
+        const ok = r.status !== 'failed'
+        return { pack: r.label, ok, status: ok ? 'added' : 'failed', message: r.detail || null }
+      })
+    }
     onProgress({ phase: 'packs', done: 0, total: packs.length })
     let done = 0
     const seen = new Set()
@@ -556,9 +585,40 @@ export class Studio {
     }
   }
 
+  // The same job as installPacks for a ComfyUI on the network: ComfyUI-Manager there installs each pack by git URL
+  // (its default branch — no commit pin). Bundled packs ship inside IV Studio and can't be downloaded from here.
+  // entries: [{ pack, label, dir }] from packsToInstall/ivPacksNeeded. Same shape as installNodePacks returns.
+  async installPacksRemote(entries, onProgress = () => {}) {
+    let installed = 0
+    const results = []
+    for (const { pack, label, dir } of entries) {
+      onProgress({ dir, label, step: 'downloading', detail: 'ComfyUI-Manager is installing it on that PC' })
+      const result = { dir, label }
+      results.push(result)
+      try {
+        if (pack.bundled) {
+          const local = path.join(this.resourcesDir, pack.bundled)
+          Object.assign(result, { status: 'failed', detail: `${label} ships with IV Studio, so it can't be downloaded to another PC from here. Copy ${local} into that PC's custom_nodes folder, then restart ComfyUI.` })
+        } else {
+          const body = await installPackRemote(this.comfy, { url: pack.git || pack.url })
+          Object.assign(result, { status: 'installed', detail: body?.message || 'ComfyUI-Manager installed it on that PC. Restart ComfyUI to load it.', requirements: null })
+          installed++
+        }
+      } catch (err) {
+        Object.assign(result, { status: 'failed', detail: err.message })
+      }
+      onProgress({ dir, label, step: result.status === 'failed' ? 'failed' : 'done', detail: result.detail })
+    }
+    return { customNodes: null, python: null, results, restart: installed > 0 }
+  }
+
   // ComfyUI-Manager itself, for a ComfyUI that hasn't got it (it registers no nodes, so Setup's node check can't see it).
+  // Only on this PC: installing Manager is what makes the other remote routes work, so it can't go through them.
   async installManager({ folder = null, onProgress } = {}) {
     this.localOnly()
+    if (!isLocalUrl(this.comfy.url)) {
+      throw new Error('ComfyUI-Manager has to be installed on the PC that runs ComfyUI: IV Studio installs Manager through ComfyUI-Manager itself, and this ComfyUI is on another machine. On that PC, install ComfyUI-Manager (github.com/Comfy-Org/ComfyUI-Manager), then try again.')
+    }
     const place = await comfyPlace(this.comfy, folder)
     const results = await installPacks([MANAGER_PACK], { ...place, resourcesDir: this.resourcesDir, onProgress })
     return { results, restart: results.some((r) => r.status === 'installed') }
@@ -1301,7 +1361,7 @@ export class Studio {
     const file = path.join(this.dataDir, 'seedance', `silence_${Math.ceil(seconds * 10)}.wav`)
     if (fs.existsSync(file)) return file
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    const ffmpeg = ffmpegStatic.ffmpegPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
+    const ffmpeg = FFMPEG
     await new Promise((resolve, reject) => {
       const p = spawn(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(Math.ceil(seconds * 10) / 10), file], { windowsHide: true })
       p.on('error', reject)

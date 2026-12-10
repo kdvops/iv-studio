@@ -476,9 +476,16 @@ function ComfyCard({ n, settings, setSettings, notify, recheck, comfyUp, comfyBu
         </div>
       </SetField>
       {l && !l.local && (
-        <SetField label="Starting it">
-          <p className="small dim set-plain">IV Studio can start ComfyUI only when it runs on this PC.</p>
-        </SetField>
+        <>
+          <SetField label="Starting it">
+            <p className="small dim set-plain">IV Studio can start ComfyUI only when it runs on this PC.</p>
+          </SetField>
+          <SetField label="Setting it up" hint={"That ComfyUI needs ComfyUI-Manager installed in it (its own Manager menu shows whether it is). IV Studio then asks the Manager on that PC to download each model and install each node pack there, so nothing is written on this PC and your models stay where that PC keeps them. Leave it off if you would rather copy the files in yourself."}>
+            <SetSwitch checked={settings.comfyRemoteManage === true} onChange={(on) => set({ comfyRemoteManage: on })}>
+              Let that PC’s ComfyUI-Manager download its models and packs
+            </SetSwitch>
+          </SetField>
+        </>
       )}
       {l?.local && (
         <>

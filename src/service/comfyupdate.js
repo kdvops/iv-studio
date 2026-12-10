@@ -6,6 +6,7 @@
 // so test/comfy-updates.mjs runs it all against a fake Manager.
 import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { comfyUp, waitUp } from './comfylauncher.js'
 
 // Installed when Manager is missing. Pinned by commit: the Comfy Registry's newest ComfyUI-Manager is 3.0.1 (2024).
@@ -259,4 +260,110 @@ export async function undo(comfy, record, { comfyRoot, up = comfyUp } = {}) {
   fs.mkdirSync(path.join(dir, 'startup-scripts'), { recursive: true })
   fs.copyFileSync(record.snapshotCopy, path.join(dir, 'startup-scripts', 'restore-snapshot.json'))
   return { via: 'file' }
+}
+
+// Installs a git node pack on a ComfyUI that isn't on this PC (same LAN): ComfyUI-Manager clones the repository
+// there, the same call Manager's own UI makes. Manager clones the default branch — no commit pin, unlike the
+// local install path which can check out a pinned commit.
+export async function installPackRemote(comfy, { url, timeout = 300000 } = {}) {
+  const body = await managerReq(comfy, '/customnode/install/git_url', { method: 'POST', json: { url }, timeout })
+  if (body && body.success === false) throw fail('http', body.message || 'ComfyUI-Manager declined the install.')
+  return body
+}
+
+// Manager's own model list, as kept on that PC: every file it is allowed to download, with 'installed' saying which
+// ones are already there. The list doubles as Manager's download whitelist, so a file that isn't in it can't be
+// fetched remotely no matter what URL we hold.
+export async function catalogModels(comfy, { timeout = 120000 } = {}) {
+  const body = await managerReq(comfy, '/externalmodel/getlist?mode=cache', { timeout })
+  return body?.models || []
+}
+
+// The model folders ComfyUI on that PC really reads, so a downloaded file can be looked for where it landed.
+export async function modelFolderKeys(comfy, { timeout = 30000 } = {}) {
+  const body = await comfy.req('/models', { timeout }).catch(() => null)
+  return Array.isArray(body) ? body : []
+}
+
+// Which folder Manager saves each model type in: the same table Manager itself uses. A type missing here goes to
+// models/etc, a folder ComfyUI won't list, so callers get null rather than a folder they can't confirm.
+export const MANAGER_MODEL_DIR = {
+  checkpoints: 'checkpoints',
+  checkpoint: 'checkpoints',
+  unclip: 'checkpoints',
+  text_encoders: 'text_encoders',
+  clip: 'text_encoders',
+  vae: 'vae',
+  lora: 'loras',
+  't2i-adapter': 'controlnet',
+  't2i-style': 'controlnet',
+  controlnet: 'controlnet',
+  clip_vision: 'clip_vision',
+  gligen: 'gligen',
+  upscale: 'upscale_models',
+  embedding: 'embeddings',
+  embeddings: 'embeddings',
+  unet: 'diffusion_models',
+  diffusion_model: 'diffusion_models'
+}
+
+// The folder one catalog entry lands in, or null when that PC would save it where IV Studio can't check for it.
+export function modelFolderKey(item, keys = []) {
+  const save = String(item?.save_path ?? 'default')
+  if (save !== 'default') {
+    if (save.startsWith('custom_nodes') || save.startsWith('/') || save.includes('..') || save.includes('\\')) return null
+    const [first] = save.split('/')
+    return keys.includes(first) ? first : null
+  }
+  const dir = MANAGER_MODEL_DIR[String(item?.type ?? '').toLowerCase()]
+  return dir && keys.includes(dir) ? dir : null
+}
+
+// Is the file already on that PC? ComfyUI lists the names inside one model folder, and answers 404 for a folder it
+// doesn't know. Catalog names are bare, ComfyUI's list can carry a subfolder, so both spellings count.
+export async function hasModelFile(comfy, folderKey, filename) {
+  if (!folderKey || !filename) return false
+  const files = await comfy.req(`/models/${encodeURIComponent(folderKey)}`).catch(() => null)
+  if (!Array.isArray(files)) return false
+  const want = String(filename).replace(/\\/g, '/').toLowerCase()
+  const base = want.split('/').pop()
+  return files.some((f) => {
+    const name = String(f).replace(/\\/g, '/').toLowerCase()
+    return name === want || name === base
+  })
+}
+
+// Downloads a model on a ComfyUI that isn't on this PC (same LAN): ComfyUI-Manager fetches it there and saves it in
+// that ComfyUI's own models folder, so the file never touches this PC. `item` has to be the entry as it came out of
+// catalogModels, because Manager won't download anything it can't match against its own list. Manager reports the
+// result in a broadcast it sends once and then forgets, so the folder is checked alongside it; `verified` says which
+// of the two proved the file is there.
+export async function installModelRemote(comfy, item, { filename = item?.filename, folderKey = null, listen = listenQueueDone, every = 3000, timeoutMs = 3 * 60 * 60 * 1000, onProgress = () => {} } = {}) {
+  const uiId = `ivstudio-${randomUUID()}`
+  const w = listen(comfy, { clientId: uiId })
+  let event = null
+  w.done.then((msg) => { event = msg }, () => {})
+  try {
+    await managerReq(comfy, '/manager/queue/install_model', { method: 'POST', json: { ...item, ui_id: uiId }, timeout: 30000 })
+    try {
+      await managerReq(comfy, '/manager/queue/start', { method: 'POST', json: {}, timeout: 15000 })
+    } catch { /* Manager may already be busy with something else; the checks below still see our download. */ }
+    const started = Date.now()
+    for (;;) {
+      if (event) {
+        const msg = String(event.model_result?.[uiId] ?? '')
+        if (msg.startsWith('success')) return { ok: true, message: msg, verified: true }
+        if (event.model_result && uiId in event.model_result) throw fail('http', `ComfyUI-Manager couldn’t download it on that PC: ${msg || 'no reason given'}`)
+        event = null // a run of somebody else's queue finishing: ours hasn't been reported yet
+      }
+      if (folderKey && filename && await hasModelFile(comfy, folderKey, filename)) return { ok: true, message: 'success', verified: true }
+      const left = timeoutMs - (Date.now() - started)
+      if (left <= 0) throw fail('http', `After ${Math.round(timeoutMs / 60000)} minutes the file still isn’t in that PC’s ComfyUI/models/${folderKey || 'etc'} folder. ComfyUI-Manager may still be downloading it — look at its terminal on that PC.`)
+      const status = await managerReq(comfy, '/manager/queue/status').catch(() => null)
+      if (status) onProgress({ phase: 'downloading', done: status.done_count, total: status.total_count, working: !!status.is_processing })
+      await sleep(Math.min(every, left))
+    }
+  } finally {
+    w.close()
+  }
 }

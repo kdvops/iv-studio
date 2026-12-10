@@ -41,24 +41,25 @@ function ModelAction({ item, dl }) {
   if (item.status === 'ok') return item.size ? <span className="mono dim small">{GB(item.size)}</span> : <span />
   const s = dl[item.model]
   if (s && ACTIVE.includes(s.status)) {
-    const pct = s.total ? Math.floor((s.received / s.total) * 100) : null
+    // A ComfyUI-Manager on another PC never reports byte counts, so its bar stays indeterminate
+    const pct = s.total && s.received != null ? Math.floor((s.received / s.total) * 100) : null
     return (
       <div className="dl">
         <div className="bar">
           <span style={{ width: `${pct ?? 6}%` }} className={pct == null ? 'indeterminate' : ''} />
         </div>
-        <span className="mono dim">{s.status === 'queued' ? 'Queued' : s.status === 'verifying' ? 'Checking…' : `${pct}% of ${GB(s.total)}`}</span>
+        <span className="mono dim">{s.status === 'queued' ? 'Queued' : s.status === 'verifying' ? 'Checking…' : s.remote ? (s.total ? `On that PC · ${GB(s.total)}` : 'On that PC') : `${pct}% of ${GB(s.total)}`}</span>
         <button className="link-btn mono" onClick={() => window.ivstudio.models.cancel(item.model)}>
-          Pause
+          {s.remote ? 'Stop watching' : 'Pause'}
         </button>
       </div>
     )
   }
   return (
     <div className="dl">
-      {s?.status === 'paused' && <span className="mono dim">Paused</span>}
+      {s?.status === 'paused' && <span className="mono dim">{s.remote ? 'Still downloading on that PC' : 'Paused'}</span>}
       <button className="btn btn-small" onClick={() => window.ivstudio.models.download([item.model])}>
-        {s?.status === 'paused' ? 'Resume' : 'Download'}
+        {s?.status === 'paused' ? (s.remote ? 'Check again' : 'Resume') : 'Download'}
         {item.size ? ` · ${GB(item.size)}` : ''}
       </button>
     </div>
@@ -237,6 +238,7 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
   const waitingPacks = remote ? [] : packs.filter((i) => i.restartNeeded)
   const downloading = Object.values(dl).filter((s) => ACTIVE.includes(s.status)).length
   const errors = Object.entries(dl).filter(([, s]) => s.status === 'error')
+  const notes = Object.entries(dl).filter(([, s]) => s.note && s.status !== 'error')
 
   const sections = [
     { id: 'comfy', title: 'ComfyUI', sub: 'The engine IV Studio renders with.', list: [comfyItem, gpuItem].filter(Boolean) },
@@ -335,6 +337,11 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
       {errors.map(([id, s]) => (
         <p key={id} className="notice">
           {items.find((i) => i.model === id)?.name || id}: {s.error}
+        </p>
+      ))}
+      {notes.map(([id, s]) => (
+        <p key={id} className="notice">
+          {items.find((i) => i.model === id)?.name || id}: {s.note}
         </p>
       ))}
 

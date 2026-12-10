@@ -56,7 +56,7 @@ import { captionEdit, clipAudio, peakDb, QUIET_DB } from '../service/captions'
 import { listRecipes, removeRecipe, saveRecipe } from '../service/recipes'
 import { Batches, batchReport, batchState, MAX_BATCH } from '../service/batches'
 import { lintSeedance } from '../service/seedlint'
-import { comfyUp, findLaunchers, launcherFor } from '../service/comfylauncher'
+import { comfyUp, findLaunchers, isLocalUrl, launcherFor } from '../service/comfylauncher'
 import { MODEL_GROUPS, recommend, scanHardware } from '../service/hardware'
 import { comboOptions } from '../service/setup'
 import { harnessStatus } from '../service/harness'
@@ -2079,6 +2079,11 @@ tool('search_loras', `Search Civitai for LoRAs for one of IV Studio's model fami
 }, (a) => civitai.search(a))
 tool('get_lora', 'One Civitai LoRA in full: versions (each with its file, trigger words and preview clips), licence (commercial use, credit) and the maker’s notes.', { modelId: z.number().int() }, ({ modelId }) => civitai.model(modelId))
 tool('download_lora', 'Download a Civitai LoRA version into ComfyUI’s loras folder (Civitai/<model>/ for H3, Civitai/<family>/<model>/ for the others), checked against Civitai’s SHA-256. Needs CIVITAI_API_KEY in this server’s environment; ask the person first, and check the licence (get_lora) for commercial work. Returns the LoRA name (use it in generate_previews extraLoras for H3, make_image loras for picture families), its family and its trigger words.', { modelId: z.number().int(), versionId: z.number().int().optional() }, (a) => civitai.download(a))
+// Settings — ComfyUI — Manage its ComfyUI remotely: a ComfyUI on another of the person’s own PCs that has
+// ComfyUI-Manager installed, which downloads its models there. Same rule the app uses (main/index.js), and never for a
+// cloud ComfyUI.
+const remoteManageOn = () => { const s = readSettings(BASE); return s.target !== 'cloud' && s.comfyRemoteManage === true && !isLocalUrl(s.comfyUrl) }
+
 // the Recommended shelf: tested H3 LoRAs, pinned to one file and checked by SHA-256 (recommended.js)
 let recInstaller = null
 const recNames = () => new Comfy(readSettings(BASE).comfyUrl).objectInfo('LoraLoaderModelOnly').then((i) => i.LoraLoaderModelOnly?.input?.required?.lora_name?.[0] || [], () => [])
@@ -2087,7 +2092,7 @@ tool('recommended_loras', "The LoRAs page's Recommended shelf: tested MiniMax H3
   return { items: RECOMMENDED.map((r) => ({ ...r, onDisk: onDisk[r.id] || null, download: recInstaller?.status()?.[r.id] || null })) }
 })
 tool('download_recommended_lora', "Download one Recommended LoRA (recommended_loras id) into this PC's ComfyUI, loras/MiniMax H3/Recommended, checked against its pinned SHA-256. Ask the person first. Returns at once; call recommended_loras to follow it.", { id: z.string() }, ({ id }) => {
-  recInstaller ||= new ModelInstaller({ comfy: new Comfy(readSettings(BASE).comfyUrl), manifest: recommendedManifest() })
+  recInstaller ||= new ModelInstaller({ comfy: new Comfy(readSettings(BASE).comfyUrl), manifest: recommendedManifest(), remoteManage: remoteManageOn })
   return recInstaller.enqueue([id])[id]
 })
 const turnarounds = new Turnarounds({ dataDir: DATA, studio: () => studio })

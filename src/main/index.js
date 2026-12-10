@@ -325,6 +325,16 @@ setLlmSource(() => llmOf(readSettings(BASE)))
 // (both come from platform.comfy.org).
 const comfyCloudKey = (s = readSettings(BASE)) => unseal(s.comfyCloudKey) || unseal(s.comfyApiKey)
 
+// Settings — ComfyUI — Manage its ComfyUI remotely: a ComfyUI on another of the person’s own PCs that has
+// ComfyUI-Manager installed. Manager there downloads the models and installs the node packs there, so IV Studio never
+// writes a file on this PC for it. Never for a cloud ComfyUI (cloudprep.js gets those models onto the pod).
+const remoteManageOn = (url = readSettings(BASE).comfyUrl, s = readSettings(BASE)) => s.target !== 'cloud' && s.comfyRemoteManage === true && !isLocalUrl(url)
+
+// Where ComfyUI and its node packs may be updated from here: this PC’s, or one on the network with remote manage on
+// (appupdate.js names this check isLocal). It goes through the ComfyUI-Manager API rather than the filesystem, so a
+// ComfyUI on another PC counts without any folder of its own being reachable from here.
+const comfyMine = (url) => readSettings(BASE).target !== 'cloud' && (isLocalUrl(url) || remoteManageOn(url))
+
 function makeStudio() {
   stopWatch?.()
   const s = readSettings(BASE)
@@ -342,6 +352,8 @@ function makeStudio() {
   studio.livePreview = () => !!readSettings(BASE).livePreview
   // Settings → Your PC → Free memory after a render (studio.freeAfterRun): on unless turned off
   studio.freeAfterRender = () => readSettings(BASE).freeAfterRender !== false
+  // Settings — ComfyUI — Manage its ComfyUI remotely: models and packs are that PC’s job, not this one’s
+  studio.remoteManage = () => remoteManageOn(studio.comfy.url)
   // Setup → Not used (GitHub #53)
   studio.notUsed = () => readSettings(BASE).setupNotUsed || []
   // Settings → Your PC → First renders: the size every hunt uses when it names none of its own
@@ -384,8 +396,8 @@ function makeStudio() {
   }
   // soft mouth on video references (softmouth.js), with Shinobi's Python and the face models
   studio.softMouth = (file) => (softMouth ? softMouth.make(file) : Promise.reject(new Error('Soft mouth isn’t ready yet.')))
-  if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, onUpdate: (u) => send('models:update', u) })
-  if (!recInstaller?.running) recInstaller = new ModelInstaller({ comfy: new Comfy(s.comfyUrl), manifest: recommendedManifest(), onUpdate: (u) => send('recommended:update', u) })
+  if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, remoteManage: () => remoteManageOn(studio.comfy.url), onUpdate: (u) => send('models:update', u) })
+  if (!recInstaller?.running) recInstaller = new ModelInstaller({ comfy: new Comfy(s.comfyUrl), manifest: recommendedManifest(), remoteManage: () => remoteManageOn(s.comfyUrl), onUpdate: (u) => send('recommended:update', u) })
   stopWatch = studio.watch((msg) => {
     if (msg.type === 'progress' || msg.type === 'executing' || msg.type === 'execution_success' || msg.type === 'execution_error') pump()
     // a live preview step: to the window, keyed by the prompt (the shot page and the queue match it to their job)
@@ -2661,7 +2673,7 @@ app.whenReady().then(() => {
   const comfyChecker = new ComfyChecker({
     studio: liveStudio,
     comfyUp,
-    isLocal: (url) => readSettings(BASE).target !== 'cloud' && isLocalUrl(url),
+    isLocal: comfyMine,
     launcher: () => launcherFor(readSettings(BASE)),
     folder: comfyFolder,
     idle: async () => {
@@ -3687,7 +3699,7 @@ app.whenReady().then(() => {
     launcher: () => launcherFor(readSettings(BASE)),
     folder: () => readSettings(BASE).comfyFolder || null,
     comfyUp,
-    isLocal: (url) => readSettings(BASE).target !== 'cloud' && isLocalUrl(url),
+    isLocal: comfyMine,
     busy,
     install: () => updater.install(),
     dataDir: DATA,
