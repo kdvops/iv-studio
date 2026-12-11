@@ -758,10 +758,11 @@ function RefsCard({ v, run, id }) {
     const files = await window.ivstudio.files.pick('picture')
     await add((Array.isArray(files) ? files : files ? [files] : []).map((f) => f.path || f))
   }
-  const drop = (e) => {
+  const drop = async (e) => {
     e.preventDefault()
     setOver(false)
-    add([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter((p) => p && /\.(png|jpe?g|webp|bmp)$/i.test(p)))
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+    add(dropped.filter((p) => p && /\.(png|jpe?g|webp|bmp)$/i.test(p)))
   }
   return (
     <section className={`mv-card mv-refs ${over ? 'over' : ''}`} onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={drop}>

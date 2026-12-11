@@ -1,11 +1,12 @@
 // Timeline maths shared by the editor's parts. Times are seconds; a clip plays media[in..out] from
 // `start` on the timeline.
 import { clipEnd, clipKind, tracksOf } from '../../../../service/timeline'
+import { mediaUrl } from '../../fileurl'
 
 export { FRAME, clipLength, clipEnd, newId, fits, clipKind, clipFor, titleClip, split, remove, insert, overwrite, tracksOf, videoLayers, shown, audible, nextTrackId, titleLines, gradeCss } from '../../../../service/timeline'
 export const editLength = (clips) => clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0)
 export { HOLD_MS, holdFrame, mediaBroken, mediaReady } from './hold'
-export const fileUrl = (p) => `ivfile://local/?p=${encodeURIComponent(p)}`
+export const fileUrl = (p) => mediaUrl(`ivfile://local/?p=${encodeURIComponent(p)}`)
 
 // 0..1 visibility/loudness of a clip at timeline time t (its fades).
 export function fadeGain(c, t) {

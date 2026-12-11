@@ -637,12 +637,13 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
 
   // Files dropped on the references area, sorted by kind; the mode decides which kinds it takes.
   const [dragOver, setDragOver] = useState(false)
-  function dropMedia(e) {
+  async function dropMedia(e) {
     e.preventDefault()
     setDragOver(false)
     const kindOf = (p) => (/\.(png|jpe?g|webp|bmp)$/i.test(p) ? 'picture' : /\.(mp4|mov|webm|mkv|m4v)$/i.test(p) ? 'video' : /\.(wav|mp3|flac|m4a|ogg|aac)$/i.test(p) ? 'audio' : null)
     const allowed = form.mode === 'frames' ? ['picture'] : form.mode === 'continue' ? ['video'] : ['picture', 'video', 'audio']
-    const paths = [...e.dataTransfer.files].map((f) => window.ivstudio.media.pathFor(f)).filter(Boolean)
+    const chosen = await Promise.all([...e.dataTransfer.files].map((f) => window.ivstudio.media.pathFor(f)))
+    const paths = chosen.filter(Boolean)
     const fit = paths.filter((p) => allowed.includes(kindOf(p)))
     if (fit.length < paths.length) notify(`This mode takes ${allowed.map((k) => `${k}s`).join(', ')}; the other files were left out.`)
     addFiles(fit.map((path) => ({ kind: kindOf(path), path })))

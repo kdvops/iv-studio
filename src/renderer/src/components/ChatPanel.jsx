@@ -3,8 +3,9 @@ import { AgentRows, useAgentSetup } from './AgentSetup'
 import ActivityLog from './ActivityLog'
 import { selectionFor } from '../selection'
 import { chatLines } from '../chatText'
+import { mediaUrl } from '../fileurl'
 
-const fileUrl = (p) => `ivfile://local/?p=${encodeURIComponent(p)}`
+const fileUrl = (p) => mediaUrl(`ivfile://local/?p=${encodeURIComponent(p)}`)
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0))
 const timeOf = (at) => (at ? new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '')
 
@@ -632,11 +633,12 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
         setDropping(true)
       }}
       onDragLeave={(ev) => !ev.currentTarget.contains(ev.relatedTarget) && setDropping(false)}
-      onDrop={(ev) => {
+      onDrop={async (ev) => {
         if (!pick) return
         ev.preventDefault()
         setDropping(false)
-        addFiles([...(ev.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter(Boolean))
+        const dropped = await Promise.all([...(ev.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+        addFiles(dropped.filter(Boolean))
       }}
     >
       <header className="chat-head">

@@ -126,9 +126,10 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
   useEffect(() => {
     if (tool?.missing?.length && tool.missing.every((m) => dl[m.id]?.status === 'done')) check()
   }, [dl])
-  function drop(e) {
+  async function drop(e) {
     e.preventDefault()
-    const f = [...(e.dataTransfer?.files || [])].map((x) => window.ivstudio.media.pathFor(x)).find((p) => /\.(png|jpe?g|webp|bmp)$/i.test(p || ''))
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((x) => window.ivstudio.media.pathFor(x)))
+    const f = dropped.find((p) => /\.(png|jpe?g|webp|bmp)$/i.test(p || ''))
     if (f) (set({ picture: f }), setMask(null))
   }
   async function run() {

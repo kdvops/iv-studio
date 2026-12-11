@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { reducedMotion } from '../a11y'
+import { mediaUrl } from '../fileurl'
 
 // A Workflows card's Example pop-up: a short real example of what the tool makes (workflows.js example), one
 // paragraph about it, Close and Try it (opens the tool). Its media ships with IV Studio in resources/examples and
 // plays through ivfile://. Nothing plays with sound until asked; with Reduce motion nothing plays until asked; every
 // video stops and lets go of its file when the pop-up closes. Esc, ×, Close and the backdrop close it.
-const fileUrl = (dir, name) => `ivfile://local/?p=${encodeURIComponent(`${dir}/${name}`)}`
+const fileUrl = (dir, name) => mediaUrl(`ivfile://local/?p=${encodeURIComponent(`${dir}/${name}`)}`)
 // the first frame of each video, made with it (scripts/make-examples.mjs)
 export const posterOf = (name) => name.replace(/\.mp4$/, '.webp')
 

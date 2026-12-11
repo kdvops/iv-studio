@@ -3,6 +3,10 @@ import { workspaceHost } from '../service/iv-workspace-host.js'
 import { CreateMemory } from '../service/createmem'
 import { receiveStudio } from '../service/iv-workspace-import.js'
 import { isHarness } from '../service/harness.js'
+import { addSink, broadcast, invokeChannel, registerChannel } from '../service/api.js'
+import { startWebBridge } from '../service/webbridge.js'
+import { envFlag } from '../shared/env-flag.js'
+import { createKeyStore } from '../service/keystore'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
 import { attachContextMenu } from './contextmenu'
 import { Higgsfield, KEYS_PAGE as HIGGSFIELD_KEYS_PAGE, normalizeKey as normalizeHiggsfieldKey } from '../service/higgsfield.js'
@@ -227,11 +231,10 @@ function noteJob(before, job) {
 }
 let ranker = null // ranks finished previews (ranking.js), set up with the services it reads
 let reviewer = null // reviews a take against its brief (review.js)
+let webBridge = null // the browser door, opened only when IV_STUDIO_WEB is on (webbridge.js)
 
 function send(channel, payload) {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
-  // the chat popped out into its own window (openChatWindow) hears everything too; it only listens for the chat's
-  if (chatWin && !chatWin.isDestroyed()) chatWin.webContents.send(channel, payload)
+  broadcast(channel, payload)
 }
 
 // ---------- the chat in its own window ----------
@@ -242,6 +245,14 @@ let chatWin = null
 let chatContext = null
 // set by Put back in the app: once the chat's window has really closed, the main window opens its panel
 let dockAfterClose = false
+
+// Every desktop window hears every event. The web bridge adds a browser as a sink when that copy of
+// IV Studio opens an event stream (src/service/webbridge.js).
+addSink((channel, payload) => {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+  // the chat popped out into its own window (openChatWindow) hears everything too; it only listens for the chat's
+  if (chatWin && !chatWin.isDestroyed()) chatWin.webContents.send(channel, payload)
+})
 function openChatWindow() {
   if (chatWin && !chatWin.isDestroyed()) {
     chatWin.show()
@@ -288,7 +299,7 @@ function openChatWindow() {
     chatWin = null
     send('chat:popped', false)
     if (dockAfterClose && win && !win.isDestroyed()) {
-      win.webContents.send('chat:docked', true)
+      send('chat:docked', true)
       win.show()
       win.focus()
     }
@@ -299,16 +310,12 @@ function openChatWindow() {
   send('chat:popped', true)
 }
 
-// Secrets at rest (the Comfy.org key, the cloud token) are encrypted with Windows' per-user key.
-const seal = (text) => (text ? safeStorage.encryptString(text).toString('base64') : null)
-const unseal = (enc) => {
-  if (!enc) return null
-  try {
-    return safeStorage.decryptString(Buffer.from(enc, 'base64'))
-  } catch {
-    return null
-  }
-}
+// Secrets at rest (the Comfy.org key, the cloud token) never reach settings.json as they were typed. A desktop
+// seals them with the key the operating system keeps for this person; a container has no such key, so
+// IV_STUDIO_PASSPHRASE becomes the one secret the person holds. src/service/keystore.js holds the whole rule.
+const keyStore = createKeyStore({ dataDir: DATA, safeStorage, headless: envFlag('IV_STUDIO_HEADLESS') })
+const seal = keyStore.seal
+const unseal = keyStore.unseal
 // the OpenAI-compatible prompt writer (llm.js): its address and model, with the key and headers unsealed here
 const llmOf = (s) => {
   // OpenRouter (Settings → Providers holds its key) writes through the same OpenAI-compatible code
@@ -555,21 +562,17 @@ function smokeTest(w, dir) {
 
 const localCopy = (file) => studio.localCopy(file, videosDir())
 
-// Errors cross IPC as plain messages so the window can show them.
+// Errors cross as plain messages so the window can show them. Each service is registered once and answers both a
+// desktop window (Electron IPC) and a browser (the web bridge's POST /api/call).
 function handle(channel, fn) {
-  ipcMain.handle(channel, async (_e, ...args) => {
-    try {
-      return { ok: true, value: await fn(...args) }
-    } catch (err) {
-      return { ok: false, error: err.message, errors: err.errors }
-    }
-  })
+  registerChannel(channel, fn)
+  ipcMain.handle(channel, async (_e, ...args) => invokeChannel(channel, args))
 }
 
-const KEY_STORE_MISSING = process.platform === 'win32' ? 'Windows encryption is not available, so the key cannot be stored safely.' : process.platform === 'darwin' ? 'The macOS Keychain is not available to IV Studio, so the key cannot be stored safely.' : 'No system keyring (GNOME Keyring or KWallet) is available, so the key cannot be stored safely.'
-
-// On Linux without a keyring Electron falls back to a fixed built-in password ('basic_text'), which isn't safe.
-const keysSafe = () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')
+// Whether a key can be kept safely here, and what to say when it cannot: the keystore answers both, and it knows
+// the container case as well, where a passphrase stands in for a key no operating system is holding.
+const KEY_STORE_MISSING = keyStore.KEY_STORE_MISSING
+const keysSafe = keyStore.keysSafe
 
 // How an agent starts the MCP server: this app's own binary in Node mode, on its bundled mcp.js. An AppImage runs
 // from a new temporary folder each time, and its launcher may add --no-sandbox, which Node mode refuses, so its
@@ -624,7 +627,7 @@ function missingDataFolder() {
   return false
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   if (!missingDataFolder()) return
   makeStudio()
@@ -635,6 +638,18 @@ app.whenReady().then(() => {
     const range = req.headers.get('range')
     return fetch(`${studio.comfy.url}/view${u.search}`, { headers: studio.comfy.headers(range ? { Range: range } : {}) })
   })
+
+  // IV_STUDIO_WEB opens the very same channels to a browser: inside a container this is the only way in, so
+  // IV Studio needs no window of its own and ComfyUI is free to live on another machine.
+  if (envFlag('IV_STUDIO_WEB')) {
+    webBridge = await startWebBridge({
+      rendererDir: path.join(__dirname, '../renderer'),
+      dataDir: DATA,
+      getComfy: () => studio.comfy,
+      version: app.getVersion()
+    })
+    app.on('will-quit', () => webBridge?.close?.())
+  }
 
   const links = (() => {
     try {
@@ -3166,14 +3181,14 @@ app.whenReady().then(() => {
     if (chatWin && !chatWin.isDestroyed()) {
       dockAfterClose = true
       chatWin.close()
-    } else if (win && !win.isDestroyed()) win.webContents.send('chat:docked', true)
+    } else if (win && !win.isDestroyed()) send('chat:docked', true)
     return true
   })
   handle('chat:popped', () => !!(chatWin && !chatWin.isDestroyed()))
   // a question from a button in the main window ("Ask Claude Code to fix it") while the chat is in its own window
   handle('chat:forwardAsk', (detail) => {
     if (!chatWin || chatWin.isDestroyed()) return false
-    chatWin.webContents.send('chat:ask', detail)
+    send('chat:ask', detail)
     chatWin.show()
     chatWin.focus()
     return true
@@ -3188,7 +3203,8 @@ app.whenReady().then(() => {
   })
   // a link in the popped-out chat (a shot, an edit, a film): the main window goes there and comes to the front
   handle('chat:openInApp', (where) => {
-    if (win && !win.isDestroyed()) win.webContents.send('app:open', where), win.show(), win.focus()
+    send('app:open', where)
+    if (win && !win.isDestroyed()) (win.show(), win.focus())
     return true
   })
   // ---------- talking to the chat (ChatPanel's mic): IV Studio's own Whisper, and its voices to read replies ----------

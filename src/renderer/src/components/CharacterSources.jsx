@@ -142,10 +142,11 @@ export function RefModMaker({ notify, onMade, onCancel }) {
     return window.ivstudio.refmods.onStatus((s) => setBusy(s))
   }, [])
   const addPictures = (paths) => setPictures((p) => [...p, ...paths.filter((x) => /\.(png|jpe?g|webp|bmp)$/i.test(x))].slice(0, 6))
-  function drop(e) {
+  async function drop(e) {
     e.preventDefault()
     setOver(false)
-    addPictures([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter(Boolean))
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+    addPictures(dropped.filter(Boolean))
   }
   async function make() {
     setBusy('Starting')

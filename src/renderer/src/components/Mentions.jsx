@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { mediaUrl } from '../fileurl'
 
 // A prompt box that offers the cast and places as you type @ (cast.js resolves them at render time), and the
 // dialog that saves a new place. members: window.ivstudio.cast.list().
-const fileUrl = (p) => (p ? `ivfile://local/?p=${encodeURIComponent(p)}` : null)
+const fileUrl = (p) => (p ? mediaUrl(`ivfile://local/?p=${encodeURIComponent(p)}`) : null)
 const MAX = 8
 
 export function MentionBox({ value, onChange, members = [], onNewPlace, className, rows, placeholder }) {

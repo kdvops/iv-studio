@@ -160,7 +160,8 @@ function Pictures({ c, save, refresh, notify, Turnaround, face }) {
   async function drop(e) {
     e.preventDefault()
     setOver(false)
-    const files = [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter((f) => /\.(png|jpe?g|webp|bmp)$/i.test(f || ''))
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+    const files = dropped.filter((f) => /\.(png|jpe?g|webp|bmp)$/i.test(f || ''))
     if (!files.length) return notify('Drop pictures: PNG, JPEG or WebP.')
     add(files)
   }

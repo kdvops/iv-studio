@@ -1,0 +1,36 @@
+# IV Studio in a container, reached from a browser. Copy .env.example to .env first: the token and
+# the passphrase live there and are read by Compose when it interpolates the values below.
+#
+# ComfyUI is deliberately absent. This container holds no models and needs no GPU: set your ComfyUI
+# address in Settings to ComfyUI (the self-hosted target) and both the models and the work stay on
+# that machine, for example on an NVIDIA DGX Spark. Never publish 8188 here.
+#
+#   docker compose up -d --build      then open http://127.0.0.1:4188
+#
+# Reaching it from anywhere else is a job for a reverse proxy or Tailscale in front of the loopback
+# address below, not a reason to bind 0.0.0.0.
+
+services:
+  iv-studio:
+    build: .
+    image: iv-studio:latest
+    restart: unless-stopped
+    # init keeps the process group tidy so docker stop reaches IV Studio as SIGTERM.
+    init: true
+    ports:
+      - "${IV_STUDIO_BIND_IP:-127.0.0.1}:4188:4188"
+    environment:
+      # Without a token IV Studio prints a fresh one in the container log at every start.
+      IV_STUDIO_WEB_TOKEN: ${IV_STUDIO_WEB_TOKEN:-}
+      # Required to keep saved API keys: losing this phrase makes them unreadable.
+      IV_STUDIO_PASSPHRASE: ${IV_STUDIO_PASSPHRASE:-}
+      # Set to 1 once a proxy gives you HTTPS, so the session cookie stays encrypted in the browser.
+      IV_STUDIO_WEB_SECURE_COOKIE: ${IV_STUDIO_WEB_SECURE_COOKIE:-0}
+    volumes:
+      - iv-studio-data:/data
+      # A folder instead of a named volume? Create it as the same user the image runs as:
+      #   sudo mkdir -p ./data && sudo chown 1000:1000 ./data
+      # - ./data:/data
+
+volumes:
+  iv-studio-data:

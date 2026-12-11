@@ -27,7 +27,10 @@ const pick = async (kind) => {
   const files = await window.ivstudio.files.pick(kind)
   return (Array.isArray(files) ? files : files ? [files] : []).map((f) => f.path || f)
 }
-const dropped = (e) => [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter((p) => p && IMAGE.test(p))
+const dropped = async (e) => {
+  const files = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+  return files.filter((p) => p && IMAGE.test(p))
+}
 
 export default function Keyframes(props) {
   const [open, setOpen] = useState(null)
@@ -62,7 +65,7 @@ function List({ openOne, notify, go }) {
   return (
     <div className="keyframes flow-page">
       <Stage effect="film" art="sequences" title="Keyframes" kicker="Pictures, brought to life in one moving video" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
-        <div className="stage-panel kf-new" onDragOver={(e) => e.preventDefault()} onDrop={(e) => (e.preventDefault(), create(dropped(e)))}>
+        <div className="stage-panel kf-new" onDragOver={(e) => e.preventDefault()} onDrop={async (e) => (e.preventDefault(), create(await dropped(e)))}>
           <span className="stage-drop-text">Drop your pictures here, in order, or</span>
           <button className="btn btn-primary" disabled={making} onClick={async () => create(await pick('picture'))}>
             {making ? 'Starting…' : 'Pick pictures'}
@@ -190,7 +193,7 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
       </header>
 
       <section className="mv-timeline kf-strip-wrap">
-        <div className="kf-strip" onDragOver={(e) => e.preventDefault()} onDrop={(e) => !drag && (e.preventDefault(), add(dropped(e)))}>
+        <div className="kf-strip" onDragOver={(e) => e.preventDefault()} onDrop={async (e) => !drag && (e.preventDefault(), add(await dropped(e)))}>
           {v.pictures.map((p, k) => {
             const moveFrom = v.moves.findIndex((m) => m.from.id === p.id)
             return (

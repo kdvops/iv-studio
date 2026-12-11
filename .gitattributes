@@ -1,0 +1,8 @@
+# The files a container reads must keep LF. With core.autocrlf the checkout would otherwise hand
+# Docker CRLF, which a shell reads as a trailing carriage return: a token in .env would quietly grow
+# one character and every request would answer 401.
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+docker-compose.yml text eol=lf
+.env.example text eol=lf
+*.sh text eol=lf

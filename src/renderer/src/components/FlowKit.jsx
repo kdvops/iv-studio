@@ -56,7 +56,8 @@ export function DropZone({ onFiles, filled, children, empty, hint }) {
   async function drop(e) {
     e.preventDefault()
     setOver(false)
-    const paths = [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter(Boolean)
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+    const paths = dropped.filter(Boolean)
     if (paths.length) onFiles(paths)
   }
   return (
@@ -136,7 +137,8 @@ export function StageDrop({ onFiles, children }) {
   async function drop(e) {
     e.preventDefault()
     setOver(false)
-    const paths = [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter(Boolean)
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+    const paths = dropped.filter(Boolean)
     if (paths.length) onFiles(paths)
   }
   return (

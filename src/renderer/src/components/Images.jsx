@@ -271,9 +271,10 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
     if (form.refs.length + paths.length > max) notify(`${fam?.label || 'This model'} takes up to ${max} picture${max > 1 ? 's' : ''}.`, 'info')
     set({ refs: next })
   }
-  function drop(e) {
+  async function drop(e) {
     e.preventDefault()
-    const files = [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter((p) => /\.(png|jpe?g|webp|bmp)$/i.test(p || ''))
+    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
+    const files = dropped.filter((p) => /\.(png|jpe?g|webp|bmp)$/i.test(p || ''))
     if (files.length) addRefs(files)
   }
 

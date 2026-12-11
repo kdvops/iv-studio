@@ -8,6 +8,9 @@ import '@fontsource/dm-sans/600.css'
 import '@fontsource/jetbrains-mono/400.css'
 import './styles.css'
 import './studio.css'
+// A browser page has no preload, so the web bridge stands in for it. It installs itself when the module loads and
+// does nothing on the desktop, where the preload already put window.ivstudio in place.
+import './web-bridge'
 import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import ChatWindow from './components/ChatWindow'

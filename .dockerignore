@@ -1,0 +1,17 @@
+# The image builds its own dependencies and its own pages, so nothing local travels with it.
+node_modules
+out
+dist
+.git
+.github
+.tmp
+*.log
+test/.data
+.env
+
+# Docs and release tooling are not part of a running container.
+docs
+build
+skills
+test
+README.md
