@@ -24,13 +24,21 @@ services:
       IV_STUDIO_WEB_TOKEN: ${IV_STUDIO_WEB_TOKEN:-}
       # Required to keep saved API keys: losing this phrase makes them unreadable.
       IV_STUDIO_PASSPHRASE: ${IV_STUDIO_PASSPHRASE:-}
+      # Optional: your Civitai API key, so LoRAs download without saving it in Settings.
+      CIVITAI_API_KEY: ${CIVITAI_API_KEY:-}
       # Set to 1 once a proxy gives you HTTPS, so the session cookie stays encrypted in the browser.
       IV_STUDIO_WEB_SECURE_COOKIE: ${IV_STUDIO_WEB_SECURE_COOKIE:-0}
     volumes:
-      - iv-studio-data:/data
-      # A folder instead of a named volume? Create it as the same user the image runs as:
+      # Everything IV Studio writes. On Linux, create it as the image's user first:
       #   sudo mkdir -p ./data && sudo chown 1000:1000 ./data
-      # - ./data:/data
+      - ./data:/data
+      # This share maps to the model directory reported by this ComfyUI's /experiment/models endpoint.
+      - comfy-models:/opt/ComfyUI/models
 
 volumes:
-  iv-studio-data:
+  comfy-models:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: "//10.0.0.111/modelos"
+      o: "username=${SMB_USER:?Set SMB_USER in .env},password=${SMB_PASSWORD:?Set SMB_PASSWORD in .env},vers=3.0,uid=1000,gid=1000"

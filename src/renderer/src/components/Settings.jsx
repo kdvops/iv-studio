@@ -1120,10 +1120,16 @@ function CivitaiCard({ n, settings, setSettings, notify }) {
       <SetField label="API key">
         {settings.hasCivitaiKey ? (
           <div className="set-inline">
-            <Pill tone="ok">Saved · encrypted on this PC</Pill>
-            <button className="link-btn" onClick={() => saveKey('')}>
-              Remove
-            </button>
+            {settings.civitaiKeyFromEnv ? (
+              <Pill tone="ok">From CIVITAI_API_KEY</Pill>
+            ) : (
+              <>
+                <Pill tone="ok">Saved · encrypted on this PC</Pill>
+                <button className="link-btn" onClick={() => saveKey('')}>
+                  Remove
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <>

@@ -53,7 +53,18 @@ http://192.168.1.20:8188
 
 Not `127.0.0.1`: inside a container that address is the container itself, where nothing is listening. On your own PC, where IV Studio and ComfyUI share a machine, `127.0.0.1` is correct as always.
 
-Because IV Studio talks to that ComfyUI over its own API, everything that touches models happens there. Downloading a checkpoint, a LoRA or a workflow writes to **that** machine’s folders and its cache, so a container restart never loses a model and never downloads one twice. Model managers and the download buttons work against the remote ComfyUI the same way the desktop app does.
+IV Studio submits workflows and queries model inventories through ComfyUI's API. Some downloads can use
+ComfyUI-Manager remotely, but Civitai LoRA downloads write directly to the filesystem path returned by
+ComfyUI. For a remote ComfyUI that path must also be mounted in the IV Studio container and point to
+the same storage; otherwise the download can fail or land on the wrong machine.
+
+The included Compose configuration mounts `//10.0.0.111/modelos` at `/opt/ComfyUI/models`, matching
+the first LoRA path reported by this installation of ComfyUI. Set `SMB_USER` and `SMB_PASSWORD` in
+`.env` before starting it. The share must permit those credentials to write; Docker stores the password
+in the volume options, visible to Docker administrators. Values containing `$` should be single-quoted
+in `.env`; commas cannot be used in these CIFS mount options. Adapt both the share and the container
+mount target when using a different ComfyUI installation. This mount does not share ComfyUI's input
+or output folders.
 
 Keep port 8188 closed to the internet. It has no authentication: reach it from your LAN or a VPN, and let only IV Studio’s own port be published.
 
@@ -66,7 +77,10 @@ docker compose up -d --build
 
 Open http://127.0.0.1:4188.
 
-Compose builds the image, publishes `4188` on `127.0.0.1` only, and keeps everything IV Studio writes in the `iv-studio-data` volume mounted at `/data`.
+Compose builds the image, publishes `4188` on `127.0.0.1` only, and keeps IV Studio's data in
+`./data`, mounted at `/data`. The separately mounted SMB models share must be reachable for the
+container to start. An older installation may still have an unused `iv-studio-data` named volume;
+keep it until its contents have been migrated and verified.
 
 The image is plain Node plus ffmpeg, so it builds for `linux/arm64` as well as `linux/amd64` — an NVIDIA DGX Spark or an Apple Silicon Mac included. Build it on the machine that will run it:
 

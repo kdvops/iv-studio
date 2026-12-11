@@ -15,3 +15,7 @@ build
 skills
 test
 README.md
+
+# Runtime folders mounted by docker-compose
+data
+comfy

@@ -134,6 +134,14 @@ export function install() {
   // says which copy is running, for the About page and so fileurl.js can rewrite media URLs
   api.web = true
   api.files = { ...api.files, pick: pickFiles }
+  // The container has no browser to open a link in, so the page opens it in a new tab itself (https only, as main does).
+  api.links = {
+    ...api.links,
+    open: async (url) => {
+      if (/^https:\/\//.test(String(url))) window.open(url, '_blank', 'noopener,noreferrer')
+      return true
+    }
+  }
   window.ivstudio = api
 }
 

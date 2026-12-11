@@ -6,3 +6,7 @@ __pycache__/
 test/.data/
 .env
 .web-token
+
+# Local runtime folders of the container
+/data/
+/comfy/
