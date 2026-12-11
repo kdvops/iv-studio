@@ -66,6 +66,18 @@ in `.env`; commas cannot be used in these CIFS mount options. Adapt both the sha
 mount target when using a different ComfyUI installation. This mount does not share ComfyUI's input
 or output folders.
 
+On the LoRAs page, **Scan ComfyUI for LoRAs** indexes the files ComfyUI lists, including files
+installed outside IV Studio. It reads them to calculate SHA-256 hashes, caches the results in `/data`,
+and refreshes the installed badges; the first scan can take a long time over a network share. A
+changed file is checked again. Inaccessible model folders are reported and must be mounted before
+the scan can finish. Civitai versions without a published SHA-256 cannot be identified this way.
+If the duplicate check is incomplete, downloading requires an explicit confirmation.
+
+In Setup's Optional tools, the downloaded count includes only models ComfyUI reports as present;
+queued and active downloads are shown separately. For a network ComfyUI, IV Studio also checks the
+loader inventory before reporting a model download as complete. If the file was saved but ComfyUI
+cannot see it, check the shared mount and the required loader, then use **Check again**.
+
 Keep port 8188 closed to the internet. It has no authentication: reach it from your LAN or a VPN, and let only IV Studio’s own port be published.
 
 ## Run it in a container

@@ -3,6 +3,7 @@ import Stage from './Stage'
 import QuickBar from './AudioQuick'
 import { fileUrl } from './edit/model'
 import Loading from './Loading'
+import { ask } from './Confirm'
 
 // LoRAs as pictures, for every model family IV Studio runs (civitai.js LORA_FAMILIES: MiniMax H3, LTX-2.5, Wan 2.1,
 // Flux 3 Klein, Flux.2 Klein, Krea 2, Qwen Image 2.1, Z-Image, SDXL, Moss): Civitai's (Discover) and the ones on this
@@ -110,9 +111,49 @@ function useProgress() {
   return dl
 }
 
+function useLoraScan() {
+  const [scan, setScan] = useState({ status: 'idle', checked: 0, total: 0, errors: [] })
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    let active = true
+    let received = false
+    const off = L().onScanProgress((state) => {
+      received = true
+      setScan(state)
+      if (state.status === 'done' || state.status === 'error') setRevision((n) => n + 1)
+    })
+    L().scanState().then((state) => {
+      if (active && !received) setScan(state)
+    }, (err) => {
+      if (active && !received) setScan({ status: 'error', errors: [err.message] })
+    })
+    return () => { active = false; off() }
+  }, [])
+  const start = () => {
+    setScan({ status: 'scanning', checked: 0, total: 0, errors: [] })
+    L().scan().catch((err) => setScan((s) => ({ ...s, status: 'error', errors: [err.message] })))
+  }
+  return { scan, revision, start }
+}
+
+function ScanLoras({ scan, start }) {
+  const running = scan.status === 'scanning'
+  return (
+    <div className="lora-modal-section">
+      <button className="btn btn-small" onClick={start} disabled={running}>
+        {running ? 'Scanning ComfyUI…' : 'Scan ComfyUI for LoRAs'}
+      </button>
+      {running && <span className="small dim"> {scan.checked} / {scan.total}{scan.current ? ` · ${scan.current}` : ''}</span>}
+      {scan.status === 'done' && <span className="small cloud-ok"> Checked {scan.checked} LoRAs.</span>}
+      {scan.status === 'error' && <p className="small pink">Scan incomplete: {(scan.errors || []).join(' · ')}</p>}
+      <span className="small dim"> Checks file hashes to recognise existing versions. The first scan may take a while over the network.</span>
+    </div>
+  )
+}
+
 // ---------- Discover: Civitai ----------
 // query / setQuery: the search words, when the page above owns them (the LoRAs page's banner shares them)
-function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared, setQuery: setShared }) {
+function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared, setQuery: setShared, revision = 0 }) {
   const [own, setOwn] = useState('')
   const query = setShared ? shared : own
   const setQuery = setShared || setOwn
@@ -123,6 +164,8 @@ function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [none, setNone] = useState(null)
+  const [checkError, setCheckError] = useState(null)
+  const orderedItems = useMemo(() => [...items].sort((a, b) => Number(!!b.installed) - Number(!!a.installed)), [items])
   const typed = useRef(null)
   async function load(more = false) {
     setBusy(true)
@@ -132,6 +175,7 @@ function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared,
       setItems((x) => (more ? [...x, ...page.items] : page.items))
       setNext(page.next)
       setNone(page.none || null)
+      setCheckError(page.installationCheckError || null)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -142,7 +186,7 @@ function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared,
     clearTimeout(typed.current)
     typed.current = setTimeout(() => load(false), query ? 450 : 0)
     return () => clearTimeout(typed.current)
-  }, [query, tag, sort, family])
+  }, [query, tag, sort, family, revision])
   return (
     <div className="lora-discover">
       <div className="lora-bar">
@@ -162,8 +206,9 @@ function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared,
         {meta?.mature && <span className="mono small pink lora-mode">Mature on · civitai.red</span>}
       </div>
       {error && <p className="notice">{error}</p>}
+      {checkError && <p className="notice">Installed status may be incomplete. {checkError}</p>}
       <div className={`lora-grid ${compact ? 'compact' : ''}`}>
-        {items.map((m) => (
+        {orderedItems.map((m) => (
           <button key={m.id} className={`lora-card ${m.installed ? 'installed' : ''}`} onClick={() => onOpen(m)}>
             <LoraThumb preview={m.previews[0]} label={m.name} mature={m.mature || m.previews[0]?.mature} />
             <span className="lora-card-body">
@@ -178,7 +223,7 @@ function Discover({ meta, onOpen, compact = false, family = 'h3', query: shared,
         ))}
       </div>
       {!busy && !error && items.length === 0 && <p className="dim">{none || 'Nothing matches. Try another word or tag.'}</p>}
-      <div className="lora-more">{busy ? <Loading label="Loading more" small /> : next && <button className="btn btn-small" onClick={() => load(true)}>Show more</button>}</div>
+      <div className="lora-more">{busy ? <Loading label="Loading and checking installed LoRAs" small /> : next && <button className="btn btn-small" onClick={() => load(true)}>Show more</button>}</div>
       <p className="small dim">From Civitai. Each LoRA keeps its maker's licence, shown before you download. LoRAs of real people aren't shown.</p>
     </div>
   )
@@ -222,9 +267,11 @@ function Details({ id, meta, onClose, onUse, go }) {
   }, [viewing, gallery.length])
   const state = v ? dl[v.id] : null
   async function download() {
+    const unverified = !!m.installationCheckError || !v.file.sha256
+    if (unverified && !(await ask({ title: 'Unable to check for duplicates', message: `${m.installationCheckError || 'Civitai did not provide a SHA-256 for this version.'} This LoRA may already exist in ComfyUI. Download anyway?`, confirm: 'Download anyway' }))) return
     setBusy(true)
     try {
-      const r = await L().download({ modelId: m.id, versionId: v.id })
+      const r = await L().download({ modelId: m.id, versionId: v.id, allowUnverified: unverified })
       setM((x) => ({ ...x, versions: x.versions.map((y) => (y.id === v.id ? { ...y, installed: true, lora: r.lora } : y)) }))
     } catch (err) {
       setError(err.message)
@@ -236,13 +283,13 @@ function Details({ id, meta, onClose, onUse, go }) {
     navigator.clipboard?.writeText(text).then(() => (setCopied(what), setTimeout(() => setCopied(null), 1500)), () => {})
   }
   const pct = state?.total ? Math.floor((state.received / state.total) * 100) : 0
-  const installedName = v?.lora || state?.lora
+  const installedName = v?.lora
   const view = viewing != null ? gallery[viewing] : null
   return (
     <div className="lora-modal-backdrop" onClick={onClose}>
       <div className="lora-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={m?.name || 'LoRA'}>
         <div className="lora-modal-gallery">
-          {!m && !error && <Loading label="Loading" />}
+          {!m && !error && <Loading label="Loading and checking installed LoRAs" />}
           {m && gallery.length === 0 && <p className="dim">No previews to show.</p>}
           <div className="lora-modal-grid" style={{ columnCount: gallery.length <= 1 ? 1 : gallery.length <= 4 ? 2 : 3 }}>
             {gallery.map((p, i) => (
@@ -263,6 +310,8 @@ function Details({ id, meta, onClose, onUse, go }) {
             </button>
           </div>
           {error && <p className="small pink">{error}</p>}
+          {m?.installationCheckError && <p className="small pink">Installed status may be incomplete. {m.installationCheckError}</p>}
+          {v?.file && !v.file.sha256 && <p className="small pink">Civitai did not provide a SHA-256 for this version, so an existing copy cannot be identified automatically.</p>}
           {m && (
             <>
               <h2 className="lora-details-title">{m.name}</h2>
@@ -656,6 +705,8 @@ export function LorasPage({ notify, go, addLoraToCreate }) {
   }
   const [open, setOpen] = useState(null)
   const [items, setItems, reload] = useYours()
+  const { scan, revision, start } = useLoraScan()
+  useEffect(() => { if (revision) reload() }, [revision])
   const counts = useMemo(() => {
     const c = {}
     for (const x of items || []) if (x.family) c[x.family] = (c[x.family] || 0) + 1
@@ -676,6 +727,7 @@ export function LorasPage({ notify, go, addLoraToCreate }) {
         <span className="lede-small dim">Pick a model, then find its LoRAs on Civitai and download them straight into ComfyUI, or browse the ones you already have. Shots use MiniMax H3's; pictures use their own model's.</span>
       </p>
       <FamilyBar families={meta?.families} value={family} onChange={setFamily} counts={counts} />
+      <ScanLoras scan={scan} start={start} />
       {fam && <p className="small dim lora-fam-uses">{fam.label}: {fam.uses}.</p>}
       <div className="lora-tabs segmented">
         <button className={tab === 'discover' ? 'on' : ''} onClick={() => setTab('discover')}>
@@ -695,12 +747,12 @@ export function LorasPage({ notify, go, addLoraToCreate }) {
           {tab === 'recommended' && family === 'h3' ? (
             <Recommended notify={notify} go={go} onUse={(l) => use({ ...l, family: 'h3' })} />
           ) : tab === 'discover' ? (
-            <Discover meta={meta} family={family} onOpen={(m) => setOpen(m.id)} query={query} setQuery={setQuery} />
+            <Discover meta={meta} family={family} onOpen={(m) => setOpen(m.id)} query={query} setQuery={setQuery} revision={revision} />
           ) : (
             <Yours meta={meta} family={family} items={items} setItems={setItems} notify={notify} onOpenCivitai={(id) => setOpen(id)} onPick={['ltx', 'wan'].includes(family) ? null : (x) => use({ name: x.name, words: x.prefs.triggers || x.civitai?.trainedWords || [], title: x.civitai?.name || loraTitle(x.name), family: x.family || family })} />
           )}
         </div>
-        {open && <Details key={open} id={open} meta={meta} go={go} onClose={() => setOpen(null)} onUse={(l) => (reload(), use(l))} />}
+        {open && <Details key={`${open}-${revision}`} id={open} meta={meta} go={go} onClose={() => setOpen(null)} onUse={(l) => (reload(), use(l))} />}
       </div>
     </div>
   )
@@ -714,6 +766,8 @@ export function LoraPicker({ onPick, onClose, notify, go, family = 'h3' }) {
   const [meta, setMeta] = useState(null)
   const [open, setOpen] = useState(null)
   const [items, setItems, reload] = useYours()
+  const { scan, revision, start } = useLoraScan()
+  useEffect(() => { if (revision) reload() }, [revision])
   useEffect(() => {
     L().meta().then(setMeta)
     const esc = (e) => e.key === 'Escape' && onClose()
@@ -737,15 +791,16 @@ export function LoraPicker({ onPick, onClose, notify, go, family = 'h3' }) {
             Close ×
           </button>
         </div>
+        <ScanLoras scan={scan} start={start} />
         <div className="lora-layout">
           <div>
             {tab === 'yours' ? (
               <Yours compact meta={meta} family={family} items={items} setItems={setItems} notify={notify} onOpenCivitai={(id) => setOpen(id)} onPick={(x) => onPick({ name: x.name, words: x.prefs.triggers || x.civitai?.trainedWords || [], title: x.civitai?.name || loraTitle(x.name) })} />
             ) : (
-              <Discover compact meta={meta} family={family} onOpen={(m) => setOpen(m.id)} />
+              <Discover compact meta={meta} family={family} onOpen={(m) => setOpen(m.id)} revision={revision} />
             )}
           </div>
-          {open && <Details key={open} id={open} meta={meta} go={go && ((p) => (onClose(), go(p)))} onClose={() => setOpen(null)} onUse={(l) => onPick(l)} />}
+          {open && <Details key={`${open}-${revision}`} id={open} meta={meta} go={go && ((p) => (onClose(), go(p)))} onClose={() => setOpen(null)} onUse={(l) => onPick(l)} />}
         </div>
       </div>
     </div>

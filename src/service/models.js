@@ -9,6 +9,8 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable, Transform } from 'node:stream'
 import { catalogModels, hasModelFile, installModelRemote, modelFolderKey, modelFolderKeys } from './comfyupdate.js'
+import { isLocalUrl } from './comfylauncher.js'
+import { modelOptions, resolveModel } from './setup.js'
 
 // The ComfyUI folder a model goes in: prefer the folder named exactly like the manifest's model type
 // (ComfyUI lists unet before diffusion_models), from the first install ComfyUI reports.
@@ -52,8 +54,9 @@ export const authFor = (url, token = hfToken()) => (token && /^https:\/\/hugging
 const GATED = (url) => `This model is gated: open ${url.replace(/\/resolve\/.*/, '')} while logged in to Hugging Face, accept its licence, then add a Read token in Settings → Setup → Optional tools (or run hf auth login) and try again.`
 
 // Size and SHA-256 as Hugging Face publishes them, without downloading.
-export async function upstreamInfo(url) {
-  const res = await fetch(url, { method: 'HEAD', redirect: 'manual', headers: authFor(url) })
+export async function upstreamInfo(url, { signal } = {}) {
+  const timeout = AbortSignal.timeout(30000)
+  const res = await fetch(url, { method: 'HEAD', redirect: 'manual', headers: authFor(url), signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
   const sha256 = res.headers.get('x-linked-etag')?.replace(/"/g, '')
   const size = Number(res.headers.get('x-linked-size') || res.headers.get('content-length')) || null
   if (res.status === 401 || res.status === 403) throw new Error(/huggingface\.co/.test(url) ? GATED(url) : 'The host refused the download. The model may need its licence accepted on its page first.')
@@ -153,10 +156,14 @@ export class ModelInstaller {
   async download(model, signal) {
     if (this.remoteManage?.()) return this.downloadRemote(model, signal)
     const target = await modelTarget(this.comfy, model)
-    if (fs.existsSync(target)) return this.set(model.id, { status: 'done', path: target })
+    if (fs.existsSync(target)) {
+      await this.ensureVisible(model)
+      return this.set(model.id, { status: 'done', path: target })
+    }
+    this.set(model.id, { status: 'downloading', received: 0, total: model.size || null, path: target })
     // a pinned SHA-256 in the manifest (the Recommended shelf) wins over the one the host publishes; one that isn't a
     // real hash (Hugging Face shows "****…" for a gated file to anyone without access: #32) is ignored
-    const up = await upstreamInfo(model.url)
+    const up = await upstreamInfo(model.url, { signal })
     const pinned = /^[0-9a-f]{64}$/.test(model.sha256 || '') ? model.sha256 : null
     const sha256 = pinned || up.sha256
     const size = up.size || model.size
@@ -201,7 +208,16 @@ export class ModelInstaller {
       throw new Error('The download did not match its published checksum and was removed. Try again.')
     }
     fs.renameSync(part, target)
+    await this.ensureVisible(model)
     this.set(model.id, { status: 'done', received, total: size, path: target, sha256: digest, verified: !!sha256 })
+  }
+
+  async ensureVisible(model) {
+    if (!this.comfy.url || isLocalUrl(this.comfy.url)) return
+    const info = await this.comfy.objectInfo()
+    if (!resolveModel(model, modelOptions(info, model) || [])) {
+      throw new Error(`${model.label} is not visible to ComfyUI after downloading. Check that the model folder is shared with the ComfyUI machine and that its loader is installed, then check again.`)
+    }
   }
 
   // A model for a ComfyUI that isn't on this PC: ComfyUI-Manager there downloads it into that ComfyUI's own models
@@ -217,13 +233,15 @@ export class ModelInstaller {
     }
     try {
       stopped()
+      this.set(model.id, { status: 'downloading', remote: true, total: model.size || null })
       const [keys, catalog] = await Promise.all([modelFolderKeys(this.comfy), catalogModels(this.comfy)])
       const hit = catalogMatch(model, catalog, keys)
       if (!hit) throw hand('ComfyUI-Manager there has no entry for it, and Manager only downloads files named in its own model list')
       const folderKey = modelFolderKey(hit.entry, keys) || kind
       const where = `ComfyUI/models/${folderKey}/${hit.entry.filename}`
       // Manager's own flag is a hint; the folder listing on that PC is what ComfyUI will really find there
-      if (hit.entry.installed === 'True' || (await hasModelFile(this.comfy, folderKey, hit.entry.filename))) {
+      if (await hasModelFile(this.comfy, folderKey, hit.entry.filename)) {
+        await this.ensureVisible(model)
         return this.set(model.id, { status: 'done', remote: true, verified: false, path: where })
       }
       stopped()
@@ -244,6 +262,7 @@ export class ModelInstaller {
           this.set(model.id, { status: 'downloading', remote: true, total: size, path: where })
         }
       })
+      await this.ensureVisible(model)
       this.set(model.id, { status: 'done', remote: true, verified: res.verified, total: size, path: where })
     } catch (err) {
       if (err?.ivStopped) {

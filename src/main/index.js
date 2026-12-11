@@ -1085,13 +1085,15 @@ app.whenReady().then(async () => {
   handle('images:saveMask', (dataUrl) => images.saveMask(dataUrl))
   handle('images:lastFrame', (opts) => images.lastFrame(opts))
   // ---------- LoRAs: Civitai's H3 LoRAs and the ones on this PC ----------
-  civitai = new Civitai({ dataDir: DATA, comfy: new Comfy(readSettings(BASE).comfyUrl), key: () => unseal(readSettings(BASE).civitaiKey) || civitaiEnvKey(), mature: () => !!readSettings(BASE).civitaiMature, onProgress: (u) => send('loras:progress', u) })
+  civitai = new Civitai({ dataDir: DATA, comfy: new Comfy(readSettings(BASE).comfyUrl), key: () => unseal(readSettings(BASE).civitaiKey) || civitaiEnvKey(), mature: () => !!readSettings(BASE).civitaiMature, onProgress: (u) => send('loras:progress', u), onScanProgress: (u) => send('loras:scanProgress', u) })
   handle('loras:meta', () => ({ tags: LORA_TAGS, sorts: LORA_SORTS, families: LORA_FAMILIES, sites: CIVITAI_SITES, mature: !!readSettings(BASE).civitaiMature, hasKey: !!readSettings(BASE).civitaiKey || !!civitaiEnvKey() }))
   handle('loras:search', (opts) => civitai.search(opts))
   handle('loras:model', (id) => civitai.model(id))
   handle('loras:download', (opts) => civitai.download(opts))
   handle('loras:downloads', () => civitai.downloadState())
   handle('loras:yours', () => civitai.yours())
+  handle('loras:scan', () => civitai.scan())
+  handle('loras:scanState', () => civitai.scanState())
   handle('loras:identify', (name) => civitai.identify(name))
   handle('loras:prefs', (name, patch) => civitai.setPrefs(name, patch))
   // the Recommended shelf: tested H3 LoRAs, pinned, downloaded by the same installer as Setup's models

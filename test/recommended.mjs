@@ -67,6 +67,26 @@ await ok('a download matching its pinned SHA-256 lands; one that doesn’t is re
   assert.ok(!fs.existsSync(path.join(loras, 'MiniMax H3', 'Recommended', 'bad.safetensors')))
   assert.ok(!fs.existsSync(path.join(loras, 'MiniMax H3', 'Recommended', 'bad.safetensors.part')))
 })
+await ok('a shared-folder download is only complete if remote ComfyUI sees the model', async () => {
+  let visible = false
+  const remote = {
+    url: 'http://192.0.2.1:8188',
+    req: comfy.req,
+    objectInfo: async () => ({ LoraLoaderModelOnly: { input: { required: { lora_name: [visible ? ['MiniMax H3/Recommended/remote.safetensors'] : []] } } } })
+  }
+  const model = { id: 'remote', label: 'Remote LoRA', match: 'remote.safetensors', loader: 'LoraLoaderModelOnly.lora_name', folder: 'loras/MiniMax H3/Recommended', url, size: body.length, sha256: good }
+  const updates = []
+  const inst = new ModelInstaller({ comfy: remote, manifest: { models: [model] }, onUpdate: (update) => updates.push(update.status) })
+  const finish = async () => { while (inst.running || inst.queue.length) await new Promise((r) => setTimeout(r, 20)); return inst.status().remote }
+  inst.enqueue(['remote'])
+  const absent = await finish()
+  assert.equal(absent.status, 'error')
+  assert.ok(updates.includes('downloading') && !updates.includes('done'))
+  assert.match(absent.error, /not visible to ComfyUI/)
+  visible = true
+  inst.enqueue(['remote'])
+  assert.equal((await finish()).status, 'done')
+})
 srv.close()
 
 await ok('the turnaround graph follows the Contact Sheet example: ref2va, the LoRA, res_multistep / simple, 28 steps', () => {

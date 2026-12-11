@@ -201,7 +201,11 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
   const [view, setViewState] = useState(() => localStorage.getItem(VIEW_KEY) || 'attention')
   const [toggled, setToggled] = useState({})
   const [openAreas, setOpenAreas] = useState({}) // optional tool groups showing their files
-  const items = setup?.items || []
+  const items = useMemo(() => (setup?.items || []).map((i) =>
+    i.kind === 'model' && i.status === 'ok' && ACTIVE.includes(dl[i.model]?.status)
+      ? { ...i, status: i.optional ? 'warn' : 'missing' }
+      : i
+  ), [setup, dl])
   const setView = (v) => (setViewState(v), localStorage.setItem(VIEW_KEY, v))
   const updates = useComfyUpdates()
 
@@ -406,6 +410,8 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
             {x.id === 'extras' &&
               groups.map(([area, list]) => {
                 const want = list.filter((i) => i.status !== 'ok' && !ACTIVE.includes(dl[i.model]?.status))
+                const installed = list.filter((i) => i.status === 'ok').length
+                const active = list.filter((i) => i.status !== 'ok' && ACTIVE.includes(dl[i.model]?.status)).length
                 const bytes = want.reduce((n, i) => n + (i.size || 0), 0)
                 const total = list.reduce((n, i) => n + (i.size || 0), 0)
                 const [, , where, what] = areaInfo(area)
@@ -415,7 +421,7 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
                     <div className="setup-area-head">
                       <h3>{area}</h3>
                       <span className="mono dim small">
-                        {list.length - want.length} of {list.length}
+                        {installed} of {list.length} downloaded{active ? ` · ${active} in progress` : ''}
                       </span>
                       {want.length > 0 && !remote && (
                         <button className="btn btn-small" onClick={() => window.ivstudio.models.download(want.map((i) => i.model))}>

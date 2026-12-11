@@ -8,7 +8,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { Comfy } from '../src/service/comfy.js'
-import { checkUpdates, copySnapshot, ensureIdle, latestStable, managerInfo, managerReq, packFolders, readRecord, reenable, restart, resultOf, saveSnapshot, undo, update, writeRecord } from '../src/service/comfyupdate.js'
+import { checkUpdates, copySnapshot, ensureIdle, hasModelFile, installModelRemote, latestStable, managerInfo, managerReq, packFolders, readRecord, reenable, restart, resultOf, saveSnapshot, undo, update, writeRecord } from '../src/service/comfyupdate.js'
 import { Studio } from '../src/service/studio.js'
 import { summarize } from '../src/service/appupdate.js'
 
@@ -52,7 +52,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(status, { 'Content-Type': typeof data === 'string' ? 'text/plain' : 'application/json' })
       res.end(data === undefined ? '' : typeof data === 'string' ? data : JSON.stringify(data))
     }
-    const guarded = ['/manager/queue/update_all', '/manager/queue/update', '/snapshot/restore', '/manager/reboot']
+    const guarded = ['/manager/queue/update_all', '/manager/queue/update', '/manager/queue/start', '/snapshot/restore', '/manager/reboot']
     if (guarded.includes(route) && !['weak', 'normal', 'normal-'].includes(state.security)) return send(403, 'A security error has occurred.')
     if (route === '/manager/version') return state.version ? send(200, state.version) : send(404, 'Not Found')
     if (route === '/manager/policy/update') return send(200, state.policy)
@@ -71,7 +71,8 @@ const server = http.createServer((req, res) => {
     if (route === '/snapshot/getlist') return send(200, { items: [...state.snapshots].sort().reverse() })
     if (route === '/snapshot/save') return state.snapshots.push('2026-11-06_12-00-00_snapshot'), send(200)
     if (route === '/manager/queue/update_all') return state.managerBusy ? send(401) : send(200)
-    if (['/manager/queue/reset', '/manager/queue/update_comfyui', '/manager/queue/start', '/snapshot/restore', '/manager/reboot'].includes(route)) return send(200)
+    if (route === '/models/loras') return send(200, state.modelFiles || [])
+    if (['/manager/queue/reset', '/manager/queue/update_comfyui', '/manager/queue/install_model', '/manager/queue/start', '/snapshot/restore', '/manager/reboot'].includes(route)) return send(200)
     send(404, 'Not Found')
   })
 })
@@ -80,6 +81,36 @@ const comfy = new Comfy(`http://127.0.0.1:${server.address().port}`)
 const finished = (nodepack_result) => () => ({ done: Promise.resolve({ nodepack_result }), close() {} })
 
 try {
+  await ok('remote model detection finds files in subfolders', async () => {
+    state.modelFiles = ['styles/test.safetensors']
+    assert.equal(await hasModelFile(comfy, 'loras', 'test.safetensors'), true)
+    assert.equal(await hasModelFile(comfy, 'loras', 'other/test.safetensors'), false)
+    state = fresh()
+  })
+
+  await ok('Manager success without a visible model is an error', async () => {
+    const listen = (_comfy, { clientId }) => ({ done: Promise.resolve({ model_result: { [clientId]: 'success' } }), close() {} })
+    await assert.rejects(installModelRemote(comfy, { filename: 'test.safetensors' }, { folderKey: 'loras', listen, every: 5, timeoutMs: 200 }), /reported success.*not in/)
+    state = fresh()
+  })
+
+  await ok('Manager start errors are reported instead of pretending the download is queued', async () => {
+    state.security = 'high'
+    const listen = () => ({ done: new Promise(() => {}), close() {} })
+    await assert.rejects(installModelRemote(comfy, { filename: 'test.safetensors' }, { folderKey: 'loras', listen, every: 5, timeoutMs: 200 }), (e) => e.code === 'security')
+    state = fresh()
+  })
+
+  await ok('a file appearing during a Manager download is not finished until its queue completes', async () => {
+    state.modelFiles = ['styles/test.safetensors']
+    state.processingPolls = 2
+    const listen = () => ({ done: new Promise(() => {}), close() {} })
+    const result = await installModelRemote(comfy, { filename: 'test.safetensors' }, { folderKey: 'loras', listen, every: 5, timeoutMs: 500 })
+    assert.equal(result.verified, true)
+    assert.ok(state.calls.filter((c) => c === 'GET /manager/queue/status').length >= 3)
+    state = fresh()
+  })
+
   // ---------- Task 1: info and the check ----------
   await ok('managerInfo reads Manager’s version and update policy', async () => {
     assert.deepEqual(await managerInfo(comfy), { present: true, version: 'V3.42', policy: 'stable-comfyui' })

@@ -87,6 +87,11 @@ const writeJson = (file, value) => {
 }
 const slug = (s) => String(s || 'lora').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '').slice(0, 60) || 'lora'
 const now = () => new Date().toISOString()
+async function fileHash(file) {
+  const hash = createHash('sha256')
+  await pipeline(fs.createReadStream(file), new Transform({ transform: (chunk, _encoding, done) => (hash.update(chunk), done()) }))
+  return hash.digest('hex')
+}
 // Civitai descriptions are HTML; the app shows plain text.
 const plain = (html) =>
   String(html || '')
@@ -118,13 +123,16 @@ export function previewUrl(img, width = PREVIEW_WIDTH) {
 
 export class Civitai {
   // key(): the person's Civitai API key or null. mature(): whether "Show mature LoRAs" is on.
-  constructor({ dataDir, comfy, key = () => null, mature = () => false, onProgress }) {
+  constructor({ dataDir, comfy, key = () => null, mature = () => false, onProgress, onScanProgress }) {
     this.dir = path.join(dataDir, 'loras')
     this.comfy = comfy
     this.key = key
     this.mature = mature
     this.onProgress = onProgress || (() => {})
+    this.onScanProgress = onScanProgress || (() => {})
     this.downloads = new Map() // versionId -> {status, received, total, error, name}
+    this.hashJobs = new Map()
+    this.scanStatus = { status: 'idle', total: 0, checked: 0, errors: [] }
   }
 
   site = () => (this.mature() ? CIVITAI_SITES.mature : CIVITAI_SITES.safe)
@@ -164,10 +172,9 @@ export class Civitai {
     const files = (version?.files || []).filter((f) => f.type === 'Model' || /\.safetensors$/i.test(f.name))
     return files.find((f) => f.primary) || files.find((f) => /\.safetensors$/i.test(f.name)) || files[0] || null
   }
-  summary(m) {
+  summary(m, matches = new Map()) {
     const v = m.modelVersions?.[0]
     const file = this.pickFile(v)
-    const installed = this.installedShas()
     return {
       id: m.id,
       name: m.name,
@@ -180,7 +187,7 @@ export class Civitai {
       file: file ? { id: file.id, name: file.name, size: Math.round(file.sizeKB * 1024), sha256: file.hashes?.SHA256?.toLowerCase() || null } : null,
       // the newest version's clips, or an earlier version's when it has none to show
       previews: this.previews((m.modelVersions || []).find((x) => this.previews(x.images, 1).length)?.images, 2),
-      installed: !!(file?.hashes?.SHA256 && installed.has(file.hashes.SHA256.toLowerCase()))
+      installed: !!(file?.hashes?.SHA256 && matches.has(file.hashes.SHA256.toLowerCase()))
     }
   }
 
@@ -196,25 +203,29 @@ export class Civitai {
     if (tag) q.set('tag', tag)
     if (cursor) q.set('cursor', String(cursor))
     const page = await this.api(`/models?${q}`)
-    const items = (page?.items || []).filter((m) => this.allowed(m)).map((m) => this.summary(m))
-    return { items, next: page?.metadata?.nextCursor || null, mature: this.mature() }
+    const models = (page?.items || []).filter((m) => this.allowed(m))
+    const check = await this.checkInstalled(models.map((m) => this.pickFile(m.modelVersions?.[0])), { hashMissing: false })
+    const items = models.map((m) => this.summary(m, check.matches))
+    return { items, next: page?.metadata?.nextCursor || null, mature: this.mature(), installationCheckError: check.error }
   }
 
   // Everything about one model: its versions, example clips, trigger words, licence and description.
   async model(id) {
     const m = await this.api(`/models/${Number(id)}`)
     if (!m || !this.allowed(m)) throw new Error('That LoRA isn’t available here.')
-    const installed = this.installedShas()
+    const versions = (m.modelVersions || []).filter((v) => FAMILY_BY_BASE.has(v.baseModel))
+    const check = await this.checkInstalled(versions.map((v) => this.pickFile(v)))
     return {
-      ...this.summary(m),
+      ...this.summary(m, check.matches),
+      installationCheckError: check.error,
       description: plain(m.description).slice(0, 4000),
       url: `${this.site()}/models/${m.id}`,
       licence: { commercial: (m.allowCommercialUse || []).length > 0, commercialUses: m.allowCommercialUse || [], derivatives: !!m.allowDerivatives, creditNeeded: !m.allowNoCredit },
-      versions: (m.modelVersions || [])
-        .filter((v) => FAMILY_BY_BASE.has(v.baseModel))
+      versions: versions
         .map((v) => {
           const f = this.pickFile(v)
-          return { id: v.id, name: v.name, baseModel: v.baseModel, family: FAMILY_BY_BASE.get(v.baseModel), publishedAt: v.publishedAt, trainedWords: v.trainedWords || [], notes: plain(v.description).slice(0, 1500), file: f ? { id: f.id, name: f.name, size: Math.round(f.sizeKB * 1024), sha256: f.hashes?.SHA256?.toLowerCase() || null } : null, previews: this.previews(v.images, 16, true), installed: !!(f?.hashes?.SHA256 && installed.has(f.hashes.SHA256.toLowerCase())) }
+          const lora = f?.hashes?.SHA256 ? check.matches.get(f.hashes.SHA256.toLowerCase()) : null
+          return { id: v.id, name: v.name, baseModel: v.baseModel, family: FAMILY_BY_BASE.get(v.baseModel), publishedAt: v.publishedAt, trainedWords: v.trainedWords || [], notes: plain(v.description).slice(0, 1500), file: f ? { id: f.id, name: f.name, size: Math.round(f.sizeKB * 1024), sha256: f.hashes?.SHA256?.toLowerCase() || null } : null, previews: this.previews(v.images, 16, true), installed: !!lora, lora: lora || null }
         })
     }
   }
@@ -228,10 +239,89 @@ export class Civitai {
     return new Set(Object.values(this.library().files).map((f) => f.sha256).filter(Boolean))
   }
 
+  async hashInstalled(it) {
+    if (it.sha256) return it.sha256
+    if (this.hashJobs.has(it.file)) return this.hashJobs.get(it.file)
+    const task = (async () => {
+      const before = fs.statSync(it.file)
+      const sha256 = await fileHash(it.file)
+      const after = fs.statSync(it.file)
+      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error(`The LoRA ${it.name} changed while checking it.`)
+      const lib = this.library()
+      const known = lib.files[it.name]
+      lib.files[it.name] = { ...(known?.size === after.size && known?.mtime === after.mtimeMs ? known : {}), size: after.size, mtime: after.mtimeMs, sha256 }
+      this.saveLibrary(lib)
+      return sha256
+    })()
+    this.hashJobs.set(it.file, task)
+    try {
+      return await task
+    } finally {
+      this.hashJobs.delete(it.file)
+    }
+  }
+
+  scanState = () => this.scanStatus
+  setScan(patch) {
+    this.scanStatus = { ...this.scanStatus, ...patch }
+    this.onScanProgress(this.scanStatus)
+  }
+  async scan() {
+    if (this.scanStatus.status === 'scanning') throw new Error('A ComfyUI LoRA scan is already running.')
+    this.setScan({ status: 'scanning', total: 0, checked: 0, current: null, errors: [] })
+    try {
+      const items = await this.yours()
+      this.setScan({ total: items.length })
+      const errors = []
+      for (const it of items) {
+        this.setScan({ current: it.name })
+        try {
+          if (!it.file) throw new Error('File is not accessible; check the shared ComfyUI model folders.')
+          await this.hashInstalled(it)
+        } catch (err) {
+          errors.push(`${it.name}: ${err.message}`)
+        }
+        this.setScan({ checked: this.scanStatus.checked + 1, errors: [...errors] })
+      }
+      this.setScan({ status: errors.length ? 'error' : 'done', current: null })
+      return this.scanStatus
+    } catch (err) {
+      this.setScan({ status: 'error', current: null, errors: [err.message] })
+      throw err
+    }
+  }
+
+  // Only hash files whose size could match a Civitai result. Cache hashes until the file changes.
+  async checkInstalled(files, { hashMissing = true } = {}) {
+    const wanted = files.filter((f) => f?.hashes?.SHA256)
+    const matches = new Map()
+    if (!wanted.length) return { matches, error: null }
+    try {
+      const items = await this.yours()
+      const missing = items.some((it) => !it.file)
+      for (const it of items) {
+        if (!it.file) continue
+        const candidates = wanted.filter((f) => {
+          const size = Number(f.sizeKB) * 1024
+          return Number.isFinite(size) && size > 0 && Math.abs(it.size - size) <= 1024
+        })
+        if (!candidates.length) continue
+        const sha = it.sha256 || (hashMissing ? await this.hashInstalled(it) : null)
+        if (!sha) continue
+        if (candidates.some((f) => f.hashes.SHA256.toLowerCase() === sha.toLowerCase())) matches.set(sha.toLowerCase(), it.name)
+      }
+      const noSize = wanted.some((f) => !Number.isFinite(Number(f.sizeKB)) || Number(f.sizeKB) <= 0)
+      return { matches, error: missing ? 'Some ComfyUI LoRA files are not accessible to IV Studio. Check the shared model folders.' : noSize ? 'Civitai did not provide a file size, so existing copies cannot be checked.' : null }
+    } catch (err) {
+      return { matches, error: `Could not check installed LoRAs: ${err.message}` }
+    }
+  }
+
   // Every LoRA ComfyUI can load, with what's known about it.
   async yours() {
     const info = await this.comfy.objectInfo('LoraLoaderModelOnly')
-    const names = comboOptions(info, 'LoraLoaderModelOnly', 'lora_name') || []
+    const names = comboOptions(info, 'LoraLoaderModelOnly', 'lora_name')
+    if (!names) throw new Error('ComfyUI did not provide its LoRA inventory.')
     const folders = await this.loraFolders()
     const lib = this.library()
     const items = []
@@ -255,9 +345,7 @@ export class Civitai {
     const it = items.find((x) => x.name === name)
     if (!it?.file) throw new Error(`ComfyUI has no LoRA called ${name}.`)
     const st = fs.statSync(it.file)
-    const hash = createHash('sha256')
-    await pipeline(fs.createReadStream(it.file), new Transform({ transform: (c, _e, cb) => (hash.update(c), cb()) }))
-    const sha256 = hash.digest('hex')
+    const sha256 = await fileHash(it.file)
     const v = await this.api(`/model-versions/by-hash/${sha256}`)
     let civitai = null
     if (v && !v.poi && !v.minor && !v.model?.poi && !v.model?.minor) {
@@ -304,12 +392,14 @@ export class Civitai {
 
   // Downloads a version's file into ComfyUI's loras folder (Civitai/<model>/), checked against the SHA-256
   // Civitai publishes. Returns the LoRA name ComfyUI loads it by.
-  async download({ modelId, versionId }) {
+  async download({ modelId, versionId, allowUnverified = false }) {
     const key = this.key()
     if (!key) throw new Error('Downloading from Civitai needs your own Civitai API key: add it in Settings → Civitai. It’s free, from civitai.com → profile menu → Account settings → API keys.')
     const m = await this.model(modelId)
     const v = m.versions.find((x) => x.id === Number(versionId)) || m.versions[0]
     if (!v?.file) throw new Error('That version has no file to download.')
+    if (v.installed) throw new Error(`This version is already installed in ComfyUI: ${v.lora}.`)
+    if ((m.installationCheckError || !v.file.sha256) && allowUnverified !== true) throw new Error(`${m.installationCheckError || 'Civitai did not provide a SHA-256.'} Cannot safely check for duplicate downloads.`)
     if (this.downloads.get(v.id)?.status === 'downloading') throw new Error('That LoRA is already downloading.')
     const [root] = await this.loraFolders()
     if (!root) throw new Error('ComfyUI has no loras folder.')
@@ -317,7 +407,10 @@ export class Civitai {
     const fam = familyById(FAMILY_BY_BASE.get(v.baseModel))
     const rel = fam && fam.id !== 'h3' ? path.join('Civitai', fam.folder, slug(m.name), v.file.name) : path.join('Civitai', slug(m.name), v.file.name)
     const target = path.join(root, rel)
-    if (fs.existsSync(target)) return this.finish(m, v, target, rel)
+    if (fs.existsSync(target)) {
+      if (!v.file.sha256 || await fileHash(target) !== v.file.sha256) throw new Error(`A different or unverified file already exists at ${rel}. It was not overwritten.`)
+      return this.finish(m, v, target, rel)
+    }
     const part = `${target}.part`
     fs.mkdirSync(path.dirname(target), { recursive: true })
     const free = fs.statfsSync(path.dirname(target))
@@ -360,9 +453,10 @@ export class Civitai {
 
   async finish(m, v, target, rel, sha256 = v.file.sha256) {
     const st = fs.statSync(target)
-    const lib = this.library()
     const shown = v.previews[0] || m.previews[0] || null
-    lib.files[rel] = { size: st.size, mtime: st.mtimeMs, sha256, civitai: { modelId: m.id, versionId: v.id, name: m.name, version: v.name, baseModel: v.baseModel, trainedWords: v.trainedWords, mature: m.mature, preview: shown ? await this.cachePreview(v.id, shown).catch(() => null) : null }, checkedAt: now() }
+    const preview = shown ? await this.cachePreview(v.id, shown).catch(() => null) : null
+    const lib = this.library()
+    lib.files[rel] = { size: st.size, mtime: st.mtimeMs, sha256, civitai: { modelId: m.id, versionId: v.id, name: m.name, version: v.name, baseModel: v.baseModel, trainedWords: v.trainedWords, mature: m.mature, preview }, checkedAt: now() }
     this.saveLibrary(lib)
     this.set(v.id, { status: 'done', received: st.size, path: target, lora: rel })
     return { lora: rel, path: target, sha256, name: m.name, trainedWords: v.trainedWords, family: FAMILY_BY_BASE.get(v.baseModel) || null }

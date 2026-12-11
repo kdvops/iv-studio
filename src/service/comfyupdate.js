@@ -329,7 +329,7 @@ export async function hasModelFile(comfy, folderKey, filename) {
   const base = want.split('/').pop()
   return files.some((f) => {
     const name = String(f).replace(/\\/g, '/').toLowerCase()
-    return name === want || name === base
+    return name === want || (!want.includes('/') && name.split('/').pop() === base)
   })
 }
 
@@ -342,26 +342,40 @@ export async function installModelRemote(comfy, item, { filename = item?.filenam
   const uiId = `ivstudio-${randomUUID()}`
   const w = listen(comfy, { clientId: uiId })
   let event = null
+  let observedWorking = false
+  let statusErrors = 0
   w.done.then((msg) => { event = msg }, () => {})
   try {
     await managerReq(comfy, '/manager/queue/install_model', { method: 'POST', json: { ...item, ui_id: uiId }, timeout: 30000 })
     try {
       await managerReq(comfy, '/manager/queue/start', { method: 'POST', json: {}, timeout: 15000 })
-    } catch { /* Manager may already be busy with something else; the checks below still see our download. */ }
+    } catch (err) {
+      if (err?.code !== 'busy') throw err
+    }
     const started = Date.now()
     for (;;) {
       if (event) {
         const msg = String(event.model_result?.[uiId] ?? '')
-        if (msg.startsWith('success')) return { ok: true, message: msg, verified: true }
+        if (msg.startsWith('success')) {
+          if (folderKey && filename && !(await hasModelFile(comfy, folderKey, filename))) throw fail('http', `ComfyUI-Manager reported success, but ${filename} is not in ComfyUI/models/${folderKey}. Check its download log and model folders.`)
+          return { ok: true, message: msg, verified: !!(folderKey && filename) }
+        }
         if (event.model_result && uiId in event.model_result) throw fail('http', `ComfyUI-Manager couldn’t download it on that PC: ${msg || 'no reason given'}`)
         event = null // a run of somebody else's queue finishing: ours hasn't been reported yet
       }
-      if (folderKey && filename && await hasModelFile(comfy, folderKey, filename)) return { ok: true, message: 'success', verified: true }
       const left = timeoutMs - (Date.now() - started)
       if (left <= 0) throw fail('http', `After ${Math.round(timeoutMs / 60000)} minutes the file still isn’t in that PC’s ComfyUI/models/${folderKey || 'etc'} folder. ComfyUI-Manager may still be downloading it — look at its terminal on that PC.`)
-      const status = await managerReq(comfy, '/manager/queue/status').catch(() => null)
-      if (status) onProgress({ phase: 'downloading', done: status.done_count, total: status.total_count, working: !!status.is_processing })
-      await sleep(Math.min(every, left))
+      let status
+      try {
+        status = await managerReq(comfy, '/manager/queue/status')
+        statusErrors = 0
+      } catch (err) {
+        if (++statusErrors >= 3) throw err
+      }
+      if (status?.is_processing) observedWorking = true
+      if (status && observedWorking && !status.is_processing && status.total_count > 0 && status.done_count >= status.total_count && folderKey && filename && await hasModelFile(comfy, folderKey, filename)) return { ok: true, message: 'success', verified: true }
+      onProgress({ phase: 'downloading', done: status?.done_count, total: status?.total_count, working: !!status?.is_processing })
+      await new Promise((resolve) => setTimeout(resolve, Math.min(every, left)))
     }
   } finally {
     w.close()
