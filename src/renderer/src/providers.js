@@ -9,6 +9,7 @@
 // (face first, then three-quarter, full body...) as references, their look in words, and each picture's job written
 // into the prompt. First / last frame takes no extra pictures, so there the character is only named. A new online
 // model must say characters: 'pictures' and plan them that way (service/seedance.js, service/magi.js).
+import { SEEDANCE_26_ON } from '../../service/seedance.js'
 
 // The providers people add in Settings → Providers. ready(status) says whether one is set up, from
 // { account, hfPlan, hfKey, falKey, orKey } (Comfy.org account state, Higgsfield CLI status, and whether a Higgsfield,
@@ -73,13 +74,18 @@ export const PROVIDER_ORDER = ['comfy', 'hf-plan', 'hf-key', 'fal', 'openrouter'
 // route.payer is what the service reads (Create's form.payer); a local model has no provider. Both online models run on
 // either provider (Matthew, 2026-11-29): MAGI-2 and Seedance 2.5 on a Comfy account or on Higgsfield. Seedance 2.5 has
 // no Higgsfield API-key route: Higgsfield's API doesn't list it (2026-11-29). Seedance 2.5 also runs on a fal.ai key
-// (2026-11-30), with Draft takes like on Comfy; fal has no MAGI-2.
+// (2026-11-30), with Draft takes like on Comfy; fal has no MAGI-2. HappyWan (Alibaba, 2026-12-07; service/happywan.js)
+// runs on all three that offer it: the Higgsfield plan, a fal.ai key and a Comfy account (Higgsfield's API doesn't
+// list it, 2026-12-08). Kling 4.5 (service/kling.js) and Muse Video 2 (service/muse.js), 2026-12-17: the Higgsfield plan
+// or a fal.ai key (Higgsfield's API and Comfy's partner nodes don't offer them).
 export const MODELS = [
-  { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', local: true, characters: 'lora', routes: [] },
+  { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', good: 'Any shot, with your own characters’ faces and voices', sample: { file: 'model-h3.mp4', what: 'Two people over a letter, the camera easing in (a real H3 take on this PC).' }, local: true, characters: 'lora', routes: [] },
   {
     id: 'magi2',
     name: 'MAGI-2',
     note: '1080p with sound, 4 to 30 s',
+    good: 'Long, steady story shots and dialogue',
+    sample: { file: 'model-magi2.mp4', what: 'Tess rides along a harbour at golden hour (a real MAGI-2 take, 1080p).' },
     characters: 'pictures',
     routes: [
       { payer: 'plan', provider: 'hf-plan' },
@@ -89,8 +95,11 @@ export const MODELS = [
   },
   {
     id: 'seedance',
-    name: 'Seedance 2.5',
-    note: 'Up to 30 pictures, clips and sounds, 4 to 30 s',
+    // Seedance 2.6 only while it's switched on (seedance.js SEEDANCE_26_ON)
+    name: SEEDANCE_26_ON ? 'Seedance 2.6' : 'Seedance 2.5',
+    note: SEEDANCE_26_ON ? '2.6 up to 4K, or 2.5 with cheap drafts; up to 30 pictures, clips and sounds, 4 to 30 s' : 'Up to 30 pictures, clips and sounds, 4 to 30 s',
+    good: 'Big action and many references at once',
+    sample: { file: 'model-seedance.mp4', what: 'Tess runs through heavy rain into a café (a real Seedance 2.5 take, 1080p).' },
     characters: 'pictures',
     routes: [
       { payer: 'comfy', provider: 'comfy' },
@@ -98,7 +107,44 @@ export const MODELS = [
       { payer: 'fal', provider: 'fal' }
     ]
   },
-  { id: 'ltx', name: 'LTX 2.5', note: 'Quick takes with sound, good for cartoons', local: true, characters: 'first-frame', routes: [] }
+  {
+    id: 'happywan',
+    name: 'HappyWan',
+    note: 'Alibaba’s newest Wan: up to 45 s, 480p to 1080p, with sound',
+    good: 'The longest single takes, moody light',
+    sample: { file: 'model-happywan.mp4', what: 'A lighthouse keeper climbs the spiral stairs (a real HappyWan take, 720p).' },
+    characters: 'pictures',
+    routes: [
+      { payer: 'plan', provider: 'hf-plan' },
+      { payer: 'fal', provider: 'fal' },
+      { payer: 'comfy', provider: 'comfy' }
+    ]
+  },
+  {
+    id: 'kling45',
+    name: 'Kling 4.5',
+    note: 'Cheap 480p drafts to hunt with, then 1080p; 3 to 45 s',
+    good: 'Hunting many takes cheaply, then finishing the best',
+    sample: { file: 'model-kling45.mp4', what: 'Tess leaps between neon rooftops in the rain (a real Kling 4.5 draft, finished at 1080p).' },
+    characters: 'pictures',
+    routes: [
+      { payer: 'plan', provider: 'hf-plan' },
+      { payer: 'fal', provider: 'fal' }
+    ]
+  },
+  {
+    id: 'muse2',
+    name: 'Muse Video 2',
+    note: 'Meta’s model: 720p with sound, 4 to 30 s, carries clips on and edits them',
+    good: 'Carrying a clip on, with sound, and swapping people in a clip',
+    sample: { file: 'model-muse2.mp4', what: 'Tess runs in from the rain and orders two coffees (a real Muse Video 2 take, carrying on the Seedance one, 720p).' },
+    characters: 'pictures',
+    routes: [
+      { payer: 'plan', provider: 'hf-plan' },
+      { payer: 'fal', provider: 'fal' }
+    ]
+  },
+  { id: 'ltx', name: 'LTX 2.5', note: 'Quick takes with sound, good for cartoons', good: 'Fast, free cartoon takes on this PC', sample: { file: 'model-ltx.mp4', what: 'A cartoon fox hops onto a log (a real LTX 2.5 take on this PC).' }, local: true, characters: 'first-frame', routes: [] }
 ]
 
 export const modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0]

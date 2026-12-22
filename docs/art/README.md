@@ -129,3 +129,18 @@ The Workflows page's Music video and Keyframes cards get their own pictures, in 
 - The app copies are `assets/workflows/musicvideo.webp` and `keyframes.webp`, 800 x 533, WebP quality 80. The
   1536 x 1024 masters, the prompts (`jobs.json`) and the review sheet are in `D:\H3Characters\_art\workflows-20261118`.
 
+## Repair frames card and banner (2026-12-20)
+
+The new Repair frames workflow (`FrameRepairPage.jsx`) gets a card and a page banner, in the same recipe as the others.
+
+- ChatGPT image generation through the Codex CLI (codex-images.ps1), no text. References: the Rebuild and Replace cards
+  and the Rebuild and Workflows banners.
+- Card A (picked): a curling filmstrip with one cracked frame being stitched shut with needle and thread. Card B (not
+  used): a paintbrush retouching one cracked frame. Banner: the stitched filmstrip across a 16:9 field of swirls.
+- The app copies are `assets/workflows/framerepair.webp` (800 x 533, WebP quality 80) and `assets/pages/framerepair.webp`
+  (1400 x 737, quality 86). The masters and prompts (`jobs.json`) are in `F:\IV\_art\repairframes-20261220`.
+
+## Create's start tiles (`src/renderer/src/assets/start/`)
+
+- ChatGPT image generation through the Codex CLI: one camper van, then the same van repainted, relit, cut out, as a
+  depth map and in a desert. The splits, brush stroke, cards, film strip and words are added in code.

@@ -1,0 +1,187 @@
+/* Find LoRAs with AI (LoraFinder.jsx) */
+.lora-finder {
+  width: min(1100px, 100%);
+}
+.lora-finder .lora-picker-head {
+  gap: 14px;
+}
+.lf-title {
+  margin: 0;
+  font: 800 28px/1 var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  flex: 1;
+}
+.lf-model {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.lf-model select {
+  min-height: 36px;
+}
+.lf-ask-box {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+}
+.lf-from {
+  justify-self: start;
+}
+.lf-input {
+  position: relative;
+}
+.lf-input textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  padding: 10px 40px 10px 12px;
+  font: 400 16px/1.4 var(--body);
+}
+.lf-context {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--pink);
+  background: var(--ink-3);
+  color: var(--paper);
+}
+.lf-go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.lf-go .btn {
+  min-height: 44px;
+}
+.lf-progress {
+  margin: 14px 0 0;
+}
+.lf-notice {
+  margin-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+.lf-notice p {
+  margin: 0;
+}
+.lf-localonly {
+  margin: 0 0 12px;
+}
+.lf-plan {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0 6px;
+}
+.lf-look {
+  margin: 0;
+  font: 700 20px/1.2 var(--display);
+}
+.lf-note {
+  margin: 4px 0;
+}
+.lf-count {
+  margin: 12px 0 8px;
+}
+.lf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+  gap: 12px;
+}
+.lf-card {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.lf-card.have {
+  border-color: rgba(110, 231, 168, 0.4);
+}
+.lf-card .lf-thumb {
+  aspect-ratio: auto;
+  height: 100%;
+  min-height: 150px;
+}
+.lf-body {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  min-width: 0;
+}
+.lf-top {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+.lf-source {
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  white-space: nowrap;
+}
+.lf-source.yours,
+.lf-card.have .lf-source {
+  border-color: rgba(110, 231, 168, 0.5);
+  color: #6ee7a8;
+}
+.lf-source.recommended {
+  border-color: var(--pink);
+  color: var(--pink);
+}
+.lf-creator {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lf-name {
+  margin: 0;
+  font: 700 19px/1.15 var(--display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lf-why {
+  margin: 0;
+  color: var(--paper);
+}
+.lf-words {
+  align-items: center;
+}
+.lf-facts {
+  margin: 0;
+}
+.lf-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.lf-buttons .btn {
+  min-height: 36px;
+}
+.lf-ask {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--pink);
+}
+.lf-ask p {
+  margin: 0;
+}
+.lora-find {
+  border-style: solid;
+  border-color: rgba(var(--pink-rgb), 0.5);
+  color: var(--pink);
+}
+.lora-find-page {
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  .lf-card {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+}

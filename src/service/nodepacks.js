@@ -12,8 +12,10 @@ import { isLocalUrl } from './comfylauncher.js'
 const KEEP = /^(torch|torchvision|torchaudio|xformers|triton|triton-windows)\b/i
 
 // Which packs this ComfyUI needs: the ones with any node it doesn't have, leaving out packs for the other OS.
-export function missingPacks(manifest, objectInfo, { linux = false } = {}) {
-  return manifest.node_packs.filter((p) => !(linux && p.windowsOnly) && !(!linux && p.linuxOnly) && p.classes.some((c) => !objectInfo[c]))
+// optIn: packs marked "optIn" in models.json (deroping, a non-commercial licence) only when named here, so Install
+// missing node packs never installs one the person hasn't agreed to (derope.js)
+export function missingPacks(manifest, objectInfo, { linux = false, optIn = [] } = {}) {
+  return manifest.node_packs.filter((p) => (!p.optIn || optIn.includes(p.optIn)) && !(linux && p.windowsOnly) && !(!linux && p.linuxOnly) && p.classes.some((c) => !objectInfo[c]))
 }
 
 // A pack that also needs files its own script downloads (DLSS 5's VE_CLI.exe runtime): is that runtime there?
@@ -132,7 +134,49 @@ export function packVersion(dir) {
     return 0
   }
 }
-const hasGit = () => run(process.platform === 'win32' ? 'git.exe' : 'git', ['--version']).then(() => true, () => false)
+const GIT = process.platform === 'win32' ? 'git.exe' : 'git'
+export const hasGit = () => run(GIT, ['--version']).then(() => true, () => false)
+
+// ComfyUI-Manager calls a custom_nodes folder an "invalid installation" unless it has a .git folder (a git
+// checkout) or a .tracking file (a Comfy Registry install): its node_package.py isValid (GitHub #130, the
+// MiniMax H3 Context Loop pack IV Studio unpacked from a GitHub zip). So a pack IV Studio installs gets one of them.
+
+// A Comfy Registry pack: the .tracking file Manager writes itself, the pack's files one per line (Manager reads the
+// version from its pyproject.toml, and on an update removes the files listed here).
+export function writeTracking(dir) {
+  const files = []
+  const walk = (rel) => {
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) walk(r)
+      else if (r !== '.tracking') files.push(r)
+    }
+  }
+  walk('')
+  fs.writeFileSync(path.join(dir, '.tracking'), files.sort().join('\n'), 'utf8')
+  return files.length
+}
+
+// A GitHub pack unpacked at its pinned commit becomes a git checkout of that commit, as if Manager had cloned it:
+// origin is its GitHub address, its default branch points at the commit and follows origin's, so Manager shows
+// it as installed and can update it. The files stay exactly as unpacked (a mixed reset: only git's index is set).
+// Throws when git can't reach GitHub or the commit isn't there; the caller then takes the .git folder away again.
+export async function adoptGit(dir, { git: url, commit }, { git = GIT } = {}) {
+  const g = (...args) => run(git, ['-C', dir, '-c', 'core.autocrlf=false', ...args], { timeout: 120000 })
+  await g('init', '-q')
+  await g('remote', 'add', 'origin', url)
+  const head = await g('ls-remote', '--symref', 'origin', 'HEAD').catch(() => '')
+  const branch = /ref:\s*refs\/heads\/(\S+)\s+HEAD/.exec(head)?.[1] || 'main'
+  await g('fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`)
+  const has = () => g('cat-file', '-e', `${commit}^{commit}`).then(() => true, () => false)
+  if (!(await has())) await g('fetch', '-q', 'origin', commit)
+  if (!(await has())) throw new Error(`commit ${commit.slice(0, 7)} isn’t on GitHub`)
+  await g('update-ref', `refs/heads/${branch}`, commit)
+  await g('symbolic-ref', 'HEAD', `refs/heads/${branch}`)
+  await g('reset', '-q')
+  await g('branch', '-q', '-u', `origin/${branch}`)
+  return branch
+}
 
 // Runs the pack's own runtime script with ComfyUI's Python (DLSS 5's install.py downloads Merserk's Visual Enhancer
 // release from GitHub, checks its SHA-256 and unpacks it into the pack's runtime folder). It can take a while.
@@ -152,9 +196,40 @@ async function fetchRuntime(p, target, python, result, say) {
   }
 }
 
+// A pack folder ComfyUI-Manager lists as an invalid installation (GitHub #130): a real folder (not a link) with neither
+// a git checkout (.git) nor a Comfy Registry record (.tracking). IV Studio unpacked packs from zips that way before 1.2.8.
+export function untracked(dir) {
+  try {
+    if (fs.lstatSync(dir).isSymbolicLink() || !fs.statSync(dir).isDirectory()) return false
+  } catch {
+    return false
+  }
+  return !fs.existsSync(path.join(dir, '.git')) && !fs.existsSync(path.join(dir, '.tracking'))
+}
+// IV Studio's packs (not its own bundled one) that are in custom_nodes but that Manager lists as invalid, and that IV
+// Studio can repair: a Registry pack always (its .tracking file), a GitHub pack only when git is here (a checkout).
+export function packsUntracked(manifest, customNodes, { linux = false, git = false } = {}) {
+  return manifest.node_packs.filter((p) => !p.bundled && (p.registry || (p.git && git)) && !(linux && p.windowsOnly) && !(!linux && p.linuxOnly) && untracked(path.join(customNodes, p.dir)))
+}
+// Gives a pack already in custom_nodes the record Manager looks for, without changing any of its files: the .tracking
+// file a Registry install writes, or for a GitHub pack a git checkout of the commit IV Studio pinned (git reset --mixed
+// leaves the files as they are; a copy that differs shows as changed in git). Throws when it can't; a half-made .git
+// is taken away again.
+export async function repairTracking(dir, p) {
+  if (p.registry) return writeTracking(dir)
+  try {
+    return await adoptGit(dir, p)
+  } catch (err) {
+    fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true })
+    throw err
+  }
+}
+
 // Installs the packs (each { id or dir, ... } from missingPacks). onProgress gets { dir, label, step, detail }.
-// Returns one result per pack: installed, skipped (folder already there) or failed, and whether its requirements went in.
-export async function installPacks(packs, { customNodes, python, resourcesDir, onProgress = () => {} }) {
+// Returns one result per pack: installed, skipped (folder already there), repaired or failed, and whether its
+// requirements went in. repair: the dirs (from packsUntracked, which Setup shows) to give Manager's record; any other
+// folder already there is left alone.
+export async function installPacks(packs, { customNodes, python, resourcesDir, onProgress = () => {}, repair = [] }) {
   const results = []
   const git = await hasGit()
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-nodes-'))
@@ -174,6 +249,19 @@ export async function installPacks(packs, { customNodes, python, resourcesDir, o
         } catch (err) {
           Object.assign(result, { status: 'failed', detail: err.message })
           say('failed', err.message)
+        }
+        continue
+      }
+      // one IV Studio installed before 1.2.8 that Manager lists as invalid: Manager's record goes in, nothing else changes
+      if (repair.includes(p.dir) && fs.existsSync(target) && !p.bundled && (p.registry || (p.git && git)) && untracked(target)) {
+        try {
+          say('tracking')
+          await repairTracking(target, p)
+          Object.assign(result, { status: 'repaired', detail: 'ComfyUI-Manager now lists it as installed. Its files weren’t changed.' })
+          say('done', result.detail)
+        } catch (err) {
+          Object.assign(result, { status: 'failed', detail: `It still works, but ComfyUI-Manager still lists it as an invalid installation: ${err.message}` })
+          say('failed', result.detail)
         }
         continue
       }
@@ -198,6 +286,17 @@ export async function installPacks(packs, { customNodes, python, resourcesDir, o
           const out = path.join(tmp, `${p.dir}-files`)
           await unpack(archive, out, python)
           move(packRoot(out), target)
+          // so ComfyUI-Manager lists it as installed, not as an invalid installation (GitHub #130)
+          if (p.registry) writeTracking(target)
+          else if (git)
+            try {
+              say('git', p.commit.slice(0, 7))
+              await adoptGit(target, p)
+            } catch (err) {
+              fs.rmSync(path.join(target, '.git'), { recursive: true, force: true })
+              result.manager = `It works, but ComfyUI-Manager lists it as an invalid installation: it couldn’t be made a git checkout (${err.message}).`
+            }
+          else result.manager = 'It works, but ComfyUI-Manager lists it as an invalid installation, because git isn’t installed on this PC.'
         }
         result.status = 'installed'
         const reqFile = path.join(target, 'requirements.txt')
@@ -218,7 +317,7 @@ export async function installPacks(packs, { customNodes, python, resourcesDir, o
           }
         }
         if (p.runtime && !runtimeReady(target, p.runtime)) await fetchRuntime(p, target, python, result, say)
-        say('done', result.runtime === 'failed' ? result.runtimeDetail : result.requirements && result.requirements !== 'installed' ? result.requirements : undefined)
+        say('done', result.runtime === 'failed' ? result.runtimeDetail : result.requirements && result.requirements !== 'installed' ? result.requirements : result.manager)
       } catch (err) {
         fs.rmSync(target, { recursive: true, force: true })
         Object.assign(result, { status: 'failed', detail: err.message })

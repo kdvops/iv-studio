@@ -77,7 +77,8 @@ const tomlTable = (o) => `{${Object.entries(o).map(([k, v]) => `${k}=${tomlStrin
 
 // mcp: { command, args, env } of this install's server (env gets the agent-run flags added by the caller).
 // persist: keep the session so a chat can --resume it (a Dashboard run keeps nothing).
-export function claudeArgs({ mcpConfigFile, promptFile, model = '', persist = false, resume = null }) {
+// effort: Claude Code's --effort (low, medium, high, xhigh, max), '' for its own default (the chat's model picker)
+export function claudeArgs({ mcpConfigFile, promptFile, model = '', effort = '', persist = false, resume = null }) {
   return [
     '-p',
     '--output-format', 'stream-json',
@@ -90,7 +91,8 @@ export function claudeArgs({ mcpConfigFile, promptFile, model = '', persist = fa
     ...(persist ? [] : ['--no-session-persistence']),
     ...(resume ? ['--resume', resume] : []),
     '--append-system-prompt-file', promptFile,
-    ...(model ? ['--model', model] : [])
+    ...(model ? ['--model', model] : []),
+    ...(effort ? ['--effort', effort] : [])
   ]
 }
 
@@ -99,7 +101,9 @@ export function claudeArgs({ mcpConfigFile, promptFile, model = '', persist = fa
 // leaves room for the person to answer an Allow card.
 // default_tools_approval_mode: newer Codex refuses every MCP call it would ask about when approvals are off
 // (issue #44); IV Studio asks for itself (chatAsk, agentGuard).
-export function codexChatArgs({ mcp, model = '', resume = null }) {
+// effort: the model's reasoning effort (medium unless the chat's model picker says otherwise). speed: one of the model's
+// service tiers from Codex's models cache ("priority" is Fast), '' for standard.
+export function codexChatArgs({ mcp, model = '', effort = 'medium', speed = '', resume = null }) {
   const key = `mcp_servers.${SERVER}`
   return [
     'exec',
@@ -108,7 +112,8 @@ export function codexChatArgs({ mcp, model = '', resume = null }) {
     '--skip-git-repo-check',
     '--ignore-user-config',
     ...(model ? ['-m', model] : []),
-    '-c', 'model_reasoning_effort="medium"',
+    '-c', `model_reasoning_effort=${tomlString(/^[a-z]+$/.test(effort) ? effort : 'medium')}`,
+    ...(/^[a-z_-]+$/.test(speed) ? ['-c', `service_tier=${tomlString(speed)}`] : []),
     '-c', 'approval_policy="never"',
     '-c', `${key}.default_tools_approval_mode="approve"`,
     '-c', 'sandbox_mode="read-only"',

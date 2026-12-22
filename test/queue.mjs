@@ -236,6 +236,37 @@ await ok('a provider that isn’t set up holds only its lane; nothing was sent, 
   assert.equal(r.q.get(p.id).status, 'sent')
 })
 
+await ok('IV Cloud out of credits mid-batch stops the batch with its sentence; the rest stay queued (IV Cloud S5)', async () => {
+  let credits = 1
+  const r = rig({
+    behave: () => {
+      if (credits-- <= 0) throw Object.assign(new Error("You're out of IV Cloud credits. Add credits on the Cloud page."), { code: 'insufficient_credits', status: 402 })
+    },
+    limits: { comfyui: 1 }
+  })
+  const a = r.q.add(h3('first'))
+  const b = r.q.add(h3('second'))
+  const c = r.q.add(h3('third'))
+  await r.q.tick()
+  assert.equal(r.q.get(a.id).status, 'sent')
+  // the first one ends, the second finds no credits
+  r.jobs.job1.status = 'success'
+  await r.q.refreshAll()
+  for (let i = 0; i < 3; i++) await r.q.tick()
+  const sb = r.q.get(b.id)
+  assert.equal(sb.status, 'waiting', 'nothing was started, so it waits')
+  assert.match(sb.error || '', /out of IV Cloud credits/)
+  assert.equal(r.q.get(c.id).status, 'waiting', 'everything behind it stays queued')
+  assert.match(r.q.lanes().comfyui.held || '', /out of IV Cloud credits/)
+  const asked = r.calls.length
+  await r.q.tick()
+  assert.equal(r.calls.length, asked, 'a held lane isn’t asked again')
+  credits = 5
+  r.q.resume('comfyui')
+  await r.q.tick()
+  assert.equal(r.q.get(b.id).status, 'sent', 'resumed, it goes')
+})
+
 await ok('a lane the app says isn’t ready (ComfyUI not running) starts nothing', async () => {
   const r = rig({ ready: (lane) => (lane === 'comfyui' ? 'ComfyUI isn’t running.' : null) })
   r.q.add(h3('x'))

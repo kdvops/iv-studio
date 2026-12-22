@@ -70,7 +70,7 @@ ok('a spoken take is scored by the words heard', () => {
 })
 ok('a sketch prompt names the face, framing and place', () => {
   const t = sketchPrompt({ action: 'Tess lifts a bowl.', camera: 'Medium shot, static.', place: 'Pottery studio', time: 'DAY', description: 'shelves of bowls', look: 'muted earthy colours', faces: ['Tess Marlow'] })
-  assert.match(t, /^Cinematic film still, medium shot, static framing\. Tess Marlow is the person in picture 1; keep their face\. Tess lifts a bowl\. Pottery studio, day: shelves of bowls\. Look: muted earthy colours\./)
+  assert.match(t, /^Cinematic film still, medium shot, static framing\. Tess Marlow is the person in image 1; keep their face\. Tess lifts a bowl\. Pottery studio, day: shelves of bowls\. Look: muted earthy colours\./)
 })
 ok('a place is drawn empty, in its time and look', () => {
   const t = placePrompt({ place: 'Living Room', time: 'NIGHT', description: 'a worn grey sofa under a moonlit window', look: 'muted earthy colours' })

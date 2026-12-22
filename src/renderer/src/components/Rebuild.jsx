@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { FirstRenders } from './Speed'
-import Hero from './Hero'
 import Stage from './Stage'
-import { ToolShelf, ShelfTile, Step, WorkflowNeeds } from './FlowKit'
+import { ToolShelf, ShelfTile, Step, Summary, SummaryDock, SummaryFrame, ToolFlow, WorkflowNeeds } from './FlowKit'
+import { Group, RunsDot } from './PageKit'
 import { SetCode } from './SettingsKit'
 import TileDelete from './TileDelete'
 import { fileUrl } from './edit/model'
@@ -18,7 +18,17 @@ const clean = (err) => err.message.replace(/^Error invoking remote method '[^']+
 const KIND = { ai_video: 'AI video', live: 'Live action', code_graphics: 'Graphics', screen: 'Screen', still: 'Still', film_clip: 'Film clip', unsure: 'Unsure' }
 const ROUTE = { h3: 'Remade with H3', still: 'Still with a push', keep: 'Kept', own: 'Your clip', replace: 'For Replace' }
 const STATUS = { reading: 'Reading the shots', planning: 'Plan', approved: 'Plan approved', frames: 'Frames', rendering: 'Rendering', ready: 'Shots ready', editing: 'Cut in Edit' }
+// each status as one pill: its colour (PageKit's STATUS ids) and words
+const PILL = { reading: ['next', 'Shots to read'], planning: ['next', 'The plan'], approved: ['next', 'Frames next'], frames: ['next', 'Frames'], rendering: ['run', 'Rendering'], ready: ['next', 'Shots ready'], editing: ['done', 'Cut in Edit'] }
 const PROGRESS = ['Read', 'Plan', 'Frames', 'Shots', 'Cut']
+// the five stages of a new rebuild, and the two you approve
+const STAGES = [
+  ['Read', 'Cuts, frames, captions, tempo', 'On this PC, in seconds'],
+  ['Plan', 'How each shot is remade', 'You approve', true],
+  ['Frames', 'A first frame per remade shot', 'You approve', true],
+  ['Shots', 'Two previews each (three with a change), pick one', 'H3, 3 to 5 min a shot'],
+  ['Cut', 'A first cut in Edit', 'The original sound as a guide']
+]
 const secs = (n) => `${Number(n || 0).toFixed(1)} s`
 
 // Where a rebuild is: 0 read, 1 plan, 2 frames, 3 shots, 4 cut.
@@ -65,40 +75,113 @@ export function RebuildList({ notify, openRebuild, go }) {
       setBusy(null)
     }
   }
+  const choose = async () => setFile((await B().pickVideo()) || file)
   const shown = (list || []).filter((r) => !q.trim() || r.name.toLowerCase().includes(q.trim().toLowerCase()))
+  const name = file ? file.split(/[\\/]/).pop() : null
+  // why Read it can't go yet, said next to it (an unticked box used to grey it out with no word why)
+  const why = !file ? 'Choose a video in step 1 first.' : !rights ? 'Tick the box first: Rebuild copies every shot of it.' : null
+  const facts = [
+    ['Video', name || 'none yet'],
+    ['Change', ask.trim() || 'none, remade as it is'],
+    ['Reads on', <RunsDot key="r" runs="free" label="This PC" />],
+    ['Plans', <RunsDot key="p" runs="agent" label="Your agent" />],
+    ['Renders', 'H3 on this PC, 3 to 5 GPU min a shot'],
+    ['Original', 'Never changed']
+  ]
+  const action = { label: busy ? 'Reading…' : 'Read it', disabled: !!why || !!busy, onClick: read }
   return (
-    <div className="rebuild flow-page">
-      <Stage effect="film" art="rebuild" title="Rebuild" kicker="A video, taken apart and rebuilt" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
-        <div className="stage-panel rb-start">
-          <button className="btn" onClick={async () => setFile((await B().pickVideo()) || file)}>
-            {file ? 'Another video' : 'Choose a video'}
-          </button>
-          <span className="rb-file mono small">{file ? file.split(/[\\/]/).pop() : 'Up to 2 minutes'}</span>
-          <input value={ask} placeholder="What changes? (optional)" title="Optional: what should change, e.g. put my character in place of the host" onChange={(e) => setAsk(e.target.value)} aria-label="What changes" />
-          <button className="btn btn-primary" disabled={!file || !rights || !!busy} onClick={read}>
-            {busy ? 'Reading…' : 'Read it'}
-          </button>
-        </div>
-        <label className="rb-rights small">
-          <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I made this video or I have the right to rework it
-        </label>
-        <p className="stage-note small">{busy || 'IV Studio finds the cuts, frames, captions and tempo; your agent says what each shot is and plans the remake; you approve the plan and the frames before anything renders.'}</p>
+    <div className="rebuild create-v2 flow-page">
+      <Stage compact effect="film" art="rebuild" title="Rebuild" kicker="Workflows · A video, taken apart and rebuilt" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
+        <ToolFlow input="A video you made, up to 2 minutes" output="Its shots remade, a first cut in Edit beside the original" runs="agent" runsLabel="Your agent plans, your PC renders" />
         <WorkflowNeeds page="rebuild" />
       </Stage>
 
-      <ToolShelf label="Your rebuilds" count={shown.length} q={q} setQ={setQ} empty="None yet. Choose a video in the bar above.">
+      <ToolShelf label="Your rebuilds" sub="Each says where it’s up to." count={shown.length} q={q} setQ={setQ} empty="None yet. Start one below.">
         {shown.map((r) => (
           <ShelfTile
             key={r.id}
             onOpen={() => openRebuild(r.id)}
             media={r.cover ? <img src={fileUrl(r.cover)} alt="" loading="lazy" /> : <span className="shelf-empty-art">Rebuild</span>}
-            status={STATUS[r.status] || r.status}
+            status={PILL[r.status] || ['next', STATUS[r.status] || r.status]}
             name={r.name}
             meta={[`${r.shots} shot${r.shots === 1 ? '' : 's'}`, secs(r.seconds)]}
             del={<TileDelete name={r.name} keeps="Its renders and its edit stay." notify={notify} onDelete={async () => (await B().delete(r.id), setList(await B().list()))} />}
           />
         ))}
       </ToolShelf>
+
+      <Group id="rb-new" title="New rebuild" sub="Nothing renders until you approve the plan and the frames." className="rb-new">
+        <div className="create-layout">
+          <div className="create-steps">
+            <Step n={1} title="What you bring" sub="The video, and what should change." done={file ? 'Chosen' : false}>
+              <div className="rb-bring">
+                {file ? (
+                  <video className="rb-bring-video" src={`${fileUrl(file)}#t=0.5`} muted preload="metadata" />
+                ) : (
+                  <button className="rb-bring-empty" onClick={choose}>
+                    <span>Choose a video</span>
+                    <span className="small dim">Up to 2 minutes</span>
+                  </button>
+                )}
+                <div className="rb-bring-words">
+                  <input value={ask} placeholder="What changes? e.g. put my character in place of the host" onChange={(e) => setAsk(e.target.value)} aria-label="What changes" />
+                  <span className="small dim">Optional. Leave it empty to remake it as it is.</span>
+                  <div className="media-actions flow-left">
+                    <button className="btn btn-small" onClick={choose}>
+                      {file ? 'Choose another video' : 'Choose a video'}
+                    </button>
+                    {name && <span className="rb-file mono small">{name}</span>}
+                  </div>
+                </div>
+              </div>
+            </Step>
+
+            <Step n={2} title="Your right to rework it" done={rights ? 'Ticked' : false}>
+              <div className="rb-right">
+                <label className="rb-rights">
+                  <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+                  <span>
+                    <b>I made this video, or I have the right to rework it</b>
+                    <span className="small dim">Rebuild copies every shot of it, its frames, captions and tempo, so it’s only for videos you may remake.</span>
+                  </span>
+                </label>
+                <div className="rb-right-go">
+                  <button className="btn btn-primary" disabled={action.disabled} onClick={read}>
+                    {action.label}
+                  </button>
+                  {why && <span className="small pink">{why}</span>}
+                </div>
+              </div>
+              {busy && <p className="mono small dim">{busy}</p>}
+            </Step>
+
+            <Step n={3} title="What you get" sub="Five stages. You approve two of them.">
+              <div className="rb-stages">
+                {STAGES.map(([title, what, how, you]) => (
+                  <div key={title} className={`rb-stage ${you ? 'you' : ''}`}>
+                    <b>{title}</b>
+                    <span className="small dim">{what}</span>
+                    <span className={`small ${you ? 'pink' : 'dim'}`}>{how}</span>
+                  </div>
+                ))}
+              </div>
+            </Step>
+
+            <details className="pk-fold rb-more">
+              <summary>
+                <b>More</b> <span className="dim">· what your agent does, the message for it, a new voice for the words</span>
+              </summary>
+              <div className="pk-fold-body">
+                <p className="small dim">IV Studio finds the cuts, frames, captions and tempo on this PC. Your agent (Claude or ChatGPT, connected in Settings → Agents) says what each shot is and plans the remake. You approve the plan and the frames here before anything renders.</p>
+                <p className="small dim">Once it’s read, the rebuild’s own page has the message to paste into your agent, and with a change it can give who goes in their own saved voice for the same words.</p>
+              </div>
+            </details>
+          </div>
+
+          <Summary label="Your rebuild" inout={{ input: name ? 'Your video' + (ask.trim() ? ' and one change' : '') : 'A video you made', output: 'The shots remade, cut in Edit' }} frame={<SummaryFrame src={file && fileUrl(file)} video={!!file} tag={name} empty="No video yet" />} facts={facts} action={action} note={why} />
+        </div>
+        <SummaryDock facts={facts.filter(([k]) => k === 'Video' || k === 'Change')} action={action} />
+      </Group>
     </div>
   )
 }
@@ -179,7 +262,9 @@ export function RebuildProject({ rebuildId, notify, go, openEdit }) {
 
   return (
     <div className="rebuild create-v2 flow-page">
-      <Hero art="rebuild" help="rebuild-project" title={r.name} kicker={`Rebuild · ${r.shots.length} shots · ${secs(r.source.duration)}`} back={{ label: 'All rebuilds', onClick: () => go('rebuild') }} />
+      <Stage compact effect="film" art="rebuild" help="rebuild-project" title={r.name} kicker={`Rebuild · ${r.shots.length} shots · ${secs(r.source.duration)}`} back={{ label: 'All rebuilds', onClick: () => go('rebuild') }}>
+        <ToolFlow input={`Your video, ${r.shots.length} shots${r.swap?.ask ? ' and one change' : ''}`} output="Its shots remade, a first cut in Edit" runs="agent" runsLabel="Your agent plans, your PC renders" />
+      </Stage>
       <ol className="wizard-steps flow-progress" aria-label="Progress">
         {PROGRESS.map((label, i) => (
           <li key={label} className={`${i === at ? 'on' : ''} ${i <= at ? 'reached' : ''}`}>

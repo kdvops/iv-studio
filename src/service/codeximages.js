@@ -38,6 +38,11 @@ export function codexImagePrompt({ mode = 'generate', prompt, aspect = '1:1', re
     const pics = refs > 1 ? `the ${refs} attached pictures (picture 1 is the one to change; the others are references, in order)` : 'the attached picture'
     return `Use your image generation tool to edit ${pics}. Make exactly ONE image. The change: ${text}\nKeep everything the change doesn't mention as it is. Don't run commands, read or write files, or do anything else.`
   }
+  // Reference: every picture is a reference for a NEW picture in the shape asked for, never an edit of picture 1
+  if (mode === 'reference') {
+    const pics = refs > 1 ? `the ${refs} attached pictures as references (image 1, image 2 and so on, in order)` : 'the attached picture as a reference'
+    return `Use your image generation tool to create exactly ONE new image, ${SHAPES[aspect] || SHAPES['1:1']}, using ${pics}. Take from each picture only what the description says (a person, an object, a place or a look); it is a new picture, not an edit of the first one, and its shape is the one above, not a picture's own. The image: ${text}\nDon't run commands, read or write files, or do anything else.`
+  }
   return `Use your image generation tool to create exactly ONE image, ${SHAPES[aspect] || SHAPES['1:1']}. The image: ${text}\nDon't run commands, read or write files, or do anything else.`
 }
 

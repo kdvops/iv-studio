@@ -246,6 +246,7 @@ def main():
 
         every = ivcloud.catalog(cloud, manifest)
         ok(all(m.get("sha256") or "huggingface.co" in m["url"] for m in every.values()), "catalog: every cloud model has a SHA-256 or comes from Hugging Face (which publishes one)")
+        ok("h3_derope_v2" not in every and all(not m.get("optIn") for m in every.values()), "catalog: opt-in models (deroping's non-commercial one) are left out of the cloud")
         ok(every["ff_ltx_2_5_video_vae_bf16"].get("gated") and every["flux2_unet"].get("gated") and not every["qwen21_unet"].get("gated"), "catalog: LTX and Flux files are gated, Qwen isn't")
         setup = ivcloud.setup_models(cloud, manifest)
         ok({m["id"] for m in setup} == {m["id"] for m in manifest["models"] if not m.get("optional")} | {"esrgan_x2"}, "setup downloads H3's required models and the 2x upscaler only")

@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 import { fileUrl } from './edit/model'
 import { AspectTiles } from './CreateKit'
-import { Step, Choices, DropZone, Summary, SummaryDock, SummaryFrame, StageDrop, WorkflowNeeds } from './FlowKit'
+import { Step, Choices, DropZone, Summary, SummaryDock, SummaryFrame, StageDrop, ToolFlow, WorkflowNeeds } from './FlowKit'
+import { RunsDot } from './PageKit'
 import Stage from './Stage'
 
 // Reel: pictures (and clips) plus a song, cut to the song's beat with slow camera moves, as an edit
 // (src/service/reel.js). The edit opens in Edit, ready to fine-tune and export.
+// On the tool-page template (all-pages redesign, step 8): What you bring (the pictures in order and the song), How
+// (the pace as three cards), What you get (shape and name), and Your reel with the one button. No Example card: Reel's
+// example was dropped on purpose (Matthew, 2026-11-23; test/workflow-examples.mjs NO_EXAMPLE).
 const PACES = [
   ['calm', 'Calm', 'About 3 s a picture.'],
   ['normal', 'Normal', 'About 2 s a picture.'],
@@ -65,16 +69,23 @@ export default function Reel({ notify, openEdit, go }) {
     disabled: !items.length || !song || making,
     onClick: make
   }
+  const paceName = PACES.find(([id]) => id === pace)[1]
   const facts = [
     ['Pictures', items.length ? `${items.length} in order` : 'none yet'],
     ['Song', song ? song.name : 'none yet'],
-    ['Pace', PACES.find(([id]) => id === pace)[1]],
-    ['Shape', aspect]
+    ['Beat', 'Read from the song'],
+    ['Runs on', <RunsDot runs="free" label="This PC, free" />],
+    ['Then', 'Fine-tune and export it in Edit']
   ]
+  const inout = {
+    input: [items.length ? `${items.length} picture${items.length === 1 ? '' : 's'}` : 'Pictures', song ? song.name : 'a song'].join(', '),
+    output: `A ${aspect} edit at ${paceName} pace`
+  }
 
   return (
     <div className="reel-page create-v2 flow-page">
-      <Stage effect="beat" art="music" title="Reel" kicker="Pictures and a song, cut to the beat" help="reel" back={{ label: 'Workflows', onClick: () => go('workflows') }}>
+      <Stage compact effect="beat" art="music" title="Reel" kicker="Pictures and a song, cut to the beat" help="reel" back={{ label: 'Workflows', onClick: () => go('workflows') }}>
+        <ToolFlow input="Pictures and a song" output="A cut on the beat, as an edit" runs="free" />
         <StageDrop onFiles={dropped}>
           <span className="stage-drop-text">{items.length || song ? `${items.length} picture${items.length === 1 ? '' : 's'}${song ? ` · ♪ ${song.name}` : ''}` : 'Drop pictures and a song here'}</span>
           <button className="btn btn-small" onClick={() => addItems('picture')}>
@@ -90,13 +101,13 @@ export default function Reel({ notify, openEdit, go }) {
             + A song
           </button>
         </StageDrop>
-        <p className="stage-note small">It lands in Edit as an ordinary edit: trim, reorder, add titles and export it there.</p>
         <WorkflowNeeds page="reel" />
       </Stage>
 
       <div className="create-layout">
         <div className="create-steps">
-          <Step n={1} title="The pictures" sub="In the order they should play. Clips work too.">
+          <Step n={1} title="What you bring" done={items.length && song ? 'Added' : false} sub="Pictures in the order they play (clips work too), and a song.">
+            <h3 className="reel-sub">The pictures</h3>
             <DropZone onFiles={dropped} filled={items.length > 0} empty="Drop pictures or clips here">
               {items.length > 0 && (
                 <div className="reel-items">
@@ -133,19 +144,9 @@ export default function Reel({ notify, openEdit, go }) {
                 )}
               </div>
             </DropZone>
-          </Step>
-
-          <Step n={2} title="The song" sub="Reel finds its beat by itself. Songs you make on Audio → Music show here.">
-            <Choices
-              className="reel-songs"
-              label="Song"
-              value={song?.file}
-              onChange={(file) => {
-                const s = songs.find((x) => x.file === file)
-                if (s) setSong({ file: s.file, name: s.name })
-              }}
-              options={songs.map((s) => [s.file, s.name, null, `${Math.round(s.duration || s.seconds || 0)} s`])}
-            />
+            <h3 className="reel-sub">The song</h3>
+            <p className="small dim">Reel finds the song’s beat by itself. Songs you make on Audio → Music show here.</p>
+            <SongPick songs={songs} value={song?.file} onPick={(s) => setSong({ file: s.file, name: s.name })} />
             <div className="media-actions flow-left">
               <button
                 className="btn btn-small"
@@ -159,8 +160,11 @@ export default function Reel({ notify, openEdit, go }) {
             </div>
           </Step>
 
-          <Step n={3} title="Pace and shape" sub="Each picture holds a whole number of beats near the pace, and the cuts keep to the song’s bars.">
+          <Step n={2} title="How" sub="The pace. Each picture holds a whole number of beats near it, and the cuts keep to the song’s bars.">
             <Choices label="Pace" options={PACES} value={pace} onChange={setPace} className="flow-three" />
+          </Step>
+
+          <Step n={3} title="What you get" sub="It lands in Edit as an ordinary edit: trim, reorder, add titles and export it there.">
             <AspectTiles aspects={Object.keys(FORMATS)} value={aspect} onChange={setAspect} />
             <label className="create-field">
               <span className="create-label mono">Name</span>
@@ -170,9 +174,31 @@ export default function Reel({ notify, openEdit, go }) {
           </Step>
         </div>
 
-        <Summary label="Your reel" kind={PACES.find(([id]) => id === pace)[1]} frame={<SummaryFrame aspect={aspect} src={items[0] && fileUrl(items[0])} video={items[0] && !IMAGE.test(items[0])} tag={items.length ? `${items.length} picture${items.length === 1 ? '' : 's'}` : null} />} facts={facts} action={action} />
+        <Summary label="Your reel" kind={paceName} inout={inout} frame={<SummaryFrame aspect={aspect} src={items[0] && fileUrl(items[0])} video={items[0] && !IMAGE.test(items[0])} tag={items.length ? `${items.length} picture${items.length === 1 ? '' : 's'}` : null} />} facts={facts} action={action} />
       </div>
       <SummaryDock facts={facts} action={action} />
+    </div>
+  )
+}
+
+// Your songs as a short scrolling list with a search, so a long shelf of them doesn't take over the page
+function SongPick({ songs, value, onPick }) {
+  const [q, setQ] = useState('')
+  const words = q.trim().toLowerCase()
+  const shown = words ? songs.filter((s) => s.name.toLowerCase().includes(words)) : songs
+  if (!songs.length) return <p className="small dim">No songs yet. Make one on Audio → Music, or use a sound file from this PC.</p>
+  return (
+    <div className="reel-pick">
+      {songs.length > 6 && <input type="search" value={q} placeholder={`Search your ${songs.length} songs`} aria-label="Search your songs" onChange={(e) => setQ(e.target.value)} />}
+      <div className="reel-pick-list" role="radiogroup" aria-label="Song">
+        {shown.map((s) => (
+          <button key={s.file} role="radio" aria-checked={value === s.file} className={`reel-pick-row ${value === s.file ? 'on' : ''}`} onClick={() => onPick(s)}>
+            <span>{s.name}</span>
+            <span className="small dim">{Math.round(s.duration || s.seconds || 0)} s</span>
+          </button>
+        ))}
+        {!shown.length && <p className="small dim">No songs match “{q}”.</p>}
+      </div>
     </div>
   )
 }

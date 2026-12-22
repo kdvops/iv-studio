@@ -61,6 +61,14 @@ proc = None
 lock = threading.Lock()
 
 
+# A full disk (#110): ENOSPC (28), or EDQUOT (122) on RunPod's network volumes, which have a quota. Said in plain words.
+DISK_WORDS = "Your training storage is full: the training volume has no room left, so nothing more can be saved there. Make the volume bigger, then start the training GPU again so it sees the new size."
+
+
+def disk_full(e):
+    return (isinstance(e, OSError) and e.errno in (28, 122)) or any(w in str(e) for w in ("No space left on device", "Disk quota exceeded", "[Errno 28]", "[Errno 122]"))
+
+
 def set_stage(stage, detail=""):
     state.update(stage=stage, detail=detail)
     print(f"[iv] {stage}: {detail}", flush=True)
@@ -130,9 +138,23 @@ def train():
             fh.write("[runpod] TRAINING DONE\n")
         set_stage("done", "Training finished")
     except Exception as e:  # noqa: BLE001 - every failure ends the run the same way
-        with open(log, "a", encoding="utf-8") as fh:
-            fh.write(f"[runpod] TRAINING FAILED: {e}\n")
-        set_stage("failed", str(e))
+        # a full volume says so in plain words, whether it stopped this script or the trainer (its log's last lines)
+        why = DISK_WORDS if disk_full(e) or log_says_full(log) else str(e)
+        try:
+            with open(log, "a", encoding="utf-8") as fh:
+                fh.write(f"[runpod] TRAINING FAILED: {e}\n")
+        except OSError:
+            pass
+        set_stage("failed", why)
+
+
+def log_says_full(log):
+    try:
+        with open(log, "rb") as fh:
+            fh.seek(max(0, log.stat().st_size - 65536))
+            return disk_full(fh.read().decode("utf-8", "replace"))
+    except OSError:
+        return False
 
 
 def delete_self():
@@ -267,19 +289,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "uploads go into this run's datasets/ or train/ folder"})
         part = dest.with_name(dest.name + ".part")
         offset = int(q.get("offset", "0"))
-        part.parent.mkdir(parents=True, exist_ok=True)
-        if offset == 0:
-            part.write_bytes(b"")
-        elif not part.exists() or part.stat().st_size != offset:
-            return self.send(409, {"error": "chunk out of order", "have": part.stat().st_size if part.exists() else 0})
         left = int(self.headers.get("Content-Length", "0"))
-        with open(part, "ab") as fh:
-            while left > 0:
-                b = self.rfile.read(min(left, 1 << 20))
-                if not b:
-                    break
-                fh.write(b)
-                left -= len(b)
+        try:
+            part.parent.mkdir(parents=True, exist_ok=True)
+            if offset == 0:
+                part.write_bytes(b"")
+            elif not part.exists() or part.stat().st_size != offset:
+                return self.send(409, {"error": "chunk out of order", "have": part.stat().st_size if part.exists() else 0})
+            with open(part, "ab") as fh:
+                while left > 0:
+                    b = self.rfile.read(min(left, 1 << 20))
+                    if not b:
+                        break
+                    fh.write(b)
+                    left -= len(b)
+                fh.flush()
+                os.fsync(fh.fileno())
+        except OSError as e:
+            if not disk_full(e):
+                raise
+            # the half-written file goes, so the next try starts clean; send() closes the connection (body left unread)
+            part.unlink(missing_ok=True)
+            return self.send(507, {"error": DISK_WORDS, "disk": "full"})
         return self.send(200, {"have": part.stat().st_size})
 
     def do_POST(self):

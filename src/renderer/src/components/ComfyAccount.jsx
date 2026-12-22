@@ -129,7 +129,8 @@ export async function confirmSpend(price, { what = 'this run' } = {}) {
   // through Higgsfield's CLI
   if (price.provider === 'higgsfield-plan') {
     const plan = await window.ivstudio.settings.higgsfieldPlan().catch(() => null)
-    const words = (n) => `${n % 1 ? n.toFixed(1) : n} credits`
+    // to the hundredth, as Higgsfield prices it (13.75, not 13.8)
+    const words = (n) => `${Number(n.toFixed(2))} credits`
     const short = Number.isFinite(plan?.credits) && plan.credits < price.credits
     const message = [`This runs ${price.model || 'MAGI-2'} on your Higgsfield plan (${what}), through Higgsfield’s own CLI. ${price.model ? 'The price is Higgsfield’s own, asked just now.' : 'It uses 2.5 credits a second of video, sound included.'}`, 'IV Studio asks Higgsfield for the price again just before it starts, and stops if it went up. A take can’t be stopped once it has started.'].join('\n')
     const details = [...price.nodes.map((nd) => [nd.title, words(nd.credits)]), ['Total', price.label], ['Your plan', Number.isFinite(plan?.credits) ? `${Math.floor(plan.credits).toLocaleString()} credits${short ? ', not enough' : ''}` : 'not known']]

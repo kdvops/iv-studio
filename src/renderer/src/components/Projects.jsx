@@ -8,8 +8,8 @@ import Hero from './Hero'
 import Stage from './Stage'
 import QuickBar from './AudioQuick'
 import Loading from './Loading'
-import { dayGroup, groupBy, WHEN, inWhen, Chips, useMore, Groups, FilterPanel } from './ShelfKit'
-import { LoraPicker } from './Loras'
+import { dayGroup, groupBy, WHEN, inWhen, Chips, useMore, Groups } from './ShelfKit'
+import { LoraPicker, LoraTray, loraTitle, useYours } from './Loras'
 import { askAgent, useAgentName } from './ChatPanel'
 import { CinemaChips, CinemaPicker, LookbookBox, PromptTools, useSlate } from './CraftKit'
 import { SPEEDS } from '../../../service/speed'
@@ -23,10 +23,18 @@ import posterFilm from '../assets/pages/projects.webp'
 import posterAd from '../assets/pages/effects.webp'
 import posterMv from '../assets/workflows/musicvideo.webp'
 import posterSite from '../assets/workflows/sizzle.webp'
-import { CoverPicker, Poster, Rail } from './PosterRails'
+import posterOpen from '../assets/pages/library.webp'
+import { CoverPicker } from './PosterRails'
+import { FiltersButton, FlowCard, Group, StartChips } from './PageKit'
+import { MoreMenu } from './AudioKit'
 import { confirmPaid } from '../paidConfirm'
+import { useRenderPlace } from '../useRenderPlace'
+import { clockWords } from '../../../service/queuemath'
 import { AD_BEATS, AD_LENGTHS, adBrief, BEAT_IDS, beatsOf, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
+import { autoPictureModels, faceKeepers, shotProps } from '../../../service/sketchplan'
 import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, NAMES, PAID, PAYERS, priceWords, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
+import MicButton from './MicButton'
+import ProjectFiles from './ProjectFiles'
 
 // Projects: a short film made step by step (src/service/productions.js). The list of films, and one film as a
 // six-step wizard: Idea, Story, Cast and places, Storyboard, Film it, Watch. The storyboard is the heart of it:
@@ -34,7 +42,7 @@ import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, N
 const P = () => window.ivstudio.productions
 // each step's icon in its tab (WizIcons.jsx)
 const STEP_ICONS = { idea: 'idea', story: 'story', cast: 'cast', board: 'board', film: 'clapper', watch: 'play' }
-const STEPS = [
+export const STEPS = [
   ['idea', 'Idea'],
   ['story', 'Story'],
   ['cast', 'Cast and places'],
@@ -180,6 +188,21 @@ function Asked({ parts, back, done, doneLabel, everything, hint }) {
   )
 }
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+// A shot whose takes wait for a pick, on a free model: Finish the picked takes tonight can line it up in Finals
+const pickable = (sh) => sh.state?.status === 'pick' && !PAID.includes(sh.state?.engine)
+// What Finish the picked takes tonight did, in a line: { added, already, skipped, finals } from productions:finishTonight
+function tonightWords(r) {
+  if (!r) return null
+  const when = r.finals?.on ? `They run tonight at ${clockWords(r.finals.at)}, after any drafts.` : 'Set a time or press Start now in the renders tray.'
+  const first = r.skipped?.[0]
+  return [
+    r.added ? `${plural(r.added, 'take')} added to Finals. ${when}` : r.already ? '' : 'Nothing was added to Finals.',
+    r.already ? `${plural(r.already, 'shot')} ${r.already === 1 ? 'was' : 'were'} in Finals already.` : '',
+    first ? `Left out: ${first.label} (${first.why.replace(/.$/, '')})${r.skipped.length > 1 ? ` and ${r.skipped.length - 1} more` : ''}.` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
 // about how long a hunt takes on a 4090: ~14 s of GPU per second of preview
 const estimate = (shots, previews) => Math.max(1, Math.round(shots.reduce((n, s) => n + s.seconds, 0) * previews * 14 / 60))
 
@@ -212,15 +235,27 @@ const SORT_FILMS = [
 const KINDS = [
   { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: 'film' },
   { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad' },
-  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', action: 'Pick a song' }
+  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', action: 'Pick a song' },
+  { id: 'open', name: 'Empty project', sub: 'A folder for any idea. Add files now, pick a kind later.', icon: 'folder', action: 'Make it' }
 ]
-function NewProject({ busy, onFilm, onAd, go, onClose }) {
+// Every kind of project in one list (Projects redesign, 2026-12-20): what each is called on its card, its chip, and
+// how far along it is as a share of its steps (a bar on the card).
+const KIND_LABEL = { short: 'Short film', ad: 'Commercial', mv: 'Music video', site: 'Website promo', open: 'Open project' }
+const KIND_CHIPS = [
+  ['short', 'Films'],
+  ['ad', 'Commercials'],
+  ['mv', 'Music videos'],
+  ['site', 'Promos'],
+  ['open', 'Open']
+]
+const progressOf = (p) => (p.kind === 'open' ? 0 : p.kind === 'mv' ? (p.final || p.editId ? 1 : p.seconds ? 0.5 : 0.15) : p.kind === 'site' ? (p.final ? 1 : p.scenes ? 0.6 : 0.2) : (STEPS.findIndex(([id]) => id === (p.step || 'idea')) + 1) / STEPS.length)
+function NewProject({ busy, onFilm, onAd, onOpen, go, onClose }) {
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  const pick = (k) => (k.id === 'film' ? onFilm() : k.id === 'ad' ? onAd() : (onClose(), go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:mv-guide')), 250)))
+  const pick = (k) => (k.id === 'film' ? onFilm() : k.id === 'ad' ? onAd() : k.id === 'open' ? onOpen() : (onClose(), go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:mv-guide')), 250)))
   return (
     <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="shot-pop proj-new" role="dialog" aria-modal="true" aria-label="What are you making?">
@@ -254,90 +289,183 @@ function NewProject({ busy, onFilm, onAd, go, onClose }) {
   )
 }
 
-// "New game / load game" for films (Matthew 2026-11-30, "lets make new more visible ... netflix style that you can mouse
-// wheel or arrow through"): Start new (each kind of project, plus a promo from a website) and Continue (the newest
-// projects), as rows of posters (PosterRails.jsx, shared with Shots and Edit). Each project's cover is picked by
-// itself (a sketch, else the look book) and the person can pick their own ("of course we gotta let them pick the cover").
+// Start something: each kind of project, plus a promo from a website, as the page kit's cards. Under them every project
+// in one list, newest first (1.3 polish: the old Start new and Continue rows showed the same projects twice). A cover is
+// picked by itself (a sketch, else the look book), and Change the cover on a project's menu picks another.
 const POSTERS = [
-  { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: 'film', art: posterFilm },
-  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad', art: posterAd },
-  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', art: posterMv },
-  { id: 'site', name: 'From your website', sub: 'A promo film made from your site.', icon: 'screen', art: posterSite }
+  { id: 'film', name: 'Short film', input: 'An idea or a script', output: 'A film, scene by scene', art: posterFilm },
+  { id: 'ad', name: 'Commercial', input: 'Your product and message', output: 'An ad with a call to action', art: posterAd },
+  { id: 'mv', name: 'Music video', input: 'A song', output: 'Scenes cut on the beat', art: posterMv },
+  { id: 'site', name: 'From your website', input: 'Your site’s address', output: 'A promo film', art: posterSite },
+  { id: 'open', name: 'Empty project', input: 'Any files you have', output: 'A folder to build in', art: posterOpen }
 ]
-const POSTER_ART = { film: posterFilm, ad: posterAd, mv: posterMv }
-function StartRails({ items, busy, start, openAny, stepLabel, reload, notify }) {
-  const recent = (items || []).slice(0, 12)
-  const [covering, setCovering] = useState(null)
+const POSTER_ART = { film: posterFilm, ad: posterAd, mv: posterMv, site: posterSite }
+// Save as one file (src/service/projectfile.js): what goes in, about how big it is, and the two ticks. A film can
+// carry real people's faces and voices, so the dialog says so, and voices go in only when ticked.
+const fileSize = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
+function SaveFileDialog({ film, notify, onClose }) {
+  const [opts, setOpts] = useState({ previews: false, voices: false })
+  const [est, setEst] = useState(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    setEst(null)
+    window.ivstudio.projectFile.estimate(film.id, opts).then(
+      (e) => live && setEst(e),
+      (err) => live && (notify(err.message), onClose())
+    )
+    return () => (live = false)
+  }, [opts.previews, opts.voices])
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [busy])
+  async function save() {
+    setBusy(true)
+    try {
+      const r = await window.ivstudio.projectFile.save(film.id, opts)
+      if (!r) return setBusy(false)
+      notify(`Saved as one file: ${r.file}`, 'info')
+      onClose()
+    } catch (err) {
+      notify(err.message)
+      setBusy(false)
+    }
+  }
+  const c = est?.contents
   return (
-    <div className="proj-rails">
-      <Rail label="Start new">
-        {POSTERS.map((k, n) => (
-          <Poster key={k.id} n={n} kind={`new proj-poster-${k.id}`} art={k.art} icon={k.icon} plus="+ New" name={k.name} sub={k.sub} disabled={busy && k.id !== 'mv' && k.id !== 'site'} onClick={() => start(k.id)} />
-        ))}
-      </Rail>
-      {recent.length > 0 && (
-        <Rail label="Continue">
-          {recent.map((p, n) => (
-            <Poster key={p.id} n={n} art={p.cover ? fileUrl(p.cover) : POSTER_ART[p.kind === 'ad' ? 'ad' : p.kind === 'mv' ? 'mv' : 'film']} cover={!!p.cover} aspect={p.cover && !p.coverPicked ? p.aspect : null} plus={p.kind === 'ad' ? 'Commercial' : p.kind === 'mv' ? 'Music video' : 'Short film'} name={p.name} sub={p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : stepLabel(p)} title={p.logline || p.name} onClick={() => openAny(p)} onCover={() => setCovering(p)} />
-          ))}
-        </Rail>
-      )}
-      {covering && (
-        <CoverPicker
-          name={covering.name}
-          picked={covering.coverPicked}
-          current={covering.cover}
-          load={() => (covering.kind === 'mv' ? Promise.resolve([]) : P().coverChoices(covering.id))}
-          save={(file) => (covering.kind === 'mv' ? window.ivstudio.musicVideos.save(covering.id, { cover: file }) : P().setCover(covering.id, file))}
-          empty={covering.kind === 'mv' ? 'Pick a picture from this PC.' : 'Nothing filmed or drawn yet: pick a picture from this PC, or film a shot first.'}
-          notify={notify}
-          onSaved={reload}
-          onClose={() => setCovering(null)}
-        />
-      )}
+    <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="shot-pop proj-file" role="dialog" aria-modal="true" aria-label="Save as one file">
+        <div className="shot-pop-head">
+          <h2 className="wiz-q">Save “{film.name}” as one file</h2>
+          <button className="lora-chip-x" aria-label="Close" disabled={busy} onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <p className="small dim">Back up this film in one .ivproject file, or open it on your other PC. LoRAs and models aren’t packed: the file lists them, and IV Studio says which ones are missing when you open it.</p>
+        {!est ? (
+          <Loading label="Adding it up" />
+        ) : (
+          <>
+            <p className="mono proj-file-size">
+              About {est.size} · {plural(est.files.length, 'file')}
+            </p>
+            <p className="small">
+              {[plural(c.scenes, 'scene'), plural(c.shots, 'shot'), c.renders ? plural(c.renders, 'final') : 'no finals yet', c.characters && plural(c.characters, 'character'), c.edit && 'the edit', c.voices && plural(c.voices, 'voice')].filter(Boolean).join(' · ')}
+            </p>
+            {est.files.length > 0 && (
+              <ul className="proj-file-list small">
+                {est.files.map((f) => (
+                  <li key={f.name}>
+                    <span>{f.what}</span>
+                    <span className="dim mono">{fileSize(f.bytes)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {est.notes.length > 0 && (
+              <ul className="proj-file-notes small dim">
+                {est.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        <label className="proj-file-tick small">
+          <input type="checkbox" checked={opts.previews} disabled={busy} onChange={(e) => setOpts({ ...opts, previews: e.target.checked })} />
+          Add the takes too (each shot’s newest previews; bigger)
+        </label>
+        <label className="proj-file-tick small">
+          <input type="checkbox" checked={opts.voices} disabled={busy} onChange={(e) => setOpts({ ...opts, voices: e.target.checked })} />
+          Add voices and spoken lines
+        </label>
+        {opts.voices && <p className="small proj-file-warn">A voice is someone’s own. Only add it if it’s yours, made up, or they agreed to it.</p>}
+        <p className="small dim">This file can carry real people’s faces{opts.voices ? ' and voices' : ''}. Only give it to people who should have them.</p>
+        <div className="modal-foot">
+          <span className="spacer" />
+          <button className="btn btn-small" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-small btn-primary" disabled={busy || !est} onClick={save}>
+            {busy ? 'Saving…' : 'Save…'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
 
-export function ProjectsList({ notify, openProject, go }) {
+// What opening a project file says: what came in, anything renamed, and the LoRAs this PC is missing.
+function openedWords(r) {
+  const miss = r.missing ? [...r.missing.loras.map((l) => l.name), ...r.missing.refmods] : null
+  return [
+    `${plural(r.shots, 'shot')}, ${plural(r.files, 'file')}${r.characters.length ? `, ${plural(r.characters.length, 'character')}` : ''}${r.voices ? `, ${plural(r.voices, 'voice')}` : ''}.`,
+    ...r.notes,
+    miss === null ? (r.needs.loras.length || r.needs.refmods.length ? 'ComfyUI didn’t answer, so IV Studio couldn’t check which LoRAs this PC has.' : '') : miss.length ? `This PC is missing: ${miss.join(', ')}. Get LoRAs from the LoRAs page; Setup gets the models.` : r.needs.loras.length ? 'This PC has every LoRA it uses.' : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+export function ProjectsList({ notify, openProject, openSizzle, go }) {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
   const [choosing, setChoosing] = useState(false)
   const [q, setQ] = useState('')
   const agent = useAgentName()
-  const [stage, setStage] = useState('all')
+  const [kind, setKind] = useState('all')
   const [period, setPeriod] = useState('any')
   const [shape, setShape] = useState('all')
   const [sort, setSort] = useState('new')
+  const [saving, setSaving] = useState(null) // the film being saved as one file
+  const [covering, setCovering] = useState(null) // the project whose cover is being picked
   // films and commercials, and the music videos, which open their own builder (wizard plan B1)
-  const load = () => Promise.all([P().list(), window.ivstudio.musicVideos.list().catch(() => [])]).then(([films, mvs]) => setItems([...films, ...mvs.map((m) => ({ ...m, logline: m.idea }))].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))), (err) => (notify(err.message), setItems([])))
+  // and the website promos (Sizzle), which open on their own page too: every kind in one list
+  const load = () =>
+    Promise.all([P().list(), window.ivstudio.musicVideos.list().catch(() => []), window.ivstudio.sizzle.list().catch(() => [])]).then(
+      ([films, mvs, sites]) => setItems([...films, ...mvs.map((m) => ({ ...m, kind: 'mv', logline: m.idea })), ...sites.map((s) => ({ id: s.id, kind: 'site', name: s.name, logline: s.url, url: s.url, cover: s.cover, scenes: s.scenes, final: s.final, aspect: '16:9', updatedAt: s.updatedAt }))].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))),
+      (err) => (notify(err.message), setItems([]))
+    )
   // a music video opens in its own builder (Workflows → Music video), on that video
   const openMv = (id) => (go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:open-item', { detail: { page: 'musicvideo', id } })), 250))
-  const openAny = (p) => (p.kind === 'mv' ? openMv(p.id) : openProject(p.id))
+  const openAny = (p) => (p.kind === 'mv' ? openMv(p.id) : p.kind === 'site' ? openSizzle(p.id) : openProject(p.id))
   useEffect(() => {
     load()
   }, [])
   async function create(kind = 'short') {
     setBusy(true)
     try {
-      const p = await P().create(kind === 'ad' ? { kind: 'ad' } : { name: 'Untitled film', aspect: '16:9', targetSeconds: 60 })
+      const p = await P().create(kind === 'ad' ? { kind: 'ad' } : kind === 'open' ? { kind: 'open', aspect: '16:9', targetSeconds: 60 } : { name: 'Untitled film', aspect: '16:9', targetSeconds: 60 })
       openProject(p.id)
     } catch (err) {
       notify(err.message)
       setBusy(false)
     }
   }
+  // Open a project file: always a new film (projectfile.js), then where to go
+  async function openFile() {
+    try {
+      const r = await window.ivstudio.projectFile.open()
+      if (!r) return
+      load()
+      if (await ask({ kicker: 'Project file', title: `Opened “${r.name}”`, message: openedWords(r), confirm: 'Open it', cancel: 'Stay here' })) openProject(r.filmId)
+    } catch (err) {
+      notify(err.message)
+    }
+  }
   async function remove(p) {
     if (!(await ask({ title: `Delete "${p.name}"?`, message: 'The project goes. Its shots stay in Shots and the Library, and its edit stays in Edit.', confirm: 'Delete it' }))) return
-    await (p.kind === 'mv' ? window.ivstudio.musicVideos.remove(p.id) : P().delete(p.id)).catch((err) => notify(err.message))
+    await (p.kind === 'mv' ? window.ivstudio.musicVideos.remove(p.id) : p.kind === 'site' ? window.ivstudio.sizzle.delete(p.id) : P().delete(p.id)).catch((err) => notify(err.message))
     load()
   }
+  const startNew = (k) => (k === 'film' ? create() : k === 'ad' ? create('ad') : k === 'open' ? create('open') : k === 'site' ? go('sizzle') : (go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:mv-guide')), 250)))
   const label = Object.fromEntries(STEPS)
   const all = items || []
   const now = Date.now()
-  const stageOf = (p) => STAGES.find(([, , steps]) => steps.includes(p.step || 'idea'))?.[0] || 'writing'
   const tests = {
-    stage: (p) => stage === 'all' || stageOf(p) === stage,
+    kind: (p) => kind === 'all' || (p.kind || 'short') === kind,
     period: (p) => inWhen(period, p.updatedAt, now),
     shape: (p) => shape === 'all' || p.aspect === shape,
     q: (p) => !q.trim() || `${p.name} ${p.logline || ''}`.toLowerCase().includes(q.trim().toLowerCase())
@@ -349,61 +477,54 @@ export function ProjectsList({ notify, openProject, go }) {
   if (sort === 'name') shown = [...shown].sort((x, y) => x.name.localeCompare(y.name))
   if (sort === 'shots') shown = [...shown].sort((x, y) => (y.shots || 0) - (x.shots || 0))
   const groups = sort === 'new' || sort === 'old' ? groupBy(shown, (p) => dayGroup(p.updatedAt, now)) : [[sort === 'name' ? 'A to Z' : 'Most shots first', shown]]
-  const [limit, more] = useMore(shown.length, 24, `${q}|${stage}|${period}|${shape}|${sort}`)
+  const [limit, more] = useMore(shown.length, 24, `${q}|${kind}|${period}|${shape}|${sort}`)
   const shapes = [...new Set(all.map((p) => p.aspect).filter(Boolean))]
 
   return (
     <div className="projects shelf-page">
-      <Stage effect="spotlight" art="projects" title="Projects" kicker="Films, commercials and music videos, step by step">
-        <QuickBar search label="Search films" placeholder="Search your films" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="film" alt={{ label: '+ New', onClick: () => setChoosing(true), disabled: busy }} />
+      <Stage compact effect="spotlight" art="projects" title="Projects" kicker="Everything you're making">
+        <QuickBar search label="Search projects" placeholder="Search your projects" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="project" alt={{ label: '+ New', onClick: () => setChoosing(true), disabled: busy }} />
       </Stage>
-      {choosing && <NewProject busy={busy} onFilm={() => (setChoosing(false), create())} onAd={() => (setChoosing(false), create('ad'))} go={go} onClose={() => setChoosing(false)} />}
-      <StartRails
-        items={items}
-        busy={busy}
-        openAny={openAny}
-        reload={load}
-        notify={notify}
-        stepLabel={(p) => `${STEPS.findIndex(([id]) => id === p.step) + 1} · ${label[p.step] || 'Idea'}${p.shots ? ` · ${plural(p.shots, 'shot')}` : ''}`}
-        start={(k) => (k === 'film' ? create() : k === 'ad' ? create('ad') : k === 'site' ? go('sizzle') : (go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:mv-guide')), 250)))}
-      />
-      <p className="lede">
-        Turn an idea into a short film.
-        <span className="lede-small dim">Say what it's about, get a script, cast your characters, see it as a storyboard, then film it shot by shot and watch it come together.</span>
+      {choosing && <NewProject busy={busy} onFilm={() => (setChoosing(false), create())} onAd={() => (setChoosing(false), create('ad'))} onOpen={() => (setChoosing(false), create('open'))} go={go} onClose={() => setChoosing(false)} />}
+      <Group id="projects-start" title="Start something" className="proj-start" more={['Open a project file', openFile]}>
+        <div className="wf-cards look-posters look-five">
+          {POSTERS.map((k) => (
+            <FlowCard key={k.id} id={`proj-${k.id}`} art={k.art} name={k.name} input={k.input} output={k.output} runs="mixed" runsLabel="Free, or paid online" onOpen={() => !busy && startNew(k.id)} />
+          ))}
+        </div>
         {agent && (
-          <button className="btn btn-small proj-ask" onClick={() => askAgent({ text: 'Let’s make a short film together, one step at a time. It’s about ' })} title={`${agent} walks it through script, cast, storyboard, shots and rough cut, and stops for your OK at each step`}>
-            Make one with {agent}
+          <button className="btn proj-ask" onClick={() => askAgent({ text: 'Let’s make a short film together, one step at a time. It’s about ' })} title={`${agent} walks it through script, cast, storyboard, shots and rough cut, and stops for your OK at each step`}>
+            Make a film with {agent}
           </button>
         )}
-      </p>
-      <div className="shelf-tools">
-        <div className="shelf-bar">
-          <div className="segmented" role="tablist" aria-label="Where it is">
-            {[['all', 'All', count('stage', () => true)], ...STAGES.map(([id, name]) => [id, name, count('stage', (p) => stageOf(p) === id)])].map(([id, name, n]) => (
-              <button key={id} role="tab" aria-selected={stage === id} className={stage === id ? 'on' : ''} onClick={() => setStage(id)}>
-                {name} <span className="dim">{n}</span>
-              </button>
-            ))}
-          </div>
-          <label className="shelf-sort mono">
-            Sort
-            <select value={sort} onChange={(e) => setSort(e.target.value)}>
-              {SORT_FILMS.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+      </Group>
+      <Group id="projects-yours" title="Your projects" count={items ? all.length : null} className="proj-yours">
+      <div className="shelf-tools pk-tools">
+        <StartChips
+          label="Show"
+          value={kind}
+          onChange={setKind}
+          chips={[['all', 'Everything', count('kind', () => true)], ...KIND_CHIPS.map(([id, name]) => [id, name, count('kind', (p) => (p.kind || 'short') === id)])].filter(([id, , n]) => id === 'all' || n > 0 || kind === id)}
+        />
         {all.length > 0 && (
-          <FilterPanel id="projects" total={all.length} shown={shown.length} onClear={() => (setPeriod('any'), setShape('all'))} active={[period !== 'any' && WHEN.find(([w]) => w === period)[1], shape !== 'all' && shape].filter(Boolean)}>
-            <Chips label="When" value={period} onChange={setPeriod} options={WHEN.map(([id, name]) => [id, name, id === 'any' ? undefined : count('period', (p) => inWhen(id, p.updatedAt, now))])} />
-            {shapes.length > 1 && <Chips label="Shape" value={shape} onChange={setShape} options={[['all', 'Any'], ...shapes.map((x) => [x, x, count('shape', (p) => p.aspect === x)])]} />}
-          </FilterPanel>
+          <div className="pk-bar">
+            <FiltersButton id="projects" shown={shown.length} total={all.length} onClear={() => (setPeriod('any'), setShape('all'))} active={[period !== 'any' && WHEN.find(([w]) => w === period)[1], shape !== 'all' && shape].filter(Boolean)}>
+              <Chips label="When" value={period} onChange={setPeriod} options={WHEN.map(([id, name]) => [id, name, id === 'any' ? undefined : count('period', (p) => inWhen(id, p.updatedAt, now))])} />
+              {shapes.length > 1 && <Chips label="Shape" value={shape} onChange={setShape} options={[['all', 'Any'], ...shapes.map((x) => [x, x, count('shape', (p) => p.aspect === x)])]} />}
+            </FiltersButton>
+            <label className="pk-sort">
+              <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
+                {SORT_FILMS.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         )}
       </div>
-      {items === null && <Loading label="Loading your films" />}
+      {items === null && <Loading label="Loading your projects" />}
       {items?.length === 0 && (
         <div className="shelf-blank">
           <p>Nothing here yet. Start from an idea, a script, a song or your website.</p>
@@ -412,37 +533,57 @@ export function ProjectsList({ notify, openProject, go }) {
           </button>
         </div>
       )}
-      {items?.length > 0 && shown.length === 0 && <p className="dim">No films match.</p>}
+      {items?.length > 0 && shown.length === 0 && <p className="dim">No projects match.</p>}
       <Groups
         groups={groups}
         limit={limit}
         render={(p) => (
           <div key={p.id} className="proj-card" role="button" tabIndex={0} onClick={() => openAny(p)} onKeyDown={(e) => e.key === 'Enter' && openAny(p)}>
-            <div className="proj-card-cover">{p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : p.kind === 'mv' ? <span className="proj-card-icon"><WizIcon name="music" size={34} /></span> : <span className="mono small dim">{p.aspect}</span>}</div>
-            <span className="proj-card-name">
-              {p.kind === 'ad' && <span className="proj-kind-badge mono">Commercial</span>}
-              {p.kind === 'mv' && <span className="proj-kind-badge mono mv">Music video</span>}
-              {p.name}
-            </span>
+            <div className="proj-card-cover">
+              {p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : POSTER_ART[p.kind === 'short' || !p.kind ? 'film' : p.kind] ? <img className="proj-card-stock" src={POSTER_ART[p.kind === 'short' || !p.kind ? 'film' : p.kind]} alt="" loading="lazy" /> : ['mv', 'open', 'site'].includes(p.kind) ? <span className="proj-card-icon"><WizIcon name={p.kind === 'mv' ? 'music' : p.kind === 'site' ? 'screen' : 'folder'} size={34} /></span> : <span className="mono small dim">{p.aspect}</span>}
+              <span className={`proj-card-kind mono proj-kind-${p.kind || 'short'}`}>
+                <i className={`proj-dot proj-dot-${p.kind || 'short'}`} aria-hidden="true" />
+                {KIND_LABEL[p.kind || 'short']}
+              </span>
+            </div>
+            <span className="proj-card-name">{p.name}</span>
             {p.logline && <span className="small dim proj-card-logline">{p.logline}</span>}
+            <span className="proj-card-bar" aria-hidden="true">
+              <i style={{ width: `${Math.round(progressOf(p) * 100)}%` }} />
+            </span>
             <span className="proj-card-foot mono small">
-              <span className="proj-step-pill">{p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : `${STEPS.findIndex(([id]) => id === p.step) + 1} · ${label[p.step] || 'Idea'}`}</span>
-              <span className="dim">{p.shots ? plural(p.shots, 'shot') : p.scenes ? plural(p.scenes, 'scene') : 'just started'}</span>
-              <button
-                className="link-btn mono small proj-card-x"
-                title="Delete"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  remove(p)
-                }}
-              >
-                ×
-              </button>
+              <span className="proj-step-pill">{p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : p.kind === 'site' ? (p.final ? 'Film ready' : p.scenes ? plural(p.scenes, 'scene') : 'Reading the site') : p.kind === 'open' ? 'Open' : `${STEPS.findIndex(([id]) => id === p.step) + 1} · ${label[p.step] || 'Idea'}`}</span>
+              <span className="dim">{p.kind === 'site' ? '' : p.kind === 'mv' ? (p.scenes ? plural(p.scenes, 'scene') : 'just started') : p.files ? plural(p.files, 'file') : p.shots ? plural(p.shots, 'shot') : ''}</span>
+              <span className="proj-card-more" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                <MoreMenu
+                  label={`More for ${p.name}`}
+                  items={[
+                    p.kind !== 'site' && { label: 'Change the cover', onClick: () => setCovering(p) },
+                    p.kind !== 'mv' && p.kind !== 'site' && { label: 'Save as one file', onClick: () => setSaving(p) },
+                    { label: 'Delete', danger: true, onClick: () => remove(p) }
+                  ]}
+                />
+              </span>
             </span>
           </div>
         )}
       />
       {more}
+      </Group>
+      {covering && (
+        <CoverPicker
+          name={covering.name}
+          picked={covering.coverPicked}
+          current={covering.cover}
+          load={() => (covering.kind === 'mv' ? Promise.resolve([]) : P().coverChoices(covering.id))}
+          save={(file) => (covering.kind === 'mv' ? window.ivstudio.musicVideos.save(covering.id, { cover: file }) : P().setCover(covering.id, file))}
+          empty={covering.kind === 'mv' ? 'Pick a picture from this PC.' : 'Nothing filmed or drawn yet: pick a picture from this PC, or film a shot first.'}
+          notify={notify}
+          onSaved={load}
+          onClose={() => setCovering(null)}
+        />
+      )}
+      {saving && <SaveFileDialog film={saving} notify={notify} onClose={() => setSaving(null)} />}
     </div>
   )
 }
@@ -455,6 +596,9 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   const [everything, setEverything] = useEverything()
   // a finished Idea or Cast step, reopened from its tab as a pop-up of its questions (wizard plan W1)
   const [reopen, setReopen] = useState(null)
+  const [saving, setSaving] = useState(false) // Save as one file
+  // Steps (the kind's own wizard) or Files (the project's own pictures, clips and sounds, ProjectFiles.jsx)
+  const [tab, setTab] = useState('steps')
   const load = () => P().get(productionId).then(setV, (err) => notify(err.message))
   useEffect(() => {
     load()
@@ -467,6 +611,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
     if (v && (v.writing || v.filming || v.editing || v.director?.on || v.looking || v.reviewing?.length || v.breakdown?.state === 'running' || v.totals.rendering > 0 || v.totals.sketching > 0)) timer.current = setTimeout(load, 4000)
   }, [v])
   if (!v) return null
+  if (v.kind === 'open') return <OpenProject v={v} setV={setV} notify={notify} go={go} load={load} saving={saving} setSaving={setSaving} />
   const act = async (fn, ok) => {
     try {
       const r = await fn()
@@ -501,6 +646,17 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
       <Hero art="projects" help="project" back={{ label: 'All projects', onClick: () => go('projects') }} kicker={`${v.kind === 'ad' ? `Commercial · ${PLATFORMS[adBrief(v.ad).platform].name}` : 'Short film'} · ${v.aspect} · ${t.shots ? `${clock(t.seconds)} planned · ` : ''}${clock(v.targetSeconds)} goal`}>
         <input className="shot-name hero-title-input" value={v.name} aria-label="Film title" onChange={(e) => setV({ ...v, name: e.target.value })} onBlur={(e) => act(() => P().update(v.id, { name: e.target.value.trim() || 'Untitled film' }))} />
       </Hero>
+      <div className="proj-tabs" role="tablist" aria-label="Project">
+        <button role="tab" aria-selected={tab === 'steps'} className={`proj-tab ${tab === 'steps' ? 'on' : ''}`} onClick={() => setTab('steps')}>
+          Steps <span className="proj-tab-n mono">{at + 1} of {STEPS.length}</span>
+        </button>
+        <button role="tab" aria-selected={tab === 'files'} className={`proj-tab ${tab === 'files' ? 'on' : ''}`} onClick={() => setTab('files')}>
+          Files <span className="proj-tab-n mono">{(v.files || []).length}</span>
+        </button>
+      </div>
+      {tab === 'files' && <ProjectFiles v={v} notify={notify} onChanged={load} />}
+      {tab === 'steps' && (
+        <>
       <nav className="wiz-steps" aria-label="Steps">
         {STEPS.map(([id, label], i) => (
           <button key={id} className={`wiz-step-btn ${i === at ? 'on' : i < at ? 'done' : ''}`} aria-current={i === at ? 'step' : undefined} title={!everything && i < at && REOPEN[id] ? `Change ${label.toLowerCase()} without leaving this step` : undefined} onClick={() => (!everything && i < at && REOPEN[id] ? setReopen(id) : setStep(id))}>
@@ -526,10 +682,13 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
           ))}
         </select>
       </p>
-      <div className="wiz-mode">
+      <div className="wiz-mode proj-mode-row">
         <button type="button" role="switch" aria-checked={everything} className={`wiz-switch small ${everything ? 'on' : ''}`} onClick={() => setEverything(!everything)} title="Every question of a step on one page, instead of one at a time">
           <span className="wiz-switch-knob" aria-hidden="true" />
           Show me everything
+        </button>
+        <button type="button" className="link-btn mono small" title="Back up this film in one file, or open it on another PC" onClick={() => setSaving(true)}>
+          Save as one file
         </button>
       </div>
       {v.step === 'idea' && (v.kind === 'ad' ? <AdIdea key={`ad${everything}${v.ad?.site?.capturedAt || ''}`} {...ctx} /> : <Idea key={`idea${everything}`} {...ctx} />)}
@@ -538,11 +697,53 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
       {v.step === 'board' && <Board {...ctx} mode="board" />}
       {v.step === 'film' && <Board {...ctx} mode="film" />}
       {v.step === 'watch' && <Watch {...ctx} />}
+        </>
+      )}
       {reopen && (
         <StepPop title={(v.kind === 'ad' ? REOPEN_AD : REOPEN)[reopen]} onClose={() => setReopen(null)} onWhole={() => (setReopen(null), setStep(reopen))}>
           {reopen === 'idea' ? v.kind === 'ad' ? <AdIdea {...ctx} onDone={() => setReopen(null)} /> : <Idea {...ctx} onDone={() => setReopen(null)} /> : <Cast {...ctx} onDone={() => setReopen(null)} />}
         </StepPop>
       )}
+      {saving && <SaveFileDialog film={v} notify={notify} onClose={() => setSaving(false)} />}
+    </div>
+  )
+}
+
+// An empty project (kind 'open'): a name, its files, and a kind to pick when the idea is ready. Picking one keeps
+// the files and opens that kind's first step.
+function OpenProject({ v, setV, notify, go, load, saving, setSaving }) {
+  const pick = async (kind) => {
+    try {
+      await P().update(v.id, { kind })
+      await load()
+    } catch (err) {
+      notify(err.message)
+    }
+  }
+  return (
+    <div className="project">
+      <Hero art="projects" help="project" back={{ label: 'All projects', onClick: () => go('projects') }} kicker={`Open project · ${plural((v.files || []).length, 'file')}`}>
+        <input className="shot-name hero-title-input" value={v.name} aria-label="Project name" onChange={(e) => setV({ ...v, name: e.target.value })} onBlur={(e) => P().update(v.id, { name: e.target.value.trim() || 'Untitled project' }).catch((err) => notify(err.message))} />
+      </Hero>
+      <div className="proj-open-kind">
+        <div>
+          <b>When the idea is ready, make it a film or a commercial.</b>
+          <div className="small dim">Its files come with it, and the steps start at Idea. Until then it's a folder for pictures, clips and sounds.</div>
+        </div>
+        <div className="proj-open-kind-btns">
+          <button className="btn btn-small" onClick={() => pick('short')}>
+            <WizIcon name="film" size={16} /> Make it a short film
+          </button>
+          <button className="btn btn-small" onClick={() => pick('ad')}>
+            <WizIcon name="ad" size={16} /> Make it a commercial
+          </button>
+          <button type="button" className="link-btn mono small" onClick={() => setSaving(true)}>
+            Save as one file
+          </button>
+        </div>
+      </div>
+      <ProjectFiles v={v} notify={notify} onChanged={load} />
+      {saving && <SaveFileDialog film={v} notify={notify} onClose={() => setSaving(false)} />}
     </div>
   )
 }
@@ -616,6 +817,7 @@ function Idea({ v, act, setStep, everything, onDone }) {
           <h2 className="wiz-q">What's your film about?</h2>
           <p className="wiz-help">A sentence or two. You can change it later.</p>
           <textarea className="wiz-big" rows={3} value={logline} autoFocus={!everything} placeholder="For example: a potter who can never stop at one more bowl." onChange={(e) => setLogline(e.target.value)} onBlur={() => logline !== v.logline && save({ logline })} />
+          <MicButton />
         </>
       )
     },
@@ -928,6 +1130,7 @@ function Story({ v, act, notify, setStep }) {
       {input}
       <div className="wiz-script">
         <textarea className="wiz-paper" rows={20} value={text} spellCheck placeholder={'In the kitchen, at night. Tess stares at the toaster.\n\nTESS\nToast is done.'} onChange={(e) => setText(e.target.value)} onBlur={save} />
+        <MicButton />
         <aside className="wiz-tip">
           <p className="mono label">How to write it</p>
           <p className="small">Write what we see and hear, in order.</p>
@@ -960,7 +1163,9 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
   const playedBy = (role) => v.cast.find((c) => first(c.as) === first(role))
   const madeUp = (role) => v.cast.find((c) => !c.characterId && first(c.as) === first(role))
   // a speaker no character plays gets a face drawn for this film (kept with its description); anyone else is taken out
+  // of the film: their cast entry, face and place in every shot go, so no face is drawn for them again (GitHub #116)
   const castRole = (role, characterId) => {
+    if (characterId === 'out' || (!characterId && !speakers.includes(role))) return act(() => P().leaveOut(v.id, role), `${role} is out of the film. Their shots' sketches are marked to redraw.`)
     const old = madeUp(role)
     // their outfit stays with the role whoever plays it
     const wears = playedBy(role)?.outfit ? { outfit: playedBy(role).outfit } : {}
@@ -977,6 +1182,19 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
   const setMade = (role, patch) => save({ cast: [...v.cast.filter((c) => first(c.as) !== first(role)), { as: role, characterId: null, description: '', face: null, ...madeUp(role), ...patch }] })
   const [drawing, setDrawing] = useState('')
   const draw = (key, fn, ok) => async () => (setDrawing(key), await act(fn, ok), setDrawing(''))
+  // a made-up role's voice (GitHub #121): one of your voices, or a 5 to 15 s sample of them talking
+  const [voiceList, setVoiceList] = useState([])
+  useEffect(() => {
+    window.ivstudio.voices.list().then((x) => setVoiceList(Array.isArray(x) ? x : []), () => {})
+  }, [])
+  const voiceSample = (role) => async () => {
+    const files = await window.ivstudio.files.pick('audio')
+    const file = (Array.isArray(files) ? files : [files]).filter(Boolean)[0]
+    if (!file) return
+    setDrawing(`voice:${role}`)
+    await act(() => P().useVoiceSample(v.id, role, file.path || file), (r) => `${role} has a voice sample now (${r.seconds.toFixed(0)} s${r.language ? `, ${r.language}` : ''}). Pick "Voice sample as reference" in the film's settings to film with it.`)
+    setDrawing('')
+  }
   const extras = characters.filter((c) => !v.cast.some((x) => x.characterId === c.id))
   const pictureFor = async (i) => {
     const files = await window.ivstudio.files.pick('picture')
@@ -1037,6 +1255,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
               <span className="wiz-role-name">{role}</span>
               <select value={c?.characterId || ''} onChange={(e) => castRole(role, e.target.value)} aria-label={`Who plays ${role}`}>
                 <option value="">{speakers.includes(role) || made ? 'Made up for this film' : 'Not in it'}</option>
+                {made && !speakers.includes(role) && <option value="out">Not in it</option>}
                 {characters.map((x) => (
                   <option key={x.id} value={x.id}>
                     Played by {x.name}
@@ -1047,6 +1266,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
               {!ch && (speakers.includes(role) || made) && (
                 <>
                   <textarea rows={2} key={`d${made?.description || ''}`} defaultValue={made?.description || ''} placeholder="What do they look like? Age, face, hair." aria-label={`What ${role} looks like`} onBlur={(e) => e.target.value !== (made?.description || '') && setMade(role, { description: e.target.value })} />
+                  <MicButton />
                   <span className="wiz-role-acts">
                     <button className="link-btn mono small" disabled={!!drawing} onClick={draw(role, () => P().drawFace(v.id, role, { again: !!made?.face }), `${role}'s face is drawn. Their sketches are marked to redraw.`)}>
                       {drawing === role ? 'Drawing…' : made?.face ? 'Draw a new face' : 'Draw their face now'}
@@ -1056,6 +1276,20 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
                     </button>
                   </span>
                   {!made?.face && drawing !== role && <span className="mono small dim">Or it's drawn when the storyboard is sketched. A picture of just their face works best.</span>}
+                  <span className="wiz-role-acts" title="How they sound, without training anything. A voice from your Voices page also says their lines; a sample is used as a voice reference when the film uses voice samples.">
+                    <select value={made?.voice?.voiceId || (made?.voice?.sample ? 'sample' : '')} onChange={(e) => e.target.value !== 'sample' && act(() => P().pickVoice(v.id, role, e.target.value || null), e.target.value ? `${role} speaks in that voice now.` : `${role} has no voice: H3 gives them one.`)} aria-label={`${role}'s voice`}>
+                      <option value="">Voice: H3 picks one</option>
+                      {made?.voice?.sample && <option value="sample">Voice: their sample ({made.voice.name || 'sound file'})</option>}
+                      {voiceList.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          Voice: {x.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="link-btn mono small" disabled={!!drawing} onClick={voiceSample(role)}>
+                      {drawing === `voice:${role}` ? 'Reading it…' : made?.voice?.sample ? 'Use another sample' : '♪ Add a voice sample'}
+                    </button>
+                  </span>
                 </>
               )}
               {withOutfit && (ch || speakers.includes(role) || made) && (
@@ -1152,6 +1386,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
             </button>
             <input className="wiz-place-name" defaultValue={l.name} aria-label="Place name" onBlur={(e) => e.target.value !== l.name && setPlace(i, { name: e.target.value })} />
             <textarea rows={3} defaultValue={l.description} placeholder="What does it look like? The room, the light, the colours." onBlur={(e) => e.target.value !== l.description && setPlace(i, { description: e.target.value })} />
+            <MicButton />
             <span className="wiz-place-foot">
               {l.pictures[0] && (
                 <button className="link-btn mono small" onClick={() => setPlace(i, { pictures: [] })}>
@@ -1237,12 +1472,13 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
 
       <details className="wiz-more">
         <summary className="mono small">Props (optional)</summary>
-        <p className="small dim">Things that matter to the story, like a car or a ring. Their description goes into every shot's prompt that names them.</p>
+        <p className="small dim">Things that matter to the story, like a car or a ring. Their description and picture go into every shot that names them.</p>
         <div className="wiz-places">
           {v.props.map((x, i) => (
             <div key={x.id} className="wiz-place">
               <input className="wiz-place-name" defaultValue={x.name} onBlur={(e) => e.target.value !== x.name && save({ props: v.props.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)) })} />
               <textarea rows={2} defaultValue={x.description} placeholder="What it looks like." onBlur={(e) => e.target.value !== x.description && save({ props: v.props.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)) })} />
+              <input defaultValue={(x.aliases || []).join(', ')} placeholder="Other names, e.g. bicycle, fiets" aria-label={`Other names for ${x.name}`} title="Other words the script uses for it, so every shot that says them shows this prop" onBlur={(e) => e.target.value !== (x.aliases || []).join(', ') && save({ props: v.props.map((y, j) => (j === i ? { ...y, aliases: e.target.value } : y)) })} />
               <button className="link-btn mono small" onClick={() => save({ props: v.props.filter((_, j) => j !== i) })}>
                 Remove
               </button>
@@ -1657,7 +1893,10 @@ function editorLines(ed) {
 }
 function EditorCard({ v, act, compact = false, onWatch }) {
   const ed = v.editor || {}
+  const [cutting, setCutting] = useState('')
   const done = ed.rounds?.length ? ed : null
+  // a shot's number on the board (the whole film, as the crew counts them), not its place in the cut
+  const filmNo = (id) => v.scenes.flatMap((sc) => sc.shots).findIndex((x) => x.id === id) + 1
   const stale = done && editorStale(v, done)
   const busy = v.editing
   const run = () => act(() => P().editCut(v.id), (r) => (r ? `The editor's cut is ready: ${r.seconds.toFixed(1)} s, after ${plural(r.rounds.length, 'look')}.` : null))
@@ -1712,6 +1951,18 @@ function EditorCard({ v, act, compact = false, onWatch }) {
               <li key={i}>{l}</li>
             ))}
           </ul>
+          {!busy && done.shots.some((s) => s.spoken && !s.toLine) && (
+            <p className="small ed-line-cuts">
+              <span className="dim">Ends a few tenths of a second after the line, so nothing extra is heard: </span>
+              {done.shots.map((s) =>
+                s.spoken && !s.toLine ? (
+                  <button key={s.shotId} className="link-btn mono small" disabled={cutting === s.shotId} onClick={async () => (setCutting(s.shotId), await act(() => P().cutAfterLine(v.id, s.shotId), (r) => `Shot ${filmNo(s.shotId)} now ends ${r.cut.toFixed(1)} s sooner, just after its line.`), setCutting(''))}>
+                    {cutting === s.shotId ? 'Cutting…' : `Cut shot ${filmNo(s.shotId)} after the line`}
+                  </button>
+                ) : null
+              )}
+            </p>
+          )}
           <ol className="ed-looks small">
             {done.rounds.map((r, i) => (
               <li key={i}>
@@ -1733,10 +1984,9 @@ function EditorCard({ v, act, compact = false, onWatch }) {
   )
 }
 
-function FilmSettings({ v, act }) {
+// This PC's picture models (images.status), for Draw with and the storyboard's notes on it.
+function usePictureFamilies() {
   const [fams, setFams] = useState(null)
-  // the app-wide first-render size (Settings → Your PC → First renders) beats a preset's preview size
-  const [firstMp] = useFirstRenders()
   useEffect(() => {
     let live = true
     window.ivstudio.images.status().then((s) => live && setFams(s?.families || []), () => live && setFams([]))
@@ -1744,9 +1994,42 @@ function FilmSettings({ v, act }) {
       live = false
     }
   }, [])
+  return fams
+}
+// The model a film's sketches are drawn with: its Draw with pick, else "Best on this PC" (productions.js
+// pictureModels). keepsFaces: it edits, so each person's face and the place are kept. Null until the models are read.
+function sketchModel(v, fams) {
+  if (!fams) return null
+  const id = v.settings?.picture && v.settings.picture !== 'auto' ? v.settings.picture : null
+  if (id) {
+    const fam = fams.find((f) => f.id === id && f.ready && f.models?.length) || null
+    return { fam, keepsFaces: !!fam?.edit, auto: false }
+  }
+  const { editor, drawer } = autoPictureModels(fams)
+  return { fam: editor || drawer, keepsFaces: !!editor, auto: true }
+}
+
+// a checkpoint's file name without its folder or extension, for the film's Checkpoint pick (GitHub #128)
+const modelFileName = (m) => String(m || '').split(/[\\/]/).pop().replace(/\.(safetensors|gguf|ckpt|pt|pth|bin)$/i, '')
+
+function FilmSettings({ v, act, notify, go }) {
+  const fams = usePictureFamilies()
+  // the app-wide first-render size (Settings → Your PC → First renders) beats a preset's preview size
+  const [firstMp] = useFirstRenders()
   const s = v.settings || {}
   const save = (patch, ok) => act(() => P().update(v.id, { settings: { ...s, ...patch } }), ok)
   const picked = fams?.find((f) => f.id === s.picture)
+  // "Best on this PC" names what it really draws with (it said Flux Klein when none was set up, GitHub #114)
+  const auto = sketchModel({ settings: {} }, fams)
+  const autoLabel = !auto ? 'Best on this PC' : !auto.fam ? 'Best on this PC (none set up yet)' : `Best on this PC (${auto.fam.label}${auto.keepsFaces ? '' : ', from words: faces not kept'})`
+  // with sketches on the board, a new model offers to redraw them all (GitHub #117)
+  const drawn = v.scenes.flatMap((x) => x.shots).filter((sh) => sh.sketch || sh.sketchSet).length
+  const pickPicture = async (id) => {
+    await save({ picture: id }, drawn ? null : 'Saved. New sketches are drawn with it.')
+    const fam = id === 'auto' ? auto?.fam : fams?.find((f) => f.id === id)
+    if (drawn && (await ask({ title: drawn === 1 ? 'Redraw the sketch?' : `Redraw all ${drawn} sketches?`, message: `${drawn === 1 ? 'It is' : 'They are'} drawn again with ${fam?.label || 'the new model'}. Your shots, prompts and edits stay as they are.`, confirm: 'Redraw them', cancel: 'Not now' })))
+      act(() => P().sketch(v.id, { redo: true }), (r) => `Redrawing ${r.length === 1 ? 'one sketch' : `${r.length} sketches`}.`)
+  }
   // shots whose prompt was written for the other video model (productions.js writtenForOther)
   const other = v.scenes.flatMap((x) => x.shots).filter((sh) => String(sh.prompt || '').trim() && (sh.promptFor || 'h3') !== promptTarget(v, sh)).length
   const spend = s.spend || {}
@@ -1756,8 +2039,8 @@ function FilmSettings({ v, act }) {
     <div className="wiz-settings">
       <label className="small" title="The picture model that draws this film's sketches, places and made-up faces. One that edits keeps each person's face and the place in every sketch.">
         <span className="dim">Draw with</span>
-        <select value={s.picture || 'auto'} onChange={(e) => save({ picture: e.target.value }, 'Saved. Redraw sketches to see the new model.')} aria-label="Picture model for sketches">
-          <option value="auto">Best on this PC (Flux Klein)</option>
+        <select value={s.picture || 'auto'} onChange={(e) => pickPicture(e.target.value)} aria-label="Picture model for sketches">
+          <option value="auto">{autoLabel}</option>
           {(fams || []).filter((f) => f.ready && f.models?.length).map((f) => (
             <option key={f.id} value={f.id}>
               {f.label}{f.edit ? '' : ' (from words: faces not kept)'}
@@ -1766,6 +2049,36 @@ function FilmSettings({ v, act }) {
           {s.picture && s.picture !== 'auto' && fams && !picked?.ready && <option value={s.picture}>{picked?.label || s.picture} (not set up)</option>}
         </select>
       </label>
+      {picked?.ready && (picked.models?.length > 1 || (s.pictureModel && !picked.models?.includes(s.pictureModel))) && (
+        <label className="small" title="Which of this picture model's checkpoints draws the film's pictures, for example a fine-tune next to the original.">
+          <span className="dim">Checkpoint</span>
+          <select
+            value={s.pictureModel || picked.models[0]}
+            onChange={(e) => save({ pictureModel: e.target.value === picked.models[0] ? null : e.target.value }, drawn ? 'Saved. Drawn sketches are marked to redraw with it.' : 'Saved. New pictures for this film are drawn with it.')}
+            aria-label="Checkpoint for this film's pictures"
+          >
+            {picked.models.map((m, i) => (
+              <option key={m} value={m}>
+                {modelFileName(m)}{i === 0 ? ' (first)' : ''}
+              </option>
+            ))}
+            {s.pictureModel && !picked.models.includes(s.pictureModel) && <option value={s.pictureModel}>{modelFileName(s.pictureModel)} (not on this PC: the first is used)</option>}
+          </select>
+        </label>
+      )}
+      <div className="wiz-pic-loras" title="LoRAs for every picture drawn for this film: shot sketches, made-up faces, places and their angles, and the look book. Only LoRAs made for the picture model are used.">
+        <span className="small dim">Picture LoRAs</span>
+        <PictureLoraTray
+          loras={s.pictureLoras || []}
+          fam={sketchModel(v, fams)?.fam || null}
+          auto={!!sketchModel(v, fams)?.auto}
+          fams={fams}
+          notify={notify}
+          go={go}
+          removeTitle="Take it off the film's pictures"
+          onChange={(pictureLoras) => save({ pictureLoras }, drawn ? 'Saved. Drawn sketches are marked to redraw with them.' : 'Saved. New pictures for this film are drawn with them.')}
+        />
+      </div>
       <label className="small" title="Preview size, steps and the finish for every shot of this film: Create's speed presets">
         <span className="dim">Speed</span>
         <select value={s.speed || ''} onChange={(e) => save({ speed: e.target.value || null }, 'Saved. It applies to the next takes you film.')} aria-label="Speed for this film">
@@ -1783,6 +2096,13 @@ function FilmSettings({ v, act }) {
         <select value={s.video || 'h3'} onChange={(e) => save({ video: e.target.value }, e.target.value === 'ltx' ? 'LTX 2.5 films this film now. Write the prompts again for it (Cast and places, or each shot).' : 'MiniMax H3 films this film now.')} aria-label="Video model for this film">
           <option value="h3">MiniMax H3</option>
           <option value="ltx">LTX 2.5 (quicker, for animation)</option>
+        </select>
+      </label>
+      <label className="small" title="Locked recording: each line is said first (or recorded) and locked into the shot's sound, as before. Voice sample as reference: the speaker's voice sample guides how they sound, H3 says the line from the prompt with nothing locked, and the take keeps its own sound. Each shot can choose for itself.">
+        <span className="dim">Spoken lines</span>
+        <select value={s.lineMode || 'locked'} onChange={(e) => save({ lineMode: e.target.value }, e.target.value === 'sample' ? 'Lines film with voice samples now. Give each made-up role a sample on their card in Cast.' : 'Lines film as locked recordings.')} aria-label="How this film's spoken lines are used">
+          <option value="locked">Locked recording</option>
+          <option value="sample">Voice sample as reference</option>
         </select>
       </label>
       {other > 0 && (
@@ -1808,6 +2128,89 @@ function FilmSettings({ v, act }) {
           $<input type="number" min="0" step="0.5" inputMode="decimal" defaultValue={spend.falUsd ?? ''} placeholder="none" aria-label="fal.ai key limit in dollars" onBlur={(e) => String(spend.falUsd ?? '') !== e.target.value && setSpend('falUsd', e.target.value)} /> fal.ai key
         </label>
       </span>
+    </div>
+  )
+}
+
+// ---------- picture LoRAs (GitHub #128) ----------
+// A film's (or one shot's) picture LoRAs: picked from the person's LoRAs of the picture model's family, each at its
+// favourite strength to start, and sent with every picture drawn for the film. One of another family (the model
+// changed after it was picked) or one no longer on this PC stays on the list and is said not to be sent, rather than
+// dropped without a word. With Best on this PC (auto) each picture uses the LoRAs of the model that draws it, so one of
+// another family is said to be used only there. A strength is saved once the slider rests, not on every step.
+function PictureLoraTray({ loras, onChange, fam, auto = false, fams, notify, go, removeTitle }) {
+  const [yours, , reloadYours] = useYours()
+  const [picking, setPicking] = useState(false)
+  const [list, setList] = useState(loras)
+  const timer = useRef(null)
+  useEffect(() => setList(loras), [JSON.stringify(loras)])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const change = (next, now = true) => {
+    setList(next)
+    clearTimeout(timer.current)
+    if (now) onChange(next)
+    else timer.current = setTimeout(() => onChange(next), 600)
+  }
+  const info = (name) => yours?.find((x) => x.name === name)
+  const label = (id) => fams?.find((f) => f.id === id)?.label || id
+  // only once My LoRAs has answered: before that nothing is said
+  const off = yours && fam ? list.map((l) => ({ l, family: info(l.name)?.family ?? null, here: !!info(l.name) })).filter((x) => !x.here || x.family !== fam.id) : []
+  const elsewhere = auto ? off.filter((x) => x.here && x.family) : []
+  const unsent = off.filter((x) => !elsewhere.includes(x))
+  const nameOf = (l) => info(l.name)?.civitai?.name || l.title || loraTitle(l.name)
+  function add({ name, title }) {
+    setPicking(false)
+    if (list.some((l) => l.name === name)) return notify?.(`${title || loraTitle(name)} is already on.`, 'info')
+    const x = info(name)
+    change([...list, { name, strength: x?.prefs?.strength ?? 1, ...(title ? { title } : {}), family: x?.family || fam?.id }])
+  }
+  return (
+    <div className="pic-loras">
+      <LoraTray loras={list} onChange={(next) => change(next, next.length !== list.length || next.some((l, i) => l.name !== list[i]?.name))} items={yours} reload={reloadYours} notify={notify} go={go} removeTitle={removeTitle} addDisabled={!fam} onAdd={() => setPicking(true)} />
+      {fams && !fam && <p className="small dim">Set up the picture model first: picture LoRAs are made for one model.</p>}
+      {fam && !list.length && <p className="small dim">None yet. Add LoRAs made for {fam.label}.</p>}
+      {unsent.length > 0 && (
+        <p className="small pic-loras-off">
+          Not sent:{' '}
+          {unsent.map((x) => `${nameOf(x.l)} (${!x.here ? 'not on this PC' : x.family ? `for ${label(x.family)}` : 'model not known: set it on My LoRAs'})`).join(', ')}. This film draws with {fam.label}; they stay here for when it draws with their model again.
+        </p>
+      )}
+      {elsewhere.length > 0 && (
+        <p className="small dim">
+          Used only on pictures their own model draws: {elsewhere.map((x) => `${nameOf(x.l)} (${label(x.family)})`).join(', ')}. Best on this PC draws sketches with {fam.label}.
+        </p>
+      )}
+      {picking && fam && <LoraPicker family={fam.id} notify={notify} go={go} onClose={() => setPicking(false)} onPick={add} />}
+    </div>
+  )
+}
+
+// One shot's picture LoRAs for its sketch: the film's, none, or its own list.
+// "Its own" with nothing to start from shows an empty tray, saved once a LoRA is added; taking the last one off
+// leaves the shot with none (an empty list), not back on the film's.
+function ShotPictureLoras({ v, sh, fam, auto, fams, notify, go, edit }) {
+  const film = v.settings?.pictureLoras || []
+  const saved = !Array.isArray(sh.sketchLoras) ? 'film' : sh.sketchLoras.length ? 'own' : 'none'
+  const [mode, setMode] = useState(saved)
+  useEffect(() => setMode(saved), [sh.id, saved])
+  const pick = (m) => {
+    setMode(m)
+    const seed = sh.sketchLoras?.length ? sh.sketchLoras : film
+    if (m === 'film') edit({ sketchLoras: null }, false)
+    else if (m === 'none') edit({ sketchLoras: [] }, false)
+    else if (seed.length) edit({ sketchLoras: seed }, false)
+  }
+  return (
+    <div className="shot-pop-loras" title="The picture LoRAs this shot's sketch is drawn with. Its own list replaces the film's for this shot only.">
+      <label className="small">
+        <span className="mono small dim">Picture LoRAs</span>
+        <select value={mode} onChange={(e) => pick(e.target.value)} aria-label="Picture LoRAs for this shot's sketch">
+          <option value="film">The film's{film.length ? ` (${film.length})` : ': none'}</option>
+          <option value="none">None for this shot</option>
+          <option value="own">Its own</option>
+        </select>
+      </label>
+      {mode === 'own' && <PictureLoraTray loras={sh.sketchLoras || []} fam={fam} auto={auto} fams={fams} notify={notify} go={go} removeTitle="Take it off this shot's sketch" onChange={(sketchLoras) => edit({ sketchLoras }, false)} />}
     </div>
   )
 }
@@ -1947,7 +2350,7 @@ function AdLanes({ v, act, characters, face, film, setStep, onOpen, onTakes }) {
 }
 
 // ---------- 4 · Storyboard and 5 · Film it: one board of panels ----------
-function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, everything }) {
+function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, everything, notify, go }) {
   const [open, setOpen] = useState(null) // { sceneId, shotId } in the drawer
   const [takes, setTakes] = useState(null) // shot id whose takes are being picked
   // takes per shot, remembered on this PC
@@ -1972,12 +2375,44 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
   const all = v.scenes.flatMap((s) => s.shots)
   const stale = v.scenes.filter((s) => s.stale || !s.shots.length)
   const unsketched = all.filter((s) => !s.sketch && !s.sketchSet).length
+  // sketches: the ones drawn (to redraw them all, GitHub #117), the ones that couldn't be drawn and why, and the ones
+  // with more people than the picture model takes, drawn partly from words (GitHub #116)
+  const drawn = all.filter((s) => s.sketch || s.sketchSet).length
+  const notDrawn = all.filter((s) => s.sketchError && !s.sketch && !s.sketchSet)
+  const crowded = all.filter((s) => s.sketchLeftOut?.names?.length && (s.sketch || s.sketchSet))
+  const fams = usePictureFamilies()
+  const drawing = sketchModel(v, fams)
+  const keepers = faceKeepers(fams || [])
+  const roomier = crowded.length ? keepers.find((f) => (f.maxRefs || 0) > (crowded[0].sketchLeftOut.max || 0)) || null : null
+  const hasFaces = v.cast.some((c) => c.characterId || c.face)
+  const redrawAll = async () =>
+    (await ask({ title: drawn === 1 ? 'Redraw the sketch?' : `Redraw all ${drawn} sketches?`, message: `Each panel gets a new sketch${drawing?.fam ? ` from ${drawing.fam.label}` : ''}. Your shots, prompts and edits stay as they are.`, confirm: 'Redraw them' })) &&
+    act(() => P().sketch(v.id, { redo: true }), (r) => `Redrawing ${r.length === 1 ? 'one sketch' : `${r.length} sketches`}.`)
   const plan = () => act(() => P().breakDown(v.id, { sketch: true }), 'Planning the shots. Each panel gets a sketch when its shot is planned.')
   const ready = useFilmProviders()
   // a shot picked for a paid model films through the queue (builders plan B3): Film it prices it and asks once
   const paidLater = all.filter((s) => s.prompt && !s.projectId && PAID.includes(shotVideo(v, s).engine) && s.state?.status === 'ready')
-  const toFilm = all.filter((s) => s.prompt && !s.projectId && !PAID.includes(shotVideo(v, s).engine))
+  // (a free shot with a project but nothing ever sent for it still counts: GitHub #86)
+  const toFilm = all.filter((s) => s.prompt && (!s.projectId || s.state?.unsent) && !PAID.includes(shotVideo(v, s).engine))
   const toGo = toFilm.length + paidLater.length
+  // GitHub #86: shots whose render failed (a crash loses every one that was waiting) and can be sent again as they
+  // were, and those that failed but are never sent again from here (a paid model, a cloud GPU)
+  const failed = all.filter((s) => s.state?.retry)
+  const failedHeld = all.filter((s) => s.state?.retryHeld)
+  const retryFailed = (sceneId = null) =>
+    act(
+      async () => {
+        const r = await track(P().retryFailed(v.id, sceneId), { open: { page: 'project', id: v.id }, what: 'shot' })
+        const sent = r?.jobs?.length || 0
+        const held = r?.held || []
+        const said = [sent ? `Filming ${plural(sent, 'failed shot')} again, as ${sent === 1 ? 'it was' : 'they were'}` : '', held.length ? `${held.length === 1 ? held[0].label : plural(held.length, 'shot')} left as ${held.length === 1 ? 'it is' : 'they are'}: ${held[0].why.replace(/\.$/, '')}` : '']
+        return `${said.filter(Boolean).join('. ') || 'No failed shots to film again'}.`
+      },
+      (said) => said
+    )
+  // shots whose takes wait for a pick: their picked takes (the reviewer's, else take 1) can be finished tonight
+  const toFinish = all.filter(pickable)
+  const finishTonight = (sceneId = null) => act(() => P().finishTonight(v.id, { sceneId }), tonightWords)
   // Film it (a scene, or the whole film): the paid shots are priced and lined up first, with one confirm for them all;
   // then the free ones film on this PC. Cancel films nothing.
   const filmIt = (sceneId = null) =>
@@ -1988,7 +2423,9 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
         const paid = paidLater.some(inScene) ? await P().queuePaid(v.id, { sceneId }) : { items: [], held: [] }
         if (paid.items.length && !(await confirmPaid(paid.items, { free: free.length, held: paid.held }))) return 'Nothing was filmed.'
         const jobs = free.length ? await track(P().renderScene(v.id, sceneId, { previews, fromSketch }), { open: { page: 'project', id: v.id }, what: 'shot' }) : []
-        const said = [jobs?.length ? `Filming ${plural(jobs.length, 'shot')} on this PC` : '', paid.items.length ? `${plural(paid.items.length, 'paid shot')} lined up in the queue (the render tray)` : '', !paid.items.length && paid.held.length ? `${paid.held[0].label}: ${paid.held[0].why.replace(/\.$/, '')}` : '']
+        // with the AMD crash guard on they wait in the queue and go to ComfyUI one at a time (GitHub #94)
+        const lined = (jobs || []).filter((j) => j?.queued).length
+        const said = [jobs?.length > lined ? `Filming ${plural(jobs.length - lined, 'shot')} on this PC` : '', lined ? `${plural(lined, 'shot')} lined up in the queue, one at a time for your AMD card (the render tray)` : '', paid.items.length ? `${plural(paid.items.length, 'paid shot')} lined up in the queue (the render tray)` : '', !paid.items.length && paid.held.length ? `${paid.held[0].label}: ${paid.held[0].why.replace(/\.$/, '')}` : '']
         return `${said.filter(Boolean).join('. ') || 'Nothing to film'}.`
       },
       (said) => said
@@ -2045,10 +2482,16 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
             <p className="wiz-help">
               Each shot is filmed {previews} ways{fromSketch && t.sketched ? ', starting from its sketch' : ''}. Pick the take you like best and it's finished in full quality. A character with a voice speaks their lines in it, once voices are set up on Audio → Voices.
             </p>
+            {/* GitHub #86: why the count of failed shots can be more than Retry sends */}
+            {failedHeld.length > 0 && (
+              <p className="small dim wiz-retry-held">
+                {failedHeld.length === 1 ? 'One failed shot is left as it is.' : `${failedHeld.length} failed shots are left as they are.`} {failedHeld[0].state.retryHeld}
+              </p>
+            )}
           </div>
           <div className="wiz-banner-act">
             <span className="mono small dim">
-              {v.filming ? `Saying the lines first · ${plural(v.filming.waiting, 'shot')} to go` : `${t.finished} done · ${t.pick} to pick · ${t.rendering} filming`}
+              {v.filming ? `Saying the lines first · ${plural(v.filming.waiting, 'shot')} to go` : `${t.finished} done · ${t.pick} to pick · ${t.rendering} filming${failed.length + failedHeld.length ? ` · ${failed.length + failedHeld.length} failed` : ''}`}
             </span>
             {t.sketched > 0 && (
               <label className="wiz-check small" title="Each shot opens exactly on its storyboard sketch, so the film keeps its framing and faces">
@@ -2062,9 +2505,27 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
                 </button>
               ))}
             </div>
-            <button className="btn btn-primary" disabled={!toGo || !!v.filming} onClick={() => filmIt(null)}>
-              {v.filming ? 'Getting the shots ready…' : toGo ? `Film ${toGo === all.length ? 'every shot' : `the ${plural(toGo, 'shot')} left`}${toFilm.length ? ` · about ${estimate(toFilm, previews)} min` : ''}${paidLater.length ? ` · ${paidLater.length} paid` : ''}` : 'Every shot is filmed'}
-            </button>
+            {/* GitHub #86: after a crash, every shot whose render failed goes again in one click, as it was sent */}
+            {failed.length > 0 && (
+              <button
+                className={`btn ${toGo ? '' : 'btn-primary'} wiz-retry-failed`}
+                disabled={!!v.filming || !!v.retrying}
+                title="Films each failed shot again exactly as it was sent: the same prompt, pictures, takes and seed. Shots with takes, shots being filmed and paid shots are left alone."
+                onClick={() => retryFailed(null)}
+              >
+                {v.retrying ? 'Sending them again…' : `Retry the ${plural(failed.length, 'failed shot')}`}
+              </button>
+            )}
+            {(toGo > 0 || !failed.length) && (
+              <button className="btn btn-primary" disabled={!toGo || !!v.filming} onClick={() => filmIt(null)}>
+                {v.filming ? 'Getting the shots ready…' : toGo ? `Film ${toGo === all.length ? 'every shot' : `the ${plural(toGo, 'shot')} left`}${toFilm.length ? ` · about ${estimate(toFilm, previews)} min` : ''}${paidLater.length ? ` · ${paidLater.length} paid` : ''}` : failedHeld.length ? 'Nothing more to film' : 'Every shot is filmed'}
+              </button>
+            )}
+            {toFinish.length > 0 && (
+              <button className="btn film-tonight" onClick={() => finishTonight(null)} title="Each shot's picked take (the reviewer's pick, else take 1) goes on Finals in the render tray, to finish in full quality tonight or when you press Start now. Nothing renders yet.">
+                Finish the {plural(toFinish.length, 'picked take')} tonight
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -2094,6 +2555,11 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
                     Sketch {unsketched === all.length ? 'every panel' : `the ${plural(unsketched, 'panel')} left`}
                   </button>
                 )}
+                {drawn > 0 && !t.sketching && (
+                  <button className="btn btn-small wiz-redraw" title="New sketches for every panel, with the model in Draw with. The shots, prompts and your edits stay as they are." onClick={redrawAll}>
+                    Redraw every sketch
+                  </button>
+                )}
                 <span className="wiz-shotlist" data-tour="film-shotlist">
                   <button className="link-btn mono small" title="The shot list as a Markdown document, a table per scene" onClick={() => act(() => P().shotList(v.id, 'md'), (f) => (f ? `Shot list saved: ${f}` : null))}>
                     Shot list
@@ -2114,17 +2580,33 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
         </div>
       )}
       {everything ? (
-        <FilmSettings v={v} act={act} />
+        <FilmSettings v={v} act={act} notify={notify} go={go} />
       ) : (
         <details className="wiz-more wiz-more-settings">
           <summary className="mono small">More settings</summary>
-          <FilmSettings v={v} act={act} />
+          <FilmSettings v={v} act={act} notify={notify} go={go} />
         </details>
       )}
       <FilmModels v={v} act={act} ready={ready} />
       <CrewCard v={v} act={act} onWatch={() => setStep('watch')} />
       {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Film it shows {paidLater.length === 1 ? 'its price' : 'their prices'} first, in one confirm, then {paidLater.length === 1 ? 'it films' : 'they film'} through the queue: one take each, final as it is.</p>}
       {b?.sketchError && !film && <p className="small pink">Sketches: {b.sketchError}</p>}
+      {!film && notDrawn.length > 0 && (
+        <p className="small pink">
+          {notDrawn.length === 1 ? 'One panel' : `${notDrawn.length} panels`} couldn’t be sketched: {notDrawn[0].sketchError} The other panels were still drawn.
+        </p>
+      )}
+      {!film && crowded.length > 0 && (
+        <p className="small dim">
+          {crowded.length === 1 ? 'One shot has' : `${crowded.length} shots have`} more people than {crowded[0].sketchLeftOut.family} takes pictures of, so the rest are drawn from words.
+          {roomier && roomier.label !== crowded[0].sketchLeftOut.family && ` ${roomier.label} takes up to ${roomier.maxRefs}: pick it in Draw with.`}
+        </p>
+      )}
+      {!film && drawing && !drawing.keepsFaces && hasFaces && (
+        <p className="small dim">
+          {keepers.length ? `Sketches are drawn from words, so faces aren’t kept. ${keepers[0].label} keeps them: pick it in Draw with.` : 'No picture model on this PC keeps faces: sketches are drawn from words.'}
+        </p>
+      )}
       {b?.state === 'done' && !film && b.cutScenes?.length > 0 && (
         <p className="small pink">
           The writer’s answer for scene {b.cutScenes.join(', ')} was cut short, so it may be missing its last moments. Check it, or{' '}
@@ -2153,9 +2635,19 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
             </span>
             <span className="mono small dim">{clock(sc.shots.reduce((n, s) => n + s.seconds, 0))}</span>
             {sc.stale && <span className="mono small pink">script changed</span>}
-            {film && sc.shots.some((s) => s.prompt && !s.projectId && (!PAID.includes(shotVideo(v, s).engine) || s.state?.status === 'ready')) && (
+            {film && sc.shots.some((s) => s.prompt && (PAID.includes(shotVideo(v, s).engine) ? !s.projectId && s.state?.status === 'ready' : !s.projectId || s.state?.unsent)) && (
               <button className="link-btn mono small" onClick={() => filmIt(sc.id)}>
                 Film this scene
+              </button>
+            )}
+            {film && sc.shots.some((s) => s.state?.retry) && (
+              <button className="link-btn mono small" disabled={!!v.filming || !!v.retrying} title="Films this scene’s failed shots again exactly as they were sent" onClick={() => retryFailed(sc.id)}>
+                Retry failed
+              </button>
+            )}
+            {film && sc.shots.some(pickable) && (
+              <button className="link-btn mono small" onClick={() => finishTonight(sc.id)} title="This scene's picked takes go on Finals, to finish tonight">
+                Finish picks tonight
               </button>
             )}
           </div>
@@ -2196,7 +2688,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
       ) : (
         <Foot back={() => setStep('cast')} next={() => setStep('film')} label="Next: film it" disabled={planning || !all.some((s) => s.prompt)} />
       )}
-      {shotAt && <ShotDrawer v={v} sceneId={open.sceneId} sh={shotAt} act={act} ready={ready} characters={characters} face={face} openShot={openShot} toCreate={filmShotToCreate} film={film} previews={previews} fromSketch={fromSketch} onTakes={() => (setOpen(null), setTakes(shotAt.id))} onClose={() => setOpen(null)} />}
+      {shotAt && <ShotDrawer v={v} fams={fams} notify={notify} go={go} sceneId={open.sceneId} sh={shotAt} act={act} ready={ready} characters={characters} face={face} openShot={openShot} toCreate={filmShotToCreate} film={film} previews={previews} fromSketch={fromSketch} onTakes={() => (setOpen(null), setTakes(shotAt.id))} onClose={() => setOpen(null)} />}
       {takesShot && <Takes v={v} sh={takesShot} act={act} onClose={() => setTakes(null)} onOpen={() => (setTakes(null), setOpen({ sceneId: v.scenes.find((s) => s.shots.some((x) => x.id === takesShot.id)).id, shotId: takesShot.id }))} />}
       {(animatic?.open || (animatic?.making && animatic.voice)) && <Animatic v={v} a={animatic} unvoiced={unvoiced} onVoice={() => playAnimatic(true)} onClose={() => setAnimatic(null)} />}
     </section>
@@ -2314,7 +2806,7 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
         ) : sh.sketch ? (
           <img src={fileUrl(sh.sketch)} alt="" />
         ) : (
-          <span className="wiz-panel-blank mono small">{sh.sketchSet ? 'Sketching…' : sh.prompt ? 'No sketch yet' : v.breakdown?.state === 'running' ? 'Planning…' : 'No prompt yet'}</span>
+          <span className="wiz-panel-blank mono small" title={sh.sketchError || undefined}>{sh.sketchSet ? 'Sketching…' : sh.sketchError ? 'Couldn’t sketch it' : sh.prompt ? 'No sketch yet' : v.breakdown?.state === 'running' ? 'Planning…' : 'No prompt yet'}</span>
         )}
         <span className="wiz-panel-n">{n}</span>
         {sh.slot && <span className="wiz-panel-slot wiz-panel-cont">{sh.slot}</span>}
@@ -2345,7 +2837,7 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
 
 // "Filmed with" in the shot pop-up: a card for each model, the suggested one marked, a paid one's provider under it, and
 // one line saying why it's suggested. Picking films nothing and spends nothing.
-const MODEL_CARDS = ['h3', 'ltx', 'magi2', 'seedance']
+const MODEL_CARDS = ['h3', 'ltx', 'magi2', 'seedance', 'happywan', 'kling45', 'muse2']
 // canUse's reason, in three or four words for a greyed card
 const shortWhy = (why = '') => (/continue/i.test(why) ? 'Can’t carry a take on' : /set up|provider/i.test(why) ? 'Add a provider first' : /or longer/i.test(why) ? 'Needs 4 s or more' : /up to/i.test(why) ? 'Too long for it' : 'Not for this shot')
 function ShotModel({ v, sc, sh, ready, edit, act, sceneId }) {
@@ -2358,6 +2850,8 @@ function ShotModel({ v, sc, sh, ready, edit, act, sceneId }) {
   // a paid card picks the provider it's on, else the suggested one, else the first that's set up
   const payerFor = (engine) => (cur.engine === engine && cur.payer) || (g.engine === engine && g.payer) || ROUTES[engine].find((p) => ready(p)) || ROUTES[engine][0]
   const pick = (engine, payer = null) => edit({ video: { engine, payer: PAID.includes(engine) ? payer || payerFor(engine) : null } })
+  // where a model with no per-take price runs: this PC (free) or the cloud GPU (billed by the second), #113
+  const place = useRenderPlace()
   return (
     <div className="shot-models-step">
       <div className="shot-models" role="radiogroup" aria-label="Video model for this shot">
@@ -2371,7 +2865,7 @@ function ShotModel({ v, sc, sh, ready, edit, act, sceneId }) {
             <button key={engine} type="button" role="radio" aria-checked={on} disabled={!ok.ok} title={ok.why || ok.warn || ''} className={`shot-model ${on ? 'on' : ''} ${paid ? 'paid' : ''} ${g.engine === engine ? 'suggested' : ''}`} onClick={() => !on && pick(engine, payer)}>
               {g.engine === engine && <span className="shot-model-tag mono">✦ Suggested</span>}
               <span className="shot-model-name">{NAMES[engine]}</span>
-              <span className="shot-model-sub small">{!ok.ok ? shortWhy(ok.why) : paid ? priceWords(price) : 'Free · this PC'}</span>
+              <span className="shot-model-sub small" title={!ok.ok || paid ? undefined : place.title}>{!ok.ok ? shortWhy(ok.why) : paid ? priceWords(price) : place.label}</span>
             </button>
           )
         })}
@@ -2418,13 +2912,20 @@ const SHOT_STEPS = [
   ['model', 'Filmed with'],
   ['fine', 'Fine-tune']
 ]
-function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, toCreate, film, previews, fromSketch, onTakes, onClose }) {
+function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, face, openShot, toCreate, film, previews, fromSketch, onTakes, onClose }) {
   const [changed, setChanged] = useState(false)
   const slate = useSlate()
   const [working, setWorking] = useState('')
   const sc = v.scenes.find((s) => s.id === sceneId)
   const i = sc.shots.findIndex((s) => s.id === sh.id)
   const edit = (patch, text = true) => (text && setChanged(true), act(() => P().editShot(v.id, sceneId, sh.id, patch)))
+  // the props this shot shows (its words name them, or the person added them), and a click to add or take one off
+  // (GitHub #119): the choice is kept on the shot, so a missed match is easy to fix
+  const inShot = shotProps(v.props, sh)
+  const toggleProp = (name, on) => {
+    const without = (list) => (list || []).filter((n) => n.toLowerCase() !== name.toLowerCase())
+    edit({ propsIn: on ? without(sh.propsIn) : [...without(sh.propsIn), name], propsOut: on ? [...without(sh.propsOut), name] : without(sh.propsOut) }, false)
+  }
   const st = sh.state
   const named = [...new Set([...v.cast.map((c) => c.as), ...sc.elements.filter((e) => e.type === 'dialogue').map((e) => e.who)])]
   // the writer may give the speaker in another case ("TESS"): show it as the script's name
@@ -2471,6 +2972,7 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
         <label className="wiz-field">
           <span className="shot-q">What do we see?</span>
           <textarea rows={4} defaultValue={sh.action} placeholder="Tess lifts the bowl off the wheel and turns it in the light." onBlur={(e) => e.target.value !== sh.action && edit({ action: e.target.value })} />
+          <MicButton />
         </label>
         <label className="wiz-field">
           <span className="shot-q">How does it end?</span>
@@ -2539,6 +3041,24 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
             </button>
           </span>
         )}
+        {sh.line && sh.speech && (
+          <div className="wiz-field shot-grow">
+            <label className="small" title="Locked recording: the line's recording is locked into the sound and the shot lip-syncs to it. Voice sample as reference: the speaker's voice sample guides how they sound, H3 says the line from the prompt, and the take keeps its own sound.">
+              <span className="dim">The line </span>
+              <select value={sh.lineMode || ''} onChange={(e) => edit({ lineMode: e.target.value || null })} aria-label="How this shot's line is used">
+                <option value="">As the film says ({(v.settings?.lineMode || 'locked') === 'sample' ? 'voice sample' : 'locked recording'})</option>
+                <option value="locked">Locked recording</option>
+                <option value="sample">Voice sample as reference</option>
+              </select>
+            </label>
+            {sh.speech.noSample && <span className="small warn-text">{speaker || 'The speaker'} has no voice sample yet, so this shot films as before. Give them one on their card in Cast.</span>}
+            {sh.speech.warnings.map((w) => (
+              <span key={w} className="small warn-text">
+                {w}
+              </span>
+            ))}
+          </div>
+        )}
         <div className="wiz-field">
           <span className="wiz-field-head">
             <span className="shot-q">Where do they stand?</span>
@@ -2589,6 +3109,7 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
         <div className="wiz-field">
           <span className="shot-q">The prompt</span>
           <textarea className="prompt" rows={8} defaultValue={sh.prompt} key={sh.prompt} onBlur={(e) => e.target.value !== sh.prompt && edit({ prompt: e.target.value }, false)} />
+          <MicButton />
           <PromptTools
             prompt={sh.prompt}
             writer={slate?.writer}
@@ -2698,6 +3219,27 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
               </>
             )}
             {st.error && <p className="small pink">{st.error}</p>}
+            {!film && sh.sketchError && !sh.sketch && !sh.sketchSet && <p className="small pink">Not sketched: {sh.sketchError}</p>}
+            {!film && sh.sketchEnNote && <p className="small dim">{sh.sketchEnNote}</p>}
+            {!film && sh.sketchLeftOut?.names?.length > 0 && (
+              <p className="small dim">
+                Drawn from words: {sh.sketchLeftOut.names.join(', ')}. {sh.sketchLeftOut.family} takes {sh.sketchLeftOut.max} {sh.sketchLeftOut.max === 1 ? 'picture' : 'pictures'}.
+              </p>
+            )}
+            {!film && <ShotPictureLoras v={v} sh={sh} fam={sketchModel(v, fams)?.fam || null} auto={!!sketchModel(v, fams)?.auto} fams={fams} notify={notify} go={go} edit={edit} />}
+            {(v.props || []).length > 0 && (
+              <div className="shot-pop-props" title="The props this shot shows: their pictures go into its sketch and its shot. Click one to add it or take it off.">
+                <span className="mono small dim">Props</span>
+                {v.props.map((x) => {
+                  const on = inShot.some((y) => y.name === x.name)
+                  return (
+                    <button key={x.id || x.name} className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => toggleProp(x.name, on)}>
+                      {x.name}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
         {(changed || sh.sketchStale) && (
@@ -2815,6 +3357,11 @@ function Takes({ v, sh, act, onClose, onOpen }) {
                 <button className="btn btn-primary" disabled={st.status === 'finishing'} onClick={() => act(() => track(P().finish(v.id, sh.id, c.n), { open: { page: 'project', id: v.id }, what: 'shot' }), `Finishing take ${c.n} in full quality.`).then(onClose)}>
                   Use take {c.n}
                 </button>
+                {!PAID.includes(st.engine) && (
+                  <button className="btn btn-small film-tonight" disabled={st.status === 'finishing'} title="Finish this take in full quality tonight (Finals in the render tray). Nothing renders yet." onClick={() => act(() => P().finishTonight(v.id, { shotId: sh.id, candidate: c.n }), tonightWords).then(onClose)}>
+                    Finish tonight
+                  </button>
+                )}
               </figure>
             )
           })}

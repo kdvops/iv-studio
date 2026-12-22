@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { mediaUrl } from '../fileurl'
+import MicButton from './MicButton'
 
 // A prompt box that offers the cast and places as you type @ (cast.js resolves them at render time), and the
 // dialog that saves a new place. members: window.ivstudio.cast.list().
@@ -52,6 +53,7 @@ export function MentionBox({ value, onChange, members = [], onNewPlace, classNam
   return (
     <div className="mention-box">
       <textarea ref={box} className={className} rows={rows} value={value} placeholder={placeholder} onChange={(e) => (onChange(e.target.value), look(e.target))} onKeyDown={keys} onClick={(e) => look(e.target)} onBlur={() => setTimeout(() => setMenu(null), 150)} />
+      <MicButton />
       {menu && rowsShown.length > 0 && (
         <ul className="mention-menu">
           {rowsShown.map((o, i) =>

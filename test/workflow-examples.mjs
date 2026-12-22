@@ -9,6 +9,7 @@ import crypto from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { WORKFLOWS } from '../src/renderer/src/workflows.js'
+import { MODELS } from '../src/renderer/src/providers.js'
 
 const require = createRequire(import.meta.url)
 const DIR = new URL('../resources/examples/', import.meta.url)
@@ -18,7 +19,7 @@ const MAX_SECONDS = 12
 // a long example (Sequences: three 10 s shots in one take) may run to this
 const LONG_SECONDS = 32
 // tools that have no Example on purpose (Reel's was dropped, Matthew 2026-11-23)
-const NO_EXAMPLE = ['reel']
+const NO_EXAMPLE = ['reel', 'framerepair']
 
 let failed = 0
 const check = (name, ok, more = '') => {
@@ -120,6 +121,23 @@ for (const w of WORKFLOWS) {
     check(`${w.name}: the strip's parts are in order and inside the video`, inOrder && (!p || ex.strip.at(-1).end <= p.seconds + 0.2), JSON.stringify(ex.strip))
   }
 }
+// ---------- the model picker's sample loops (ModelPicker.jsx): small, silent, short, real takes ----------
+for (const m of MODELS) {
+  if (!m.sample) {
+    console.log(`  (${m.name} has no sample take yet, so its card says so)`)
+    continue
+  }
+  const n = m.sample.file
+  const poster = n.replace(/\.mp4$/, '.webp')
+  used.add(n)
+  used.add(poster)
+  check(`${m.name}: ${n} and its poster are there`, onDisk.includes(n) && onDisk.includes(poster))
+  check(`${m.name}: its sample says what it shows`, typeof m.sample.what === 'string' && m.sample.what.length > 10 && !/[\u2013\u2014]/.test(m.sample.what))
+  if (!onDisk.includes(n)) continue
+  check(`${m.name}: its sample is small (under 300 KB)`, fs.statSync(file(n)).size < 300 * 1024, `${fs.statSync(file(n)).size} bytes`)
+  const p = probe(n)
+  if (p) check(`${m.name}: its sample is H.264, silent, at most 6 s and at most 360 px tall`, p.codec === 'h264' && !p.audio && p.seconds <= 6.1 && p.height <= 360, JSON.stringify(p))
+}
 check('nothing in resources/examples goes unused', onDisk.every((n) => used.has(n)), onDisk.filter((n) => !used.has(n)).join(', '))
 check('every tool has an example (but the ones left without on purpose)', WORKFLOWS.every((w) => w.example || NO_EXAMPLE.includes(w.page)), WORKFLOWS.filter((w) => !w.example && !NO_EXAMPLE.includes(w.page)).map((w) => w.name).join(', '))
 check('the tools left without an example have none', NO_EXAMPLE.every((p) => WORKFLOWS.some((w) => w.page === p && !w.example)))
@@ -135,10 +153,13 @@ for (const [who, text] of words) {
 const src = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
 const page = src('../src/renderer/src/components/Workflows.jsx')
 const pop = src('../src/renderer/src/components/WorkflowExample.jsx')
+// the card itself is the page kit's FlowCard (all-pages redesign, 2026-12-21); Workflows passes Example in as `extra`
+const kit = src('../src/renderer/src/components/PageKit.jsx')
+check('an example made off this PC says so in its footer', /\{ex\.made \|\| /.test(pop) && WORKFLOWS.find((w) => w.page === 'anime').example.made?.includes('Higgsfield'))
 const main = src('../src/main/index.js')
 const pkg = JSON.parse(src('../package.json'))
-check('a card is a box holding the open button and Example (no button inside a button)', /<div key=\{t\.page\} className="workflow-card">/.test(page) && /className="workflow-open"/.test(page) && /workflow-example/.test(page) && !/<button[^>]*className="workflow-card"/.test(page))
-check('Example only shows for a tool that has one', /\{t\.example && \(/.test(page))
+check('a card is a box holding the open button and Example (no button inside a button)', /<div className="workflow-card wf-card">/.test(kit) && /className="workflow-open[ "]/.test(kit) && /<FlowCard[\s\S]*extra=\{/.test(page) && /workflow-example/.test(page) && !/<button[^>]*className="workflow-card"/.test(page + kit))
+check('Example only shows for a tool that has one', /extra=\{\s*t\.example && \(/.test(page))
 check('closing puts focus back on the Example button', /opener\.current\?\.focus\(\)/.test(page))
 check('Try it opens the tool', /onTry=\{\(\) => \(setShowing\(null\), go\(showing\.page\)\)\}/.test(page))
 check('a picture-in example can show its labelled parts too', /function Strip\(/.test(pop) && (pop.match(/<Strip parts=\{ex\.strip\}/g) || []).length === 2)

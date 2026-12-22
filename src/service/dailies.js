@@ -13,7 +13,7 @@ const clean = (s, n = 90) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
 }
 // a reason that's a problem, as ranking.js words them
-export const isProblem = (r) => /cuts away|doesn't open|doesn't end|freezes|misses|comes out wrong|doesn't look|the softest/.test(r)
+export const isProblem = (r) => /cuts away|doesn't open|doesn't end|freezes|misses|comes out wrong|doesn't look|the softest|said twice|extra words/.test(r)
 
 // Every take of every shot that rendered, the best of each shot first: [{ shot, label, jobId, candidate, seed, file,
 // best, score, reasons, problems }]. jobs: { [jobId]: job }.

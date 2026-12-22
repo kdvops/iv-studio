@@ -71,8 +71,10 @@ export default function RenderQueue({ remote, notify, open }) {
     const ok = await ask({ title: 'Cancel this render?', message: `${item.name || kindLabel(item.kind)} stops ${item.state === 'running' ? 'now; what it rendered so far is lost' : 'and leaves the queue'}.`, confirm: 'Cancel render' })
     if (!ok) return
     try {
-      await window.ivstudio.queue.cancel(item.promptId)
-      setItems((all) => all.filter((i) => i.promptId !== item.promptId))
+      // one the AMD crash guard is still holding isn't in ComfyUI yet: it leaves IV Studio's line by its job
+      if (item.amdWaiting) await window.ivstudio.jobs.cancel(item.jobId)
+      else await window.ivstudio.queue.cancel(item.promptId)
+      setItems((all) => all.filter((i) => (item.amdWaiting ? i.jobId !== item.jobId : i.promptId !== item.promptId)))
     } catch (err) {
       notify(err.message)
     }
@@ -96,12 +98,12 @@ export default function RenderQueue({ remote, notify, open }) {
       {items.slice(0, SHOWN).map((item) => {
         const pct = item.progress?.max ? Math.round((item.progress.value / item.progress.max) * 100) : null
         return (
-          <div key={item.promptId} className={`render-queue-item ${item.state}`}>
+          <div key={item.promptId || `held-${item.jobId}`} className={`render-queue-item ${item.state}`}>
             <button className="render-queue-open" disabled={!item.ours} onClick={() => open(item)} title={item.ours ? 'Open it' : 'Not started by IV Studio'}>
               <span className="render-queue-name">{item.ours ? item.name || kindLabel(item.kind) : 'Other ComfyUI work'}</span>
               <span className="render-queue-state dim">
                 {item.ours && item.name ? `${kindLabel(item.kind)} · ` : ''}
-                {item.state === 'running' ? (item.progress ? `step ${item.progress.value}/${item.progress.max}` : 'rendering') : `waiting · #${item.position}`}
+                {item.state === 'running' ? (item.progress ? `step ${item.progress.value}/${item.progress.max}` : 'rendering') : item.amdWaiting ? `waiting for ComfyUI to be free (AMD) · #${item.position}` : `waiting · #${item.position}`}
                 {item.state === 'running' && item.startedAt ? ` · ${clock(now - item.startedAt)}` : ''}
               </span>
               {item.state === 'running' && (

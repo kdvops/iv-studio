@@ -14,6 +14,7 @@
 // attached), and a character's pictures get their job written in (bible.js seedanceRole).
 import { seedanceRole, wordsFor } from './bible.js'
 import { sizeOf, tagOf, withName } from './seedance.js'
+import { providerTags } from './seedlint.js'
 
 export const MAGI = 'magi2'
 export const MAGI_LABEL = 'MAGI-2'
@@ -125,7 +126,7 @@ export function planMagi(request, characters = [], { face = null, pictures: own 
 export function magiInput(plan, n = 1, urls = { pictures: [], videos: [], audios: [] }) {
   const { request: q, resolved } = plan
   const base = { duration: resolved.seconds, resolution: '1080p', aspect_ratio: q.aspect, generate_audio: q.audio !== false, seed: resolved.seeds[n - 1] }
-  if (q.prompt) base.prompt = q.prompt
+  if (q.prompt) base.prompt = providerTags(q.prompt, 'at')
   if (plan.route === 'frames') return { ...base, image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) }
   if (plan.route === 'reference') return { ...base, ...(urls.pictures?.length ? { image_urls: urls.pictures } : {}), ...(urls.videos?.length ? { video_urls: urls.videos } : {}), ...(urls.audios?.length ? { audio_urls: urls.audios } : {}) }
   return base
@@ -135,7 +136,7 @@ export function magiInput(plan, n = 1, urls = { pictures: [], videos: [], audios
 // them), repeated flags for several references.
 export function magiCliParams(plan, n = 1) {
   const { request: q, resolved, refs } = plan
-  const a = ['--prompt', q.prompt || ' ', '--duration', String(resolved.seconds), '--aspect-ratio', q.aspect, '--resolution', '1080p', '--generate-audio', q.audio !== false ? 'true' : 'false', '--seed', String(resolved.seeds[n - 1])]
+  const a = ['--prompt', providerTags(q.prompt, 'at') || ' ', '--duration', String(resolved.seconds), '--aspect-ratio', q.aspect, '--resolution', '1080p', '--generate-audio', q.audio !== false ? 'true' : 'false', '--seed', String(resolved.seeds[n - 1])]
   if (plan.route === 'frames') {
     a.push('--start-image', refs.pictures[0])
     if (refs.pictures[1]) a.push('--end-image', refs.pictures[1])
@@ -160,7 +161,7 @@ export function magiGraph(plan, staged, info, name, fill = (def, inputs) => inpu
   staged.videos.forEach((f, i) => ((g[`vid${i + 1}`] = { class_type: 'LoadVideo', inputs: { file: f }, _meta: { title: `@video${i + 1}` } }), ids.videos.push(`vid${i + 1}`)))
   staged.audios.forEach((f, i) => ((g[`aud${i + 1}`] = { class_type: 'LoadAudio', inputs: { audio: f }, _meta: { title: `@audio${i + 1}` } }), ids.audios.push(`aud${i + 1}`)))
   for (let k = 1; k <= resolved.previews; k++) {
-    const inputs = { prompt: q.prompt, duration: resolved.seconds, aspect_ratio: q.aspect, resolution: '1080p', generate_audio: q.audio !== false, seed: resolved.seeds[k - 1] % 4294967296 }
+    const inputs = { prompt: providerTags(q.prompt, 'at'), duration: resolved.seconds, aspect_ratio: q.aspect, resolution: '1080p', generate_audio: q.audio !== false, seed: resolved.seeds[k - 1] % 4294967296 }
     if (plan.route === 'frames') {
       inputs.first_frame = [ids.pictures[0], 0]
       if (ids.pictures[1]) inputs.last_frame = [ids.pictures[1], 0]

@@ -84,7 +84,7 @@ const EFFECTS = {
   // equaliser bars along the bottom and rings opening from the middle on every beat (120 BPM)
   beat: {
     make: (w) => ({ bars: Array.from({ length: Math.max(24, Math.round(w / 22)) }, () => ({ v: 0, seed: Math.random() * 10 })), rings: [], last: -1 }),
-    draw(ctx, s, w, h, t, dt) {
+    draw(ctx, s, w, h, t, dt, a) {
       const beat = Math.floor(t * 2)
       const phase = t * 2 - beat
       if (beat !== s.last) (s.last = beat), s.rings.push({ r: 30, a: 0.55 })
@@ -94,7 +94,7 @@ const EFFECTS = {
         r.r += dt * 260
         ctx.strokeStyle = rgba(RED, r.a)
         ctx.beginPath()
-        ctx.arc(w / 2, h * 0.52, r.r, 0, Math.PI * 2)
+        ctx.arc(a.x, a.y, r.r, 0, Math.PI * 2)
         ctx.stroke()
       }
       const bw = w / s.bars.length
@@ -115,9 +115,9 @@ const EFFECTS = {
   // of light with them: nothing on a banner may flash, for people with photosensitive epilepsy)
   burst: {
     make: () => ({ bits: [], last: -1 }),
-    draw(ctx, s, w, h, t, dt) {
-      const cx = w / 2
-      const cy = h * 0.5
+    draw(ctx, s, w, h, t, dt, at) {
+      const cx = at.x
+      const cy = at.y
       const n = Math.floor(t / 1.5)
       if (n !== s.last) {
         s.last = n
@@ -148,6 +148,45 @@ const EFFECTS = {
           ctx.closePath()
           ctx.fill()
         } else ctx.fillRect(-b.size / 2, -b.size / 4, b.size, b.size / 2)
+        ctx.restore()
+      }
+    }
+  },
+  // Anime: petals drifting across, and every few seconds anime speed lines burst from the middle and fade
+  petals: {
+    make: (w, h) => ({ petals: Array.from({ length: Math.round(w / 40) }, () => ({ x: rand(0, w), y: rand(0, h), s: rand(5, 11), vx: rand(18, 46), vy: rand(10, 30), r: rand(0, 6), vr: rand(-1.5, 1.5), sway: rand(0, 6), c: Math.random() < 0.7 ? PINK : CREAM })), lines: Array.from({ length: 64 }, (_, i) => ({ a: (i / 64) * Math.PI * 2 + rand(-0.03, 0.03), len: rand(0.35, 0.8), w: rand(1, 3.5) })) }),
+    draw(ctx, s, w, h, t, dt, at) {
+      // speed lines: a burst every 4 s that fades over 1.2 s, only out at the edges so the title stays clear
+      const k = (t % 4) / 1.2
+      if (k < 1) {
+        const cx = at.x
+        const cy = at.y
+        const far = Math.hypot(w, h) / 2
+        ctx.save()
+        for (const l of s.lines) {
+          const a = (1 - k) * 0.28
+          ctx.strokeStyle = rgba(CREAM, a)
+          ctx.lineWidth = l.w
+          ctx.beginPath()
+          ctx.moveTo(cx + Math.cos(l.a) * far * l.len, cy + Math.sin(l.a) * far * l.len)
+          ctx.lineTo(cx + Math.cos(l.a) * far * 1.05, cy + Math.sin(l.a) * far * 1.05)
+          ctx.stroke()
+        }
+        ctx.restore()
+      }
+      for (const p of s.petals) {
+        p.x += p.vx * dt
+        p.y += (p.vy + Math.sin(t * 1.3 + p.sway) * 14) * dt
+        p.r += p.vr * dt
+        if (p.x > w + 20) p.x = -20
+        if (p.y > h + 20) p.y = -20
+        ctx.save()
+        ctx.translate(p.x, p.y)
+        ctx.rotate(p.r)
+        ctx.fillStyle = rgba(p.c, 0.75)
+        ctx.beginPath()
+        ctx.ellipse(0, 0, p.s, p.s * 0.55, 0, 0, Math.PI * 2)
+        ctx.fill()
         ctx.restore()
       }
     }
@@ -232,11 +271,12 @@ const EFFECTS = {
       for (let y = step / 2; y < h; y += step) for (let x = step / 2; x < w; x += step) dots.push({ x, y, seed: Math.random() })
       return { dots }
     },
-    draw(ctx, s, w, h, t) {
+    draw(ctx, s, w, h, t, dt, a) {
       const period = 5
       const p = (t % period) / period
       const forward = Math.floor(t / period) % 2 === 0
-      const lx = (forward ? p : 1 - p) * (w + 160) - 80
+      const x0 = Math.max(0, a.x - w * 0.36) // the part of the banner with the picture, not under the title
+      const lx = x0 + (forward ? p : 1 - p) * (w - x0 + 160) - 80
       for (const d of s.dots) {
         const past = forward ? d.x < lx : d.x > lx
         const near = Math.max(0, 1 - Math.abs(d.x - lx) / 90)
@@ -258,11 +298,11 @@ const EFFECTS = {
   // Voices: soft bands of a speaking voice breathing out from the middle, swelling with each phrase and settling
   speech: {
     make: () => ({ bands: Array.from({ length: 6 }, (_, i) => ({ f: 0.9 + i * 0.37, seed: Math.random() * 10 })), phrase: 0, next: 0, from: 0, to: 1 }),
-    draw(ctx, s, w, h, t) {
+    draw(ctx, s, w, h, t, dt, a) {
       if (t >= s.next) (s.from = s.to), (s.to = rand(0.35, 1)), (s.phrase = t), (s.next = t + rand(1.5, 2.5))
       const k = Math.min(1, (t - s.phrase) / 0.6)
       const swell = s.from + (s.to - s.from) * (k * k * (3 - 2 * k))
-      const cy = h * 0.52
+      const cy = a.y
       const step = 6
       s.bands.forEach((b, i) => {
         const amp = h * (0.05 + 0.035 * i) * swell * (0.75 + 0.25 * Math.sin(t * 2.3 + b.seed))
@@ -271,8 +311,8 @@ const EFFECTS = {
         ctx.lineWidth = 2.2 - i * 0.22
         ctx.beginPath()
         for (let x = 0; x <= w; x += step) {
-          const u = x / w - 0.5
-          const env = Math.exp(-u * u * 9) // strongest in the middle, fading to the edges
+          const u = (x - a.x) / w
+          const env = Math.exp(-u * u * 9) // strongest at the subject, fading to the edges
           const y = cy + Math.sin(x * 0.018 * b.f + t * (2.4 + i * 0.5) + b.seed) * amp * env
           x ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
         }
@@ -283,7 +323,7 @@ const EFFECTS = {
   // Lines: a spoken line's waveform scrolling right to left past a fixed playhead
   scope: {
     make: (w) => ({ cols: [], x: 0, word: 0, gap: 0, colW: 4, span: Math.ceil(w / 4) + 2 }),
-    draw(ctx, s, w, h, t, dt) {
+    draw(ctx, s, w, h, t, dt, a) {
       // fill new columns at the right edge: words (loud bursts) with short pauses between them
       s.x += dt * 120
       while (s.x >= s.colW) {
@@ -299,7 +339,7 @@ const EFFECTS = {
       }
       // a band along the bottom of the banner, under the title and the bar
       const cy = h * 0.86
-      const head = w * 0.62
+      const head = a.x
       for (let i = 0; i < s.cols.length; i++) {
         const x = w - (s.cols.length - i) * s.colW - s.x
         const v = s.cols[i] * h * 0.1
@@ -317,9 +357,9 @@ const EFFECTS = {
   // Music: rings rolling out from the centre on the beat (120 BPM) over faint record grooves turning slowly
   rings: {
     make: () => ({ rings: [], last: -1 }),
-    draw(ctx, s, w, h, t, dt) {
-      const cx = w / 2
-      const cy = h * 0.52
+    draw(ctx, s, w, h, t, dt, a) {
+      const cx = a.x
+      const cy = a.y
       const turn = t * 0.35
       for (let r = 40; r < Math.max(w, h) * 0.75; r += 14) {
         ctx.strokeStyle = rgba(PINK, 0.06 + 0.04 * Math.sin(r * 0.3))
@@ -344,8 +384,8 @@ const EFFECTS = {
   // Sounds: an impact somewhere every second or so, three ripples spreading from it from a soft glow
   ripple: {
     make: () => ({ hits: [], next: 0 }),
-    draw(ctx, s, w, h, t) {
-      if (t >= s.next) (s.next = t + rand(0.8, 1.6)), s.hits.push({ x: rand(w * 0.08, w * 0.92), y: rand(h * 0.2, h * 0.85), born: t })
+    draw(ctx, s, w, h, t, dt, at) {
+      if (t >= s.next) (s.next = t + rand(0.8, 1.6)), s.hits.push({ x: at.x + rand(-w * 0.24, w * 0.2), y: rand(h * 0.2, h * 0.85), born: t })
       s.hits = s.hits.filter((p) => t - p.born < 3)
       for (const p of s.hits) {
         const age = t - p.born
@@ -379,14 +419,44 @@ function petal(w, h, anywhere) {
 }
 
 // The page motions (heroMotion.js) work here too, centred and bigger (big: livelier) on a tall banner.
+// Where each picture's subject sits in it (fractions of its width and height): the glow in Create's hand, the record
+// on Music's turntable, the lens on LoRAs. Pictures not listed have it in the middle.
+const FOCUS = {
+  create: [0.5, 0.45],
+  characters: [0.48, 0.47],
+  cloud: [0.5, 0.48],
+  edit: [0.48, 0.49],
+  loras: [0.45, 0.5],
+  music: [0.46, 0.44],
+  projects: [0.48, 0.52],
+  settings: [0.49, 0.48],
+  shots: [0.49, 0.46],
+  workflows: [0.48, 0.48]
+}
+// On the compact banner the picture sits on the right (.stage-compact .stage-art, drawn to cover its box), so every
+// effect aims at its subject there. Layout sizes, so the picture's slow breathing (a transform) doesn't move it.
+const compactSubject = (canvas) => {
+  const box = canvas.parentElement?.querySelector('.stage-art')
+  if (!box) return null
+  const art = Object.keys(FOCUS).find((k) => canvas.parentElement.classList.contains(`stage-art-${k}`))
+  const [fx, fy] = FOCUS[art] || [0.5, 0.5]
+  const scale = Math.max(box.offsetWidth / 1400, box.offsetHeight / 737)
+  return {
+    x: box.offsetLeft + box.offsetWidth / 2 + (fx - 0.5) * 1400 * scale,
+    y: box.offsetTop + box.offsetHeight / 2 + (fy - 0.5) * 737 * scale,
+    r: 737 * scale * 0.24
+  }
+}
 const tallSubject = (canvas) => ({ x: canvas.clientWidth / 2, y: canvas.clientHeight * 0.5, r: Math.min(canvas.clientWidth * 0.16, canvas.clientHeight * 0.4), big: true })
 
-export default function Stage({ effect, art, title, kicker, back, help, children }) {
+// compact: the shorter banner of the all-pages redesign (about 210 px, title and bar on the left, the art and its
+// animation on the right), for pages where the list matters more than the banner (Shots, Library and the rest).
+export default function Stage({ effect, art, title, kicker, back, help, compact = false, children }) {
   const own = EFFECTS[effect]
   return (
-    <header className={`stage stage-${effect} stage-art-${art}`}>
+    <header className={`stage stage-${effect} stage-art-${art}${compact ? ' stage-compact' : ''}`}>
       <div className="stage-art" aria-hidden="true" style={ART[art] ? { backgroundImage: `url("${ART[art]}")` } : undefined} />
-      <MotionCanvas fx={own || HERO_EFFECTS[effect]} className="stage-canvas" anchorOf={own ? null : tallSubject} />
+      <MotionCanvas fx={own || HERO_EFFECTS[effect]} className="stage-canvas" anchorOf={compact ? compactSubject : own ? null : tallSubject} />
       <div className="stage-shade" aria-hidden="true" />
       {back && (
         <button className="link-btn mono hero-back" onClick={back.onClick}>

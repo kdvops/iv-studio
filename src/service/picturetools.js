@@ -1,12 +1,12 @@
 // Create -> Image -> Tools: one-step fixes for a picture, each an API graph of ComfyUI's own nodes (the workflows of
 // Freefield's apps, github.com/neuregex/freefield, MIT, adapted to the models IV Studio already uses).
-//   inpaint   paint over part of a picture and describe the change; Flux 3 Klein redraws only that part
+//   inpaint   paint over part of a picture and describe the change; an editing model redraws a close-up of that part
 //   relight   new light for the whole picture (Qwen Image Edit 2509 + its Relight and Lightning LoRAs)
 //   removebg  the subject cut out onto transparency (BiRefNet)
 //   upscale   2x or 4x with restored detail (SeedVR2, the ComfyUI-SeedVR2_VideoUpscaler pack IV Studio finishes with)
 //   depth     a depth or normal map (MoGe-2)
 export const PICTURE_TOOLS = [
-  { id: 'inpaint', label: 'Inpaint', short: 'Paint over a part and describe the change', needs: ['flux3'] },
+  { id: 'inpaint', label: 'Paint over a part', short: 'Brush the part to change, say what it becomes', needs: ['flux3'] },
   { id: 'relight', label: 'Relight', short: 'New light for the whole picture', needs: ['relight_unet', 'relight_lightning', 'relight_lora'] },
   { id: 'removebg', label: 'Remove background', short: 'The subject on transparency', needs: [] },
   { id: 'upscale', label: 'Upscale', short: '2× or 4× with restored detail', needs: [] },
@@ -98,27 +98,80 @@ export function relightGraph({ image, unet, te, vae, lightning, relight, text, s
   }
 }
 
-// Flux 3 Klein redraws only the painted part (white in the mask), then the result is pasted back over the picture.
-export function inpaintGraph({ image, mask, unet, te, vae, text, seed, steps = 16, prefix }) {
-  return {
-    1: { class_type: 'UNETLoader', inputs: { unet_name: unet, weight_dtype: 'default' } },
-    2: { class_type: 'CLIPLoader', inputs: { clip_name: te, type: 'flux3', device: 'default' } },
-    3: { class_type: 'VAELoader', inputs: { vae_name: vae } },
-    4: { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text } },
-    5: { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
-    6: { class_type: 'LoadImage', inputs: { image } },
-    7: { class_type: 'LoadImage', inputs: { image: mask } },
-    8: { class_type: 'ImageScaleToTotalPixels', inputs: { image: ['6', 0], upscale_method: 'lanczos', megapixels: 1, resolution_steps: 16 } },
-    9: { class_type: 'GetImageSize', inputs: { image: ['8', 0] } },
-    10: { class_type: 'ImageScale', inputs: { image: ['7', 0], upscale_method: 'bilinear', width: ['9', 0], height: ['9', 1], crop: 'disabled' } },
-    11: { class_type: 'ImageToMask', inputs: { image: ['10', 0], channel: 'red' } },
-    12: { class_type: 'GrowMask', inputs: { mask: ['11', 0], expand: 8, tapered_corners: true } },
-    13: { class_type: 'ReferenceMultiLatent', inputs: { positive: ['4', 0], negative: ['5', 0], vae: ['3', 0], 'images.image0': ['8', 0], resolution: 'resize', 'resolution.megapixels': 1 } },
-    14: { class_type: 'VAEEncode', inputs: { pixels: ['8', 0], vae: ['3', 0] } },
-    15: { class_type: 'SetLatentNoiseMask', inputs: { samples: ['14', 0], mask: ['12', 0] } },
-    16: { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['13', 0], negative: ['13', 1], latent_image: ['15', 0], seed, steps, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-    17: { class_type: 'VAEDecode', inputs: { samples: ['16', 0], vae: ['3', 0] } },
-    18: { class_type: 'ImageCompositeMasked', inputs: { destination: ['8', 0], source: ['17', 0], x: 0, y: 0, resize_source: false, mask: ['12', 0] } },
-    19: save(['18', 0], prefix)
+// ---------- Paint over a part ----------
+// The picture models that can do it, best first; any that edits a picture on this PC. Flux 3 Klein was the only one until
+// 1.3, on the whole picture shrunk to 1 MP with the original as its reference: a small painted part got a handful of
+// latent pixels and came back as it was (measured: 1.6 of 255 levels changed).
+export const INPAINT_MODELS = ['flux3', 'qwen21', 'flux2', 'krea2', 'h3image']
+
+// The close-up the model redraws: the painted part with room around it, inside the picture. part: the painted part's
+// { x0, y0, x1, y1 } (x1 and y1 past the end). Never thinner than 1:2, at least 384 px a side when the picture has it.
+export function inpaintBox({ width, height, part, room = 0.6, least = 384 }) {
+  const pw = part.x1 - part.x0
+  const ph = part.y1 - part.y0
+  const pad = Math.max(pw, ph) * room
+  let w = Math.max(pw + pad * 2, least)
+  let h = Math.max(ph + pad * 2, least)
+  w = Math.max(w, h / 2)
+  h = Math.max(h, w / 2)
+  w = Math.min(width, Math.round(w))
+  h = Math.min(height, Math.round(h))
+  const at = (mid, size, all) => Math.max(0, Math.min(all - size, Math.round(mid - size / 2)))
+  return { x: at((part.x0 + part.x1) / 2, w, width), y: at((part.y0 + part.y1) / 2, h, height), width: w, height: h }
+}
+// the close-up's size for the model: about megapixels, on a 32-pixel grid, in the box's shape
+export function inpaintWork(box, megapixels = 1) {
+  const k = Math.sqrt((megapixels * 1024 * 1024) / (box.width * box.height))
+  const on = (v) => Math.max(256, Math.round((v * k) / 32) * 32)
+  return { width: on(box.width), height: on(box.height) }
+}
+
+// What the editing model is told. name: how this model calls its first picture.
+// change: it sees the painted part and alters it; fill: the part is blanked first, so nothing there can come back.
+export const INPAINT_WAYS = [
+  ['change', 'Change what’s there', 'It sees the part you painted and alters it: a colour, a material, an expression.'],
+  ['fill', 'Put something new there', 'The part you painted is wiped first, then filled with what you describe. Also the way to take something out.']
+]
+export const inpaintPrompt = ({ text, way = 'change', name = 'image 1' }) => {
+  const said = String(text || '').trim().replace(/[.\s]+$/, '')
+  return way === 'fill'
+    ? `Edit ${name}. The flat grey patch in ${name} is missing. Fill the whole patch with: ${said}. Match the light, perspective, sharpness and grain around it so no edge or grey is left. Keep everything outside the patch exactly as it is.`
+    : `Edit ${name}, a close-up. Make this change to the middle of the picture, and make it clearly visible: ${said}. Keep the framing, the light and everything else exactly as it is.`
+}
+
+// Turns an editing model's own graph (images.js imageGraph, mode edit, one picture) into one that redraws the painted
+// part: the model gets the close-up, and only the painted part of its answer goes back over the full-size picture.
+export function inpaintGraph({ graph, image, mask, size, box, work, way = 'change', hold = true, prefix }) {
+  const g = structuredClone(graph)
+  let n = Math.max(...Object.keys(g).map(Number))
+  const add = (class_type, inputs) => ((g[String(++n)] = { class_type, inputs }), [String(n), 0])
+  const src = Object.keys(g).find((id) => g[id].class_type === 'LoadImage' && g[id].inputs.image === image)
+  const out = Object.keys(g).find((id) => g[id].class_type === 'SaveImage')
+  if (!src || !out) throw new Error('That model’s edit can’t be used to paint over a part.')
+  const users = Object.values(g).flatMap((x) => Object.entries(x.inputs).filter(([, v]) => Array.isArray(v) && v[0] === src).map(([k]) => [x, k]))
+  // the mask at the picture's size, then its close-up, grown and softened so the join doesn't show
+  const crop = (from) => add('ImageCrop', { image: from, width: box.width, height: box.height, x: box.x, y: box.y })
+  const painted = crop(add('ImageScale', { image: add('LoadImage', { image: mask }), upscale_method: 'bilinear', width: size.width, height: size.height, crop: 'disabled' }))
+  const soft = Math.max(2, Math.min(31, Math.round(Math.min(box.width, box.height) * 0.015)))
+  const grown = add('GrowMask', { mask: add('ImageToMask', { image: painted, channel: 'red' }), expand: soft * 2, tapered_corners: true })
+  const edge = add('ImageToMask', { image: add('ImageBlur', { image: add('MaskToImage', { mask: grown }), blur_radius: soft, sigma: Math.max(1, Math.min(10, soft / 2)) }), channel: 'red' })
+  const closeUp = crop([src, 0])
+  let shown = closeUp
+  if (way === 'fill') {
+    const grey = add('EmptyImage', { width: box.width, height: box.height, batch_size: 1, color: 0x808080 })
+    shown = add('ImageCompositeMasked', { destination: closeUp, source: grey, x: 0, y: 0, resize_source: false, mask: grown })
   }
+  const big = add('ImageScale', { image: shown, upscale_method: 'lanczos', width: work.width, height: work.height, crop: 'disabled' })
+  for (const [x, k] of users) x.inputs[k] = big
+  // hold: everything outside the painted part stays as it is while the model draws, so what it draws fits inside
+  // (without it Qwen Image 2.1 drew past the paint and the join cut it off, real renders 2026-12-21)
+  const sampler = Object.values(g).find((x) => ['KSampler', 'SamplerCustomAdvanced'].includes(x.class_type))
+  const vae = Object.keys(g).find((id) => g[id].class_type === 'VAELoader')
+  if (hold && sampler && vae) {
+    const as = (from) => add('ImageScale', { image: from, upscale_method: 'lanczos', width: work.width, height: work.height, crop: 'disabled' })
+    sampler.inputs.latent_image = add('SetLatentNoiseMask', { samples: add('VAEEncode', { pixels: as(closeUp), vae: [vae, 0] }), mask: add('ImageToMask', { image: as(add('MaskToImage', { mask: grown })), channel: 'red' }) })
+  }
+  const back = add('ImageScale', { image: g[out].inputs.images, upscale_method: 'lanczos', width: box.width, height: box.height, crop: 'disabled' })
+  g[out].inputs = { images: add('ImageCompositeMasked', { destination: [src, 0], source: back, x: box.x, y: box.y, resize_source: false, mask: edge }), filename_prefix: prefix }
+  return g
 }

@@ -14,14 +14,17 @@ import './web-bridge'
 import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import ChatWindow from './components/ChatWindow'
+import IncognitoLock from './components/IncognitoLock'
 
 // the chat popped out into its own window opens this page at #chat (main process openChatWindow)
 const chatOnly = window.location.hash === '#chat'
+// a locked Incognito window opens only the lock page (?guard=lock, src/main/incognitoguard.js), never the app behind it
+const lockOnly = new URLSearchParams(window.location.search).get('guard') === 'lock'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>
-      {chatOnly ? <ChatWindow /> : <App />}
+      {chatOnly ? <ChatWindow /> : lockOnly ? <IncognitoLock /> : <App />}
     </ErrorBoundary>
   </StrictMode>
 )

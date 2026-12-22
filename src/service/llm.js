@@ -12,7 +12,9 @@ export function setLlmSource(fn) {
   source = typeof fn === 'function' ? fn : () => ({})
 }
 
-// { provider: 'ollama' | 'openai', url, model, vision, key, headers }
+// { provider: 'ollama' | 'openai', url, model, vision, key, headers, unload, unloadUrl, unloadKey }
+// unload: Settings → Prompt writer → OpenAI-compatible → Unload before renders (releaseWriterServer); unloadUrl and
+// unloadKey: its optional Unload address and that address's own key
 export function llmConfig() {
   let c = {}
   try {
@@ -22,7 +24,7 @@ export function llmConfig() {
   try {
     url = normalizeApiBase(c.url)
   } catch {}
-  return { provider: c.provider === 'openai' ? 'openai' : 'ollama', url, model: String(c.model || '').trim(), vision: !!c.vision, key: String(c.key || '').trim(), headers: c.headers && typeof c.headers === 'object' ? c.headers : {} }
+  return { provider: c.provider === 'openai' ? 'openai' : 'ollama', url, model: String(c.model || '').trim(), vision: !!c.vision, key: String(c.key || '').trim(), headers: c.headers && typeof c.headers === 'object' ? c.headers : {}, unload: !!c.unload, unloadUrl: String(c.unloadUrl || '').trim(), unloadKey: String(c.unloadKey || '').trim() }
 }
 
 // "localhost:8080", "http://host:8080/v1/", "https://api.openai.com/v1/chat/completions" -> the API base that
@@ -56,6 +58,7 @@ export function parseHeaders(text) {
 
 const headersOf = (cfg) => ({ 'content-type': 'application/json', ...(cfg.key ? { authorization: `Bearer ${cfg.key}` } : {}), ...cfg.headers })
 const say = (cfg) => `the OpenAI-compatible server at ${cfg.url || '(no address)'}`
+const Say = (cfg) => `The OpenAI-compatible server at ${cfg.url || '(no address)'}`
 
 async function errorText(r) {
   const t = await r.text().catch(() => '')
@@ -92,6 +95,159 @@ export async function openaiStatus(cfg = llmConfig()) {
   } catch (err) {
     return { ok: false, url: cfg.url, models: [], error: err.message }
   }
+}
+
+// Unload before renders (GitHub #98): a writer server that holds the GPU, like Strata with a big model, lets it go
+// before a render on this PC, so the render gets the memory. Off unless the person turns it on. It never throws and
+// never waits long: a server that is busy (409), says no or doesn't answer within timeoutMs just means the render
+// starts anyway. Nothing counts as unloaded unless the server says so in JSON, and the GPU shows it:
+//   1. Where it asks: the Unload address when one is set (cfg.unloadUrl, with its own key cfg.unloadKey and nothing of
+//      the writer's), else the writer address's /unload (so /v1/unload for a /v1 address) and then the server root's
+//      /unload if that route isn't there, with the writer's key and headers. An address ending in /unload is used as
+//      it is.
+//   2. What counts: a 2xx answer whose body is a JSON object that doesn't report an error. Eriktesla's Strata 0.2.x
+//      desktop app (1.2.7, #98) answers 404 on /v1/unload and 200 with its own web page (text/html) on every other
+//      path, /unload too; 1.2.7 took that page for an unload while the model stayed on the GPU. A web page, plain text
+//      or an empty answer is "no unload route here", as is a 404 or 405, and the next address is tried.
+//   3. The check: with gpuFree (bytes free on this PC's GPUs, or null when they can't be read) and an address on this
+//      PC, the GPU's free memory is read before asking and again after the JSON answer, until it settles, for at most
+//      a few seconds. Nothing freed means not unloaded ("the writer answered but no GPU memory was freed").
+// Returns { ok, url, status, error, answered, freed, gpu, noRoute } or { ok: false, skipped: true } when it's off.
+//   answered: the server said yes in JSON. gpu: 'freed', 'none' (nothing freed), 'unread' (no reading) or
+//   'skipped' (not on this PC, or no gpuFree). freed: bytes. fetchFn, pollMs: for tests.
+export const MIN_FREED = 256 * 1024 ** 2
+export async function releaseWriterServer(cfg = llmConfig(), { timeoutMs = 15000, fetchFn = fetch, gpuFree = null, pollMs = 500 } = {}) {
+  if (!cfg?.unload || !(cfg.url || cfg.unloadUrl)) return { ok: false, skipped: true }
+  let urls
+  try {
+    urls = unloadUrls(cfg)
+  } catch {
+    return { ok: false, url: cfg.unloadUrl || cfg.url, error: cfg.unloadUrl ? 'The Unload address can’t be read.' : 'That address can’t be read.' }
+  }
+  const own = !!String(cfg.unloadUrl || '').trim()
+  const who = own ? `The unload address ${urls[0]}` : 'The writer'
+  const headers = own ? { 'content-type': 'application/json', accept: 'application/json', ...(cfg.unloadKey ? { authorization: `Bearer ${cfg.unloadKey}` } : {}) } : { accept: 'application/json', ...headersOf(cfg) }
+  const started = Date.now()
+  const check = typeof gpuFree === 'function' && onThisPc(urls[0])
+  const before = check ? await readFree(gpuFree) : null
+  let last = null
+  const tried = []
+  for (const url of urls) {
+    let r
+    try {
+      r = await fetchFn(url, { method: 'POST', headers, signal: AbortSignal.timeout(Math.max(1000, timeoutMs - (Date.now() - started))) })
+    } catch (err) {
+      return { ok: false, url, error: err?.name === 'TimeoutError' ? `${who} didn’t unload within ${Math.round(timeoutMs / 1000)} s.` : `Nothing answered at ${url}.` }
+    }
+    const a = await unloadAnswer(r)
+    tried.push({ url, status: r.status, what: a.what })
+    if (r.ok && a.json && !a.refused) {
+      const done = { ok: true, url, status: r.status, answered: true, gpu: 'skipped', freed: null }
+      if (!check) return done
+      return { ...done, ...(await gpuCheck(gpuFree, before, { started, timeoutMs, pollMs, who: own ? 'The unload address' : 'The writer' })) }
+    }
+    if (r.ok && a.json) return { ok: false, url, status: r.status, error: `${who} said it didn’t unload${a.message ? `: ${a.message}` : '.'}` }
+    // a page, plain text, nothing, or no such route: try the next address
+    if (r.ok || r.status === 404 || r.status === 405) {
+      last = { ok: false, url, status: r.status, noRoute: true }
+      continue
+    }
+    return { ok: false, url, status: r.status, error: r.status === 409 ? `${who} is busy answering, so it kept the model.` : a.message || `It answered ${r.status}.` }
+  }
+  const seen = tried.map((t) => `${t.url} answered ${t.what}`).join(', and ')
+  return { ...last, error: `${who} didn’t unload: this address has no unload route (${seen}).${own ? '' : ' If your server unloads somewhere else, like Strata’s model server, enter that as the Unload address.'}` }
+}
+
+// The addresses releaseWriterServer asks, in order (see above). Throws on an address it can't read.
+export function unloadUrls(cfg) {
+  if (String(cfg.unloadUrl || '').trim()) {
+    const u = new URL(normalizeUnloadUrl(cfg.unloadUrl))
+    const p = u.pathname.replace(/\/+$/, '')
+    if (/\/unload$/i.test(p)) return [`${u.origin}${p}`]
+    return [`${u.origin}${p}/unload`, ...(p ? [`${u.origin}/unload`] : [])]
+  }
+  const base = normalizeApiBase(cfg.url)
+  const origin = new URL(base).origin
+  return [`${base}/unload`, ...(origin !== base ? [`${origin}/unload`] : [])]
+}
+
+// Settings → Unload address: "127.0.0.1:47832", "http://host:port/v1/unload" -> a full http(s) address, kept as
+// written apart from the scheme and a trailing slash ('' clears it). Throws on one it can't read.
+export function normalizeUnloadUrl(v) {
+  let s = String(v ?? '').trim()
+  if (!s) return ''
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `http://${s.replace(/^\/+/, '')}`
+  const u = new URL(s)
+  if (!/^https?:$/.test(u.protocol)) throw new Error('bad protocol')
+  if (u.hostname === '0.0.0.0') u.hostname = '127.0.0.1'
+  return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`
+}
+
+// Is this address on this PC? Only then can this PC's GPU show the unload.
+function onThisPc(url) {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+// An unload answer: { json, refused, message, what }. json: the body is a JSON object (never a web page).
+// refused: that JSON reports an error (error, ok: false, success: false, unloaded: false, status: 'error').
+async function unloadAnswer(r) {
+  const type = String(r.headers?.get?.('content-type') || '').toLowerCase()
+  const text = await r.text().catch(() => '')
+  const page = /text\/html|application\/xhtml/.test(type) || /^\s*<(!doctype|html|head|body)\b/i.test(text)
+  let body
+  if (!page) {
+    try {
+      body = JSON.parse(text)
+    } catch {}
+  }
+  const json = !!body && typeof body === 'object' && !Array.isArray(body)
+  const errField = json && (body.error || (body.status && /^(error|fail(ed|ure)?)$/i.test(String(body.status)) ? body.status : null))
+  const refused = json && (!!errField || body.ok === false || body.success === false || body.unloaded === false)
+  const said = json ? (errField && (errField.message || errField)) || body.message || body.detail || '' : page ? '' : text.trim()
+  const message = (typeof said === 'string' ? said : JSON.stringify(said)).slice(0, 300)
+  const what = page ? `${r.status} with a web page` : json ? `${r.status}` : text.trim() ? `${r.status} without JSON` : `${r.status} with nothing`
+  return { json, refused, message, what }
+}
+
+const readFree = async (gpuFree) => {
+  try {
+    const v = await gpuFree()
+    return Number.isFinite(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+// After a yes in JSON: read the GPU's free memory until it has grown and settled, or until the time is up (at most
+// what's left of timeoutMs, never under 1.5 s and never over 6 s; 3 s with no change at all ends it early).
+async function gpuCheck(gpuFree, before, { started, timeoutMs, pollMs, who }) {
+  if (before == null) return { gpu: 'unread', freed: null, note: 'IV Studio couldn’t read the GPU’s memory to check.' }
+  const wait = Math.min(6000, Math.max(1500, timeoutMs - (Date.now() - started)))
+  const end = Date.now() + wait
+  const quiet = Date.now() + Math.min(3000, wait)
+  let now = before
+  let prev = before
+  let read = false
+  while (Date.now() < end) {
+    await new Promise((res) => setTimeout(res, pollMs))
+    const v = await readFree(gpuFree)
+    if (v == null) continue
+    read = true
+    now = v
+    const grew = now - before
+    // freed and no longer growing: done
+    if (grew >= MIN_FREED && now - prev < 64 * 1024 ** 2) break
+    if (grew < 64 * 1024 ** 2 && Date.now() >= quiet) break
+    prev = now
+  }
+  if (!read) return { gpu: 'unread', freed: null, note: 'IV Studio couldn’t read the GPU’s memory to check.' }
+  const freed = Math.max(0, now - before)
+  if (freed >= MIN_FREED) return { gpu: 'freed', freed }
+  return { ok: false, gpu: 'none', freed, error: `${who} answered, but no GPU memory was freed. It may have had nothing loaded, or the model is held somewhere this address can’t unload.` }
 }
 
 // What each server accepted for structured answers, by address, so the next call starts with what works:

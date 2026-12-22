@@ -1,0 +1,175 @@
+/* ---------- Select, then Delete (MultiSelect.jsx): the toggle, the ticks, the bar and the warning ---------- */
+.ms-toggle.on {
+  border-color: var(--pink);
+  color: var(--pink);
+}
+/* a tile in Select mode: the whole tile is the checkbox; the tick sits in its corner with a 44 px target */
+[data-ms-key] {
+  position: relative;
+  cursor: pointer;
+}
+.ms-tick {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+}
+.ms-tick-box {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--paper);
+  background: rgba(16, 12, 14, 0.75);
+  color: var(--ink);
+  font: 700 15px / 1 var(--body);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+.ms-tick.on .ms-tick-box {
+  background: var(--pink);
+  border-color: var(--pink);
+}
+[data-ms-key][aria-checked='true'] {
+  outline: 2px solid var(--pink);
+  outline-offset: -2px;
+}
+[data-ms-key]:focus-visible {
+  outline: 2px solid var(--cream);
+  outline-offset: 2px;
+}
+/* while picking, a tile's own × and play marks step aside */
+.ms-picking .tile-delete,
+.ms-picking .lib-play,
+.ms-picking .shelf-play {
+  display: none;
+}
+.image-set.ms-on,
+.run-card.ms-on {
+  outline: 2px solid var(--pink);
+  outline-offset: -1px;
+}
+/* the shot tiles' status badge sits where the tick goes: it moves over while picking */
+.ms-picking .shelf-tile .shelf-status {
+  left: 58px;
+}
+.ms-row-tick {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -10px 0 -10px -6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.ms-row-tick .ms-tick {
+  position: static;
+}
+/* the bar: pinned to the bottom of the page while you pick */
+.ms-bar {
+  position: sticky;
+  bottom: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 6px;
+  padding: 10px 14px;
+  background: var(--ink-3);
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--pink);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+.ms-bar .btn {
+  min-height: 44px;
+}
+.ms-count {
+  font: 600 15px / 1.2 var(--body);
+  color: var(--cream);
+}
+.ms-bar .spacer {
+  flex: 1;
+}
+/* the warning */
+.bulk-confirm {
+  width: min(560px, 100%);
+}
+.bulk-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bulk-thumb {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 48px;
+  overflow: hidden;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+}
+.bulk-thumb img,
+.bulk-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ms-thumb-sound {
+  color: var(--paper-dim);
+  font-size: 18px;
+}
+.bulk-more {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--paper-dim);
+}
+.bulk-what {
+  display: grid;
+  gap: 10px;
+}
+.bulk-what p {
+  margin: 0 0 2px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.bulk-what ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--paper-dim);
+  line-height: 1.5;
+}
+.bulk-skip ul {
+  color: var(--pink);
+}
+.bulk-typed {
+  display: grid;
+  gap: 6px;
+}
+.bulk-typed b {
+  color: var(--cream);
+}
+.bulk-typed .confirm-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--ink-2);
+  border: 1px solid var(--line-strong);
+  color: var(--paper);
+  font: 600 18px / 1.2 var(--mono);
+}
+.bulk-typed .confirm-input:focus {
+  outline: none;
+  border-color: var(--pink);
+}
+.bulk-confirm .modal-foot .btn {
+  min-height: 44px;
+  min-width: 44px;
+}

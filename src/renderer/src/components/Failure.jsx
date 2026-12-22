@@ -1,24 +1,40 @@
 import { useState } from 'react'
 import { askAgent, useAgentName } from './ChatPanel'
+import ReportProblem from './ReportProblem'
 
 // A failed render, said plainly (src/service/failures.js): what happened, why, and a button for each thing that
 // fixes it. ComfyUI's own message stays under Details. A job without an explanation shows its message as before.
 //
 // job: a job as the window sees it ({ status, error, explain }). go(page): the app's navigation.
 // onRetry: run it again (only offered where the page can).
+// Report a problem (ReportProblem.jsx) is on every box, explained or not: it makes the file for a GitHub issue.
 
 const SPEED_EVENT = 'iv:settings'
 
 export default function Failure({ job, error, explain, go, notify, onRetry }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(null)
+  const [report, setReport] = useState(false)
   // the person's own Claude Code or Codex can look into it from the chat (ChatPanel.jsx)
   const agent = useAgentName()
   // a page that wasn't handed the app's navigation still gets there (App.jsx listens for iv:go)
   const to = (page) => (go ? go(page) : window.dispatchEvent(new CustomEvent('iv:go', { detail: { page } })))
   const x = explain ?? job?.explain
   const raw = error ?? job?.error
-  if (!x) return raw ? <p className="notice">{raw}</p> : null
+  const reportBox = report && <ReportProblem failure={{ jobId: job?.id, kind: job?.kind, error: raw }} onClose={() => setReport(false)} />
+  const reportBtn = (
+    <button className="link-btn small failure-report" onClick={() => setReport(true)} title="Makes a small text file for a GitHub issue. You read it first; IV Studio sends nothing.">
+      Report a problem
+    </button>
+  )
+  if (!x)
+    return raw ? (
+      <div className="failure-plain">
+        <p className="notice">{raw}</p>
+        {reportBtn}
+        {reportBox}
+      </div>
+    ) : null
 
   const act = async (fix) => {
     setBusy(fix.id)
@@ -73,10 +89,14 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
           )}
         </div>
       )}
-      <button className="link-btn small" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {open ? 'Hide details' : 'Details'}
-      </button>
+      <div className="failure-links">
+        <button className="link-btn small" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          {open ? 'Hide details' : 'Details'}
+        </button>
+        {reportBtn}
+      </div>
       {open && <pre className="failure-raw mono small">{x.raw}</pre>}
+      {reportBox}
     </div>
   )
 }

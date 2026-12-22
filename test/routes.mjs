@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { magiCliParams, magiGraph, planMagi, MAGI, MAGI_NODES } from '../src/service/magi.js'
 import { planSeedance, seedanceCliParams, seedanceGraph, SEEDANCE } from '../src/service/seedance.js'
+import { providerTags } from '../src/service/seedlint.js'
 import { seedancePictures } from '../src/service/bible.js'
 import { fillDefaults } from '../src/service/nodeschema.js'
 import { graphProblems } from '../src/service/seedance.js'
@@ -74,7 +75,8 @@ await ok('MAGI-2 on Comfy carries a character like Seedance: their pictures as @
   assert.equal(g.img1.inputs.image, 'place.png', 'the person’s own picture first')
   assert.equal(g.img2.inputs.image, 'tess-face.png', 'then the character, face first')
   assert.equal(g.img3.inputs.image, 'tess-body.png')
-  assert.match(g.take1.inputs.prompt, /@image2 defines Tess's face/)
+  // IV Studio's @image2 goes out in Sand AI's own form, @Image2 (seedlint.js providerTags)
+  assert.match(g.take1.inputs.prompt, /@Image2 defines Tess's face/)
   assert.match(g.take1.inputs.prompt, /auburn hair/)
   // the same words and pictures as on Higgsfield
   const cli = magiCliParams({ ...plan, request: { ...plan.request, payer: 'plan' } })
@@ -100,7 +102,9 @@ await ok('Seedance on Higgsfield carries a character exactly like on ComfyUI: th
   const onHf = planSeedance(ask, [tess], { pictures: own })
   const onComfy = planSeedance({ ...ask, payer: 'comfy' }, [tess], { pictures: own })
   const a = seedanceCliParams(onHf)
-  assert.equal(flagValues(a, '--prompt')[0], onComfy.request.prompt)
+  // the same words; each provider gets the picture names its own guide uses: @Image 2 on Higgsfield, @Image2 on ComfyUI
+  assert.equal(flagValues(a, '--prompt')[0], providerTags(onComfy.request.prompt, 'at-space'))
+  assert.match(flagValues(a, '--prompt')[0], /^@Image 2 defines Tess's face/)
   assert.deepEqual(flagValues(a, '--image-references'), onComfy.refs.pictures)
   assert.deepEqual(flagValues(a, '--image-references'), [place, face, body])
   assert.deepEqual(flagValues(a, '--mode'), ['omni_reference'])

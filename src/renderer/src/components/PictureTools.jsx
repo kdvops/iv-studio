@@ -1,20 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { fileUrl } from './edit/model'
 import { DropIcon, StepHead } from './CreateKit'
+import ModelPicker from './ModelPicker'
 
-// Create -> Image -> Tools: one-step fixes for a picture (picturetools.js): inpaint, relight, remove background,
-// upscale and depth map. Results land in the picture gallery below, like any set.
+// Create -> Image -> a one-step fix for a picture (picturetools.js): paint over a part, relight, remove background,
+// upscale and depth map. The start tiles above (StartTiles.jsx) pick which. Results land in the picture gallery below, like any set.
 const I = () => window.ivstudio.images
 const GB = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`
 const ACTIVE_DL = ['queued', 'downloading', 'verifying']
-const ICON = {
-  inpaint: 'M6 26l4-1 14-14-3-3L7 22zM19 10l3 3M5 6h9M5 10h5',
-  relight: 'M16 4v3M16 25v3M6.5 6.5l2 2M23.5 23.5l2 2M4 16h3M25 16h3M6.5 25.5l2-2M23.5 8.5l2-2M16 11a5 5 0 100 10 5 5 0 000-10z',
-  removebg: 'M5 5h22v22H5zM5 5l22 22M16 9a4 4 0 110 8 4 4 0 010-8zM9 27c0-4 3-7 7-7s7 3 7 7',
-  upscale: 'M5 27V17h10v10zM12 5h15v15M19 13l8-8M21 5h6v6',
-  depth: 'M4 24l12-6 12 6-12 6zM4 17l12-6 12 6M4 10l12-6 12 6'
-}
-const blank = { tool: 'removebg', picture: null, prompt: '', light: null, direction: '', quality: '', brightness: '', color: '', details: '', scale: 2, output: 'depth_colored', seed: '' }
+const blank = { picture: null, prompt: '', way: 'change', model: null, light: null, direction: '', quality: '', brightness: '', color: '', details: '', scale: 2, output: 'depth_colored', seed: '' }
 
 // A brush over the picture: white strokes are the part to change (saved as a black-and-white mask).
 function MaskPainter({ picture, onMask }) {
@@ -95,7 +89,7 @@ function MaskPainter({ picture, onMask }) {
   )
 }
 
-export default function PictureTools({ modeStep, notify, onQueued, incoming, clearIncoming }) {
+export default function PictureTools({ tool: toolId, models = [], modeStep, notify, onQueued, incoming, clearIncoming }) {
   const [st, setSt] = useState(null)
   const [form, setForm] = useState(blank)
   const [mask, setMask] = useState(null) // a PNG data URL
@@ -120,7 +114,7 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
   useEffect(() => {
     if (st?.relight && !form.light) set({ light: st.relight.light[0][0] })
   }, [st])
-  const tool = st?.tools?.find((t) => t.id === form.tool)
+  const tool = st?.tools?.find((t) => t.id === toolId)
   const missingBytes = (tool?.missing || []).reduce((n, m) => n + (m.size || 0), 0)
   const downloading = (tool?.missing || []).some((m) => ACTIVE_DL.includes(dl[m.id]?.status))
   useEffect(() => {
@@ -135,9 +129,9 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
   async function run() {
     setBusy(true)
     try {
-      const maskFile = form.tool === 'inpaint' && mask ? await I().saveMask(mask) : null
+      const maskFile = toolId === 'inpaint' && mask ? await I().saveMask(mask) : null
       const { picture, ...rest } = form
-      const rec = await I().tool({ ...rest, image: picture, mask: maskFile, seed: form.seed === '' ? null : Number(form.seed), scale: Number(form.scale) })
+      const rec = await I().tool({ ...rest, tool: toolId, model: painter?.id || null, image: picture, mask: maskFile, seed: form.seed === '' ? null : Number(form.seed), scale: Number(form.scale) })
       onQueued(rec)
       notify(`${tool.label} started: it lands in Your pictures below.`, 'info')
     } catch (err) {
@@ -147,8 +141,12 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
     }
   }
   const R = st?.relight
-  const ready = !!tool?.ready && !!form.picture && (form.tool !== 'inpaint' || (mask && form.prompt.trim()))
-  const label = busy ? 'Starting…' : tool ? tool.label : 'Run'
+  // paint over a part: the picture models here that can, the best one first unless another was picked
+  const painters = (tool?.models || []).map((id) => models.find((m) => m.id === id)).filter(Boolean).map((m) => ({ ...m, why: null }))
+  const painter = painters.find((m) => m.id === form.model) || painters[0]
+  const ready = !!tool?.ready && !!form.picture && (toolId !== 'inpaint' || (mask && form.prompt.trim()))
+  const GO = { inpaint: 'Redraw it', relight: 'Change the light', removebg: 'Cut it out', upscale: `Make it ${form.scale}× bigger`, depth: 'Make the map' }
+  const label = busy ? 'Starting…' : GO[toolId] || 'Run'
   const pick = (k, list) => (
     <div className="segmented wrap">
       {list.map(([v, l]) => (
@@ -159,24 +157,13 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
     </div>
   )
   return (
+    <>
+    {modeStep}
     <div className="create-layout">
       <div className="create-steps">
-        {modeStep}
+        {tool && !tool.ready && (
         <section className="create-step picture-tools">
-          <StepHead n={2} title="The tool" sub="One step, one picture. The result joins Your pictures below." />
-          <div className="mode-cards tool-cards" role="radiogroup" aria-label="Tool">
-            {(st?.tools || []).map((t) => (
-              <button key={t.id} role="radio" aria-checked={form.tool === t.id} className={`mode-card ${form.tool === t.id ? 'on' : ''}`} onClick={() => set({ tool: t.id })} title={t.ready ? t.short : t.note || `Needs ${t.missing.map((m) => m.label).join(', ')}`}>
-                <svg className="mode-icon" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-                  <path d={ICON[t.id]} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="mode-name">{t.label}</span>
-                <span className="dim small">{t.ready ? t.short : 'Not set up'}</span>
-              </button>
-            ))}
-            {!st && <span className="dim small">Checking ComfyUI…</span>}
-          </div>
-          {tool && !tool.ready && (
+          <StepHead title="Set it up first" sub={`${tool.label} isn’t ready on this PC yet.`} />
             <div className="music-needed">
               {tool.missing?.length ? (
                 <>
@@ -191,12 +178,12 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
                 <p className="small">{tool.note}</p>
               )}
             </div>
-          )}
         </section>
+        )}
 
         <section className="create-step">
-          <StepHead n={3} title="The picture" sub={form.tool === 'inpaint' ? 'Then paint over the part to change.' : 'Any picture: one of yours below, or a file.'} />
-          {form.picture && form.tool === 'inpaint' ? (
+          <StepHead n={1} title="The picture" sub={toolId === 'inpaint' ? (form.picture ? 'Paint over the part to change. Cover all of it, edges too.' : 'Add it, then paint over the part to change.') : 'Any picture: one of yours below, or a file.'} />
+          {form.picture && toolId === 'inpaint' ? (
             <MaskPainter key={form.picture} picture={form.picture} onMask={setMask} />
           ) : (
             <div className="image-refs create-drop" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
@@ -218,7 +205,7 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
               )}
             </div>
           )}
-          {form.picture && form.tool === 'inpaint' && (
+          {form.picture && toolId === 'inpaint' && (
             <div className="media-actions flow-left">
               <button className="btn btn-small" onClick={() => (set({ picture: null }), setMask(null))}>
                 Another picture
@@ -227,15 +214,28 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
           )}
         </section>
 
-        {form.tool === 'inpaint' && (
+        {toolId === 'inpaint' && (
           <section className="create-step">
-            <StepHead n={4} title="What it becomes" sub="Say what the painted part should be. The rest stays as it is." />
-            <textarea className="prompt image-prompt" value={form.prompt} placeholder="A red leather jacket." onChange={(e) => set({ prompt: e.target.value })} aria-label="What the painted part becomes" />
+            <StepHead n={2} title="What it becomes" sub={(st?.inpaintWays || []).find(([id]) => id === form.way)?.[2]} />
+            <div className="segmented wrap" role="radiogroup" aria-label="How to change it">
+              {(st?.inpaintWays || []).map(([id, l]) => (
+                <button key={id} role="radio" aria-checked={form.way === id} className={form.way === id ? 'on' : ''} onClick={() => set({ way: id })}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            <textarea className="prompt image-prompt" value={form.prompt} placeholder={form.way === 'fill' ? 'A sleeping cat on the step. Or: just the empty step.' : 'The jacket is red leather.'} onChange={(e) => set({ prompt: e.target.value })} aria-label="What the painted part becomes" />
           </section>
         )}
-        {form.tool === 'relight' && R && (
+        {toolId === 'inpaint' && painters.length > 0 && (
           <section className="create-step">
-            <StepHead n={4} title="The light" sub="Pick a light, then fine-tune where it comes from and how it feels." />
+            <StepHead n={3} title="The model" sub="What redraws it. Not happy with one? Try the same paint with another." />
+            <ModelPicker title="Pick a model to redraw it" starting="a painted part" models={painters} value={painter?.id} onPick={(model) => set({ model })} loading={!st} />
+          </section>
+        )}
+        {toolId === 'relight' && R && (
+          <section className="create-step">
+            <StepHead n={2} title="The light" sub="Pick a light, then fine-tune where it comes from and how it feels." />
             <div className="create-field">
               <span className="create-label mono">Light</span>
               {pick('light', R.light)}
@@ -262,15 +262,15 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
             </div>
           </section>
         )}
-        {form.tool === 'upscale' && (
+        {toolId === 'upscale' && (
           <section className="create-step">
-            <StepHead n={4} title="How big" sub="SeedVR2 restores detail as it enlarges. 4× of a big picture takes a while." />
+            <StepHead n={2} title="How big" sub="SeedVR2 restores detail as it enlarges. 4× of a big picture takes a while." />
             {pick('scale', [[2, '2×'], [4, '4×']])}
           </section>
         )}
-        {form.tool === 'depth' && st?.depthOutputs && (
+        {toolId === 'depth' && st?.depthOutputs && (
           <section className="create-step">
-            <StepHead n={4} title="What map" sub="Depth for compositing and grading, normals for 3D and relighting." />
+            <StepHead n={2} title="What map" sub="Depth for compositing and grading, normals for 3D and relighting." />
             {pick('output', st.depthOutputs)}
           </section>
         )}
@@ -291,10 +291,16 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
             <dt>Tool</dt>
             <dd>{tool ? `${tool.label}${tool.ready ? '' : ' · not set up'}` : 'Checking…'}</dd>
           </div>
-          {form.tool === 'inpaint' && (
+          {toolId === 'inpaint' && (
             <div>
               <dt>Mask</dt>
               <dd>{mask ? 'painted' : <span className="pink">not painted yet</span>}</dd>
+            </div>
+          )}
+          {toolId === 'inpaint' && painter && (
+            <div>
+              <dt>Model</dt>
+              <dd>{painter.name}</dd>
             </div>
           )}
         </dl>
@@ -312,5 +318,6 @@ export default function PictureTools({ modeStep, notify, onQueued, incoming, cle
         </button>
       </section>
     </div>
+    </>
   )
 }

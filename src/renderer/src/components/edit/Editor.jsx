@@ -8,6 +8,7 @@ import Timeline from './Timeline'
 import { ContextMenu, GenDialog, PickDialog } from './Generate'
 import { SoundDialog } from './SoundHere'
 import { stretchAround } from '../../../../service/soundhere'
+import FrameRepair from './FrameRepair'
 import { ClipFxDialog } from './ClipFx'
 import { ask } from '../Confirm'
 import Help from '../Help'
@@ -153,6 +154,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
   const chatAgent = useAgentName()
   const [gens, setGens] = useState([]) // new footage on its way (src/service/editgen.js)
   const [menu, setMenu] = useState(null) // { x, y, items }
+  const [repair, setRepair] = useState(null)
   const [fxFor, setFxFor] = useState(null) // the clip the Effects dialog is open for
   const [genSpec, setGenSpec] = useState(null) // the generate dialog's { kind, clip, next, gap, from, to }
   const [soundSpec, setSoundSpec] = useState(null) // Sound for this stretch: { clip, from, to }
@@ -371,6 +373,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
   // Premiere's keys, except while typing in a field. The source monitor takes the transport keys while
   // it's the active panel (click it); the program monitor and timeline take them otherwise.
   const onKey = (e) => {
+    if (repair) return
     if (/input|textarea|select/i.test(e.target.tagName) || e.target.isContentEditable) return
     const k = e.key
     const lower = k.toLowerCase()
@@ -440,7 +443,11 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
         disabled: !video || m.kind === 'image',
         onClick: () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, at - 1).toFixed(2), to: +Math.min(clipEnd(clip), at + 1).toFixed(2) })
       })
-      items.push({ label: 'Sound for this stretch…', hint: 'an effect or ambience, made on this PC', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
+      items.push({ label: 'Repair frames…', hint: 'redraw a small area in up to 9 frames', disabled: m?.kind !== 'video' || !!m.alpha, onClick: () => {
+        setPlaying(false)
+        setRepair({ clip, file: m.path, time: clip.in + Math.max(0, at - clip.start) })
+      } })
+      items.push({ label: 'Sound for this stretch…', hint: 'effects, ambience or both, made on this PC', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
       items.push({ label: 'Cut out…', hint: 'keep only who or what you name', disabled: !video || !!m.alpha, onClick: () => cutOut(clip) })
       items.push({ label: 'Remake this clip…', hint: 'swap who is in it, or change the scene', disabled: !video || m.kind === 'image' || !!m.alpha || clipLength(clip) > 14.3 || !remakeClip, onClick: () => remakeClip({ path: m.path, section: { start: clip.in || 0, length: clipLength(clip) }, kind: 'swap' }) })
       items.push({ label: `Reframe to ${SHAPE_OF[edit.settings.format] || '9:16'}…`, hint: 'draw what lies beyond its edges', disabled: !video || !!m.alpha || shapeFits(m, edit.settings.format), onClick: () => reframe(clip) })
@@ -852,8 +859,17 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
           onGen={genClicked}
         />
         {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+        {repair && <FrameRepair {...repair} onClose={() => setRepair(null)} onApply={media => {
+          const e = editRef.current
+          const c = e.clips.find(x => x.id === repair.clip.id)
+          if (!c || c.media !== repair.clip.media || c.in !== repair.clip.in || c.out !== repair.clip.out ||
+              e.tracks?.some(t => t.id === c.track && t.locked)) throw new Error('The timeline changed. Reopen frame repair.')
+          commit({ media: { ...e.media, [media.id]: media }, clips: e.clips.map(x => x.id === c.id ? { ...x, media: media.id } : x) })
+          setRepair(null)
+          notify('Repair applied to this clip. Undo restores the original.', 'info')
+        }} />}
         {fxFor && <ClipFxDialog clipName={edit.media[fxFor.media]?.name || 'Clip'} length={clipLength(fxFor)} clip={{ file: edit.media[fxFor.media]?.path, start: fxFor.in || 0, length: clipLength(fxFor) }} onRun={(spec) => runFx(fxFor, spec)} onClose={() => setFxFor(null)} />}
-        {soundSpec && <SoundDialog edit={edit} spec={soundSpec} notify={notify} onStart={startSound} onClose={() => setSoundSpec(null)} />}
+        {soundSpec && <SoundDialog edit={edit} spec={soundSpec} notify={notify} onStart={startSound} onClose={() => setSoundSpec(null)} go={go} />}
         {genSpec && <GenDialog edit={edit} spec={genSpec} characters={characters} notify={notify} onStart={startGen} onClose={() => setGenSpec(null)} />}
         {picking && (
           <PickDialog

@@ -59,6 +59,33 @@ export function trimOf(review, duration, { spoken = false } = {}) {
   return { in: r3(a), out: r3(b), why: why.length ? why.join('; ') : null }
 }
 
+// A spoken shot cut to its line (GitHub #120): span is where the line is said in the take ({ start, end } from
+// ranking.js lineSpan on its timed transcript). The shot ends pad seconds after the line's last word, and starts
+// a little before the first one when the take runs in silent for longer than runIn; never under MIN_SHOT, and only
+// trimmed, never longer than the take. Returns { in, out, why } or null (nothing worth trimming, or no span).
+export const LINE_PAD = 0.35
+export const LINE_RUN_IN = 1.5
+export function trimToLine(span, duration, { pad = LINE_PAD, runIn = LINE_RUN_IN, from = 0, to = duration } = {}) {
+  if (!span || !(duration > 0) || !(span.end > span.start)) return null
+  let a = clamp(Number(from) || 0, 0, duration)
+  let b = clamp(Number(to) || duration, a, duration)
+  const why = []
+  const end = Math.min(b, span.end + pad)
+  if (end < b - 0.2 && end - a >= MIN_SHOT) {
+    b = end
+    why.push(`cut ${pad.toFixed(2).replace(/0$/, '')} s after the line`)
+  }
+  const lead = span.start - a
+  if (lead > runIn) {
+    const start = Math.max(a, span.start - 0.5)
+    if (b - start >= MIN_SHOT) {
+      a = start
+      why.push(`starts just before the first word at ${span.start.toFixed(1)} s`)
+    }
+  }
+  return why.length ? { in: r3(a), out: r3(b), why: why.join('; ') } : null
+}
+
 // The beat nearest t within [lo, hi], or null.
 function nearest(beats, t, lo, hi) {
   let best = null

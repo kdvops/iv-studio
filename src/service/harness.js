@@ -6,9 +6,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { findHermes, hermesTurn } from './hermesacp.js'
+import { checkLocalOnly, hermesIsLocal } from './localonly.js'
 
 export const HARNESSES = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes' }
 // a writer that's one of the person's agent apps (not the local model or Context IR)
+const LOCAL_ONLY_NAMES = { claude: 'Claude Code', codex: 'Codex (ChatGPT)', hermes: 'Hermes’ model' }
 export const isHarness = (engine) => engine === 'claude' || engine === 'codex' || engine === 'hermes'
 
 // Claude Code takes these names; '' leaves the choice to the person's Claude Code settings.
@@ -162,6 +164,8 @@ function run(command, args, { input, cwd, timeoutMs }) {
 // One structured answer from Claude Code or Codex. images: [{ name, data }] (base64 JPEGs), saved into the run's
 // folder; the user text names them. Returns the parsed object.
 export async function harnessJson({ engine, model, system, user, schema, images = [], timeoutMs = 300000 }) {
+  // Local only in Incognito (localonly.js): these send the prompt and pictures to their own servers
+  if (engine !== 'hermes' || !hermesIsLocal()) checkLocalOnly(LOCAL_ONLY_NAMES[engine] || engine)
   if (engine === 'hermes') return hermesJson({ model, system, user, schema, images, timeoutMs })
   const exe = findHarnesses()[engine]
   if (!exe) throw new Error(`${HARNESSES[engine] || engine} isn't installed on this PC. Choose another writer in Settings → Prompt writer.`)

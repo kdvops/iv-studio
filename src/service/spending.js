@@ -8,12 +8,30 @@
 // The chat's MCP server runs as its own process and can't read the app's sealed Comfy.org key, so the app runs a
 // "spend desk" on 127.0.0.1 while a chat turn runs: the server asks it whether a step may go ahead, records what
 // started, and borrows the key for the step. Each turn gets its own token, dropped when the turn ends.
+//
+// Pictures on the person's Higgsfield plan or fal.ai key (2026-12-14) are paid in their own money: Higgsfield plan
+// credits, or dollars on the fal.ai key. They always ask (the limit is in Comfy.org credits), never count towards
+// the limit, and still show in the chat as spent. The desk lends the fal.ai key the same way as the Comfy.org one.
+//
+// IV Cloud renders (IV Cloud plan Task S5) are paid in IV Cloud credits, a money of their own: they keep their own
+// day's total in the same record (provider 'ivcloud') and are held to the same on/daily/per-step numbers, so a run
+// nobody is watching (an overnight Final) stops at the person's limit instead of asking a window no one sees.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 
 export const BUDGET_DEFAULTS = { on: false, daily: 1000, perStep: 250 }
+// who a paid chat step is paid to: Comfy.org credits (the limit's), the Higgsfield plan, or the fal.ai key
+export const PROVIDERS = ['comfy', 'higgsfield-plan', 'fal', 'ivcloud']
+// A paid step in words, for the chat and the activity log: { provider, credits, usd, about }
+export function spendWords({ provider = 'comfy', credits = 0, usd = 0, about = false } = {}) {
+  const n = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })
+  if (provider === 'higgsfield-plan') return `${n(credits)} credits on your Higgsfield plan`
+  if (provider === 'fal') return `${about ? 'about ' : ''}$${Number(usd || 0).toFixed(2)} on your fal.ai key`
+  if (provider === 'ivcloud') return `${about ? 'about ' : ''}${n(credits)} IV Cloud credits`
+  return `${n(credits)} credits ($${Number(usd || 0).toFixed(2)})`
+}
 export const LEDGER_FILE = 'spending.json'
 const KEEP_DAYS = 90
 const DAY = 24 * 3600 * 1000
@@ -48,7 +66,10 @@ const dayStart = (now) => {
   d.setHours(0, 0, 0, 0)
   return d.getTime()
 }
-export const spentToday = (entries, now = new Date()) => entries.filter((e) => Date.parse(e.at) >= dayStart(now)).reduce((sum, e) => sum + (Number(e.credits) || 0), 0)
+// provider: whose credits to add up. Comfy.org's (the chat limit's, and every entry from before IV Cloud) or 'ivcloud'.
+const ownerOf = (e) => (e.provider === 'ivcloud' ? 'ivcloud' : 'comfy')
+export const spentToday = (entries, now = new Date(), provider = 'comfy') =>
+  entries.filter((e) => Date.parse(e.at) >= dayStart(now) && ownerOf(e) === provider).reduce((sum, e) => sum + (Number(e.credits) || 0), 0)
 
 const n = (x) => Math.round(x).toLocaleString('en-US')
 // What the chat header shows: "Today: 340 of 1,000 credits", or null when the limit is off
@@ -58,25 +79,29 @@ export function todayLabel(budget, spent) {
 
 // May this paid step go ahead without an Allow card? { auto: true } or { auto: false, why } (the card's words).
 // credits/usd: the top of IV Studio's price. unknown: part of the price isn't known. balance: credits, or null when
-// it couldn't be read.
-export function decideSpend({ budget, spent = 0, credits, usd, unknown = false, balance = null, what = 'Seedance renders on your Comfy.org credits' }) {
-  const cost = `${what}: this costs about ${n(credits)} credits ($${Number(usd).toFixed(2)}).`
+// it couldn't be read. provider 'ivcloud': credits are IV Cloud credits (what a run would hold), with no dollars, and
+// balance is the IV Cloud balance.
+export function decideSpend({ budget, spent = 0, credits, usd, unknown = false, balance = null, provider = 'comfy', what = provider === 'ivcloud' ? 'IV Cloud renders' : 'Seedance renders on your Comfy.org credits' }) {
+  const iv = provider === 'ivcloud'
+  const cost = iv ? `${what}: this holds up to ${n(credits)} IV Cloud credits.` : `${what}: this costs about ${n(credits)} credits ($${Number(usd).toFixed(2)}).`
+  const wallet = iv ? 'IV Cloud' : 'Comfy.org'
   if (!budget.on) return { auto: false, why: cost }
   const status = ` Today the chat has spent ${n(spent)} of your ${n(budget.daily)}-credit limit.`
   if (unknown) return { auto: false, why: `${cost} Part of its price isn’t known before it runs, so it asks.${status}` }
   if (!(credits >= 0)) return { auto: false, why: `${cost} Its price isn’t known, so it asks.${status}` }
   if (credits > budget.perStep) return { auto: false, why: `${cost} That’s more than the ${n(budget.perStep)} credits one step can spend without asking.${status}` }
   if (spent + credits > budget.daily) return { auto: false, why: `${cost} Only ${n(Math.max(0, budget.daily - spent))} credits are left in today’s limit.${status}` }
-  if (balance === null || !Number.isFinite(balance)) return { auto: false, why: `${cost} IV Studio couldn’t read your Comfy.org balance, so it asks.${status}` }
-  if (balance < credits) return { auto: false, why: `${cost} Your Comfy.org balance is ${n(balance)} credits, not enough for it.${status}` }
+  if (balance === null || !Number.isFinite(balance)) return { auto: false, why: `${cost} IV Studio couldn’t read your ${wallet} balance, so it asks.${status}` }
+  if (balance < credits) return { auto: false, why: `${cost} Your ${wallet} balance is ${n(balance)} credits, not enough for it.${status}` }
   return { auto: true }
 }
 
 // The app's side: a small server on 127.0.0.1 that only answers a chat turn's own token.
-//   settings(): IV Studio's settings now. key(): the Comfy.org key or null. balance(): credits now, or null.
+//   settings(): IV Studio's settings now. key(): the Comfy.org key or null. falKey(): the fal.ai key or null.
+//   balance(): credits now, or null.
 //   onSpend(turn, entry, { spent, budget }): a paid step started (the app adds a line to the chat).
 // Returns { url (a promise), issue(turn) → token, revoke(token), close() }.
-export function startSpendDesk({ dataDir, settings, key, balance, onSpend = () => {}, now = () => new Date() }) {
+export function startSpendDesk({ dataDir, settings, key, falKey = () => null, balance, onSpend = () => {}, now = () => new Date() }) {
   const turns = new Map()
   const send = (res, status, body) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -96,6 +121,7 @@ export function startSpendDesk({ dataDir, settings, key, balance, onSpend = () =
         const body = raw ? JSON.parse(raw) : {}
         const budget = budgetOf(settings())
         if (req.method === 'GET' && req.url === '/key') return send(res, 200, { key: key() || null })
+        if (req.method === 'GET' && req.url === '/key/fal') return send(res, 200, { key: falKey() || null })
         if (req.method === 'POST' && req.url === '/check') {
           const spent = spentToday(readLedger(dataDir), now())
           const ask = { budget, spent, credits: Number(body.credits), usd: Number(body.usd) || 0, unknown: !!body.unknown }
@@ -113,6 +139,16 @@ export function startSpendDesk({ dataDir, settings, key, balance, onSpend = () =
           return send(res, 200, { ...d, spent, daily: budget.daily, on: budget.on })
         }
         if (req.method === 'POST' && req.url === '/record') {
+          const provider = PROVIDERS.includes(body.provider) ? body.provider : 'comfy'
+          if (provider !== 'comfy') {
+            // Higgsfield plan credits or fal.ai dollars: shown in the chat, never part of the Comfy.org limit
+            const entry = { tool: String(body.tool || ''), provider, credits: Number(body.credits) || 0, usd: Number(body.usd) || 0, about: !!body.about, auto: false, chatId: turn.chatId || null }
+            const spent = spentToday(readLedger(dataDir), now())
+            try {
+              onSpend(turn, entry, { spent, budget })
+            } catch {}
+            return send(res, 200, { spent, daily: budget.daily })
+          }
           const entry = { tool: String(body.tool || ''), credits: Math.round(Number(body.credits) || 0), usd: Number(body.usd) || 0, auto: !!body.auto, chatId: turn.chatId || null }
           const entries = addSpend(dataDir, entry, now())
           const spent = spentToday(entries, now())
@@ -167,6 +203,7 @@ export function spendDeskClient(env = process.env, fetchImpl = globalThis.fetch)
   return {
     check: (step) => call('/check', step),
     record: (step) => call('/record', step),
-    key: async () => (await call('/key')).key || null
+    // provider 'fal': the fal.ai key; otherwise the Comfy.org key
+    key: async (provider) => (await call(provider === 'fal' ? '/key/fal' : '/key')).key || null
   }
 }

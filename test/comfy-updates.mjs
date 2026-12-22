@@ -3,6 +3,7 @@
 // Starts no real ComfyUI and changes nothing outside temporary folders.
 //   node test/comfy-updates.mjs
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -38,8 +39,42 @@ const fresh = () => ({
   snapshots: ['2026-11-05_05-13-03_autosave'],
   comfyuiVersion: '0.44.2',
   calls: [],
-  bodies: {}
+  bodies: {},
+  // 'old': V3.42 and earlier, fetch_updates and no check_update (aiohttp answers 404); 'old405': a check_update route
+  // that refuses POST; 'new': Manager main since 2026-11-24 (#3588), check_update and the cm-check-update event
+  manager: 'old',
+  checkUpdatable: [], // what a new Manager's check finds: keys of git packs with new commits
+  check: 'ok', // 'ok' | 'failed' (updatable null) | 'silent' (never ends) | 'drop' (the socket closes) | 'earlier' (an earlier check ends first)
+  noSocket: false, // ComfyUI refuses the websocket
+  v4: false, // ComfyUI-Manager 4 (the comfyui-manager Python package): every route only under /v2/ (#94)
+  wsClients: []
 })
+// the git packs a new Manager lists: one the registry knows at nightly (update-state false) and one it doesn't (no id, no update-state)
+const newManagerPacks = () => ({
+  a: { id: 'a', title: 'Alpha Pack', state: 'enabled', 'update-state': 'true' },
+  b: { id: 'b', title: 'Beta Pack', state: 'enabled', 'update-state': 'false' },
+  n: { id: 'n', title: 'Nightly Pack', state: 'enabled', active_version: 'nightly', 'update-state': 'false' },
+  'ComfyUI-Gamma': { title: 'Gamma Git Pack', state: 'enabled', version: 'unknown', active_version: 'unknown' },
+  d: { id: 'd', title: 'Delta Git Pack', state: 'enabled', active_version: 'nightly', 'update-state': 'false' },
+  c: { id: 'c', title: 'Not Here', state: 'not-installed', 'update-state': 'false' }
+})
+
+// ComfyUI's websocket, as little of it as these tests need: the handshake, text frames out, close frames answered.
+const wsFrame = (text) => {
+  const data = Buffer.from(text)
+  const head = data.length < 126 ? Buffer.from([0x81, data.length]) : Buffer.from([0x81, 126, data.length >> 8, data.length & 255])
+  return Buffer.concat([head, data])
+}
+const broadcast = (type, data) => {
+  for (const s of state.wsClients) if (!s.destroyed) s.write(wsFrame(JSON.stringify({ type, data })))
+}
+const runCheck = (uiId) => {
+  if (state.check === 'silent') return
+  if (state.check === 'drop') return state.wsClients.forEach((s) => s.destroy())
+  if (state.check === 'earlier') broadcast('cm-check-update', { status: 'done', updatable: ['a'], ui_ids: ['the-manager-page'] })
+  broadcast('cm-check-update', { status: 'in_progress', done_count: 1, total_count: 2 })
+  broadcast('cm-check-update', { status: 'done', updatable: state.check === 'failed' ? null : state.checkUpdatable, ui_ids: ['the-manager-page', uiId] })
+}
 let state = fresh()
 const server = http.createServer((req, res) => {
   let body = ''
@@ -54,9 +89,26 @@ const server = http.createServer((req, res) => {
     }
     const guarded = ['/manager/queue/update_all', '/manager/queue/update', '/manager/queue/start', '/snapshot/restore', '/manager/reboot']
     if (guarded.includes(route) && !['weak', 'normal', 'normal-'].includes(state.security)) return send(403, 'A security error has occurred.')
+    // Manager 4.6's glob/manager_server.py: /v2/manager/version and /v2/manager/policy/update, nothing at Manager 3's routes
+    if (state.v4) {
+      if (route === '/v2/manager/version') return send(200, 'V4.6')
+      if (route === '/v2/manager/policy/update') return send(200, state.policy)
+      if (/^\/(manager|customnode|snapshot|comfyui_manager|v2)\//.test(route)) return send(404, 'Not Found')
+    }
     if (route === '/manager/version') return state.version ? send(200, state.version) : send(404, 'Not Found')
     if (route === '/manager/policy/update') return send(200, state.policy)
-    if (route === '/customnode/fetch_updates') return send(201)
+    if (route === '/customnode/fetch_updates') {
+      if (state.manager === 'new') return send(410, { error: 'This endpoint has been deprecated', message: 'Repository fetching is no longer supported. Please ask for a check with /customnode/check_update.', deprecated: true })
+      return send(201)
+    }
+    if (route === '/customnode/check_update') {
+      if (state.manager === 'old') return send(404, 'Not Found')
+      if (state.manager === 'old405') return send(405, 'Method Not Allowed')
+      const { mode, ui_id } = JSON.parse(body)
+      if (!mode || !ui_id) return send(400)
+      send(200, {})
+      return setTimeout(() => runCheck(ui_id), 20)
+    }
     if (route === '/customnode/getlist') return send(200, { channel: 'default', node_packs: state.packs })
     if (route === '/comfyui_manager/comfyui_versions') return send(200, state.versions)
     if (route === '/queue') return send(200, state.comfyQueue)
@@ -74,6 +126,18 @@ const server = http.createServer((req, res) => {
     if (route === '/models/loras') return send(200, state.modelFiles || [])
     if (['/manager/queue/reset', '/manager/queue/update_comfyui', '/manager/queue/install_model', '/manager/queue/start', '/snapshot/restore', '/manager/reboot'].includes(route)) return send(200)
     send(404, 'Not Found')
+  })
+})
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => {})
+  if (state.noSocket || !req.url.startsWith('/ws')) return socket.destroy()
+  const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+  state.wsClients.push(socket)
+  state.calls.push(`WS ${req.url.split('?')[0]}`)
+  socket.write(wsFrame(JSON.stringify({ type: 'status', data: { status: { exec_info: { queue_remaining: 0 } } } })))
+  socket.on('data', (d) => {
+    if ((d[0] & 0x0f) === 0x8) socket.end(Buffer.from([0x88, 0])) // the client's close frame
   })
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -124,10 +188,11 @@ try {
     assert.equal(latestStable(['nightly']), null)
   })
 
-  await ok('checkUpdates fetches, then counts installed packs with updates and compares ComfyUI versions', async () => {
+  await ok('checkUpdates on an older Manager (no check_update) fetches, then counts installed packs with updates and compares ComfyUI versions', async () => {
     const r = await checkUpdates(comfy)
-    assert.equal(state.calls.find((c) => c.startsWith('POST')), 'POST /customnode/fetch_updates', 'the fetch comes before reading the list')
-    assert.ok(state.calls.indexOf('POST /customnode/fetch_updates') < state.calls.indexOf('GET /customnode/getlist'))
+    const posts = state.calls.filter((c) => c.startsWith('POST'))
+    assert.deepEqual(posts, ['POST /customnode/check_update', 'POST /customnode/fetch_updates'], 'asks for a check, then fetches the old way')
+    assert.ok(state.calls.indexOf('POST /customnode/fetch_updates') < state.calls.indexOf('GET /customnode/getlist'), 'the fetch comes before reading the list')
     assert.equal(r.packs.installed, 3)
     assert.deepEqual(r.packs.withUpdates.map((p) => p.id), ['a', 'comfyui-manager'])
     assert.deepEqual(r.comfyui, { current: 'v0.44.1', latest: 'v0.44.2', behind: true })
@@ -135,6 +200,85 @@ try {
     assert.equal(r.desktop, false)
     state.versions = { versions: ['nightly', 'v0.44.2'], current: 'nightly' }
     assert.equal((await checkUpdates(comfy)).comfyui.behind, false, 'a nightly ComfyUI is not behind a tag')
+    state = fresh()
+  })
+
+  // ---------- GitHub #85: newer Manager answers fetch_updates with 410 and checks through check_update ----------
+  const newManager = () => {
+    state = fresh()
+    state.manager = 'new'
+    state.version = 'V3.44'
+    state.packs = newManagerPacks()
+    state.checkUpdatable = ['ComfyUI-Gamma', 'n', 'c-not-installed-anymore']
+  }
+  const noDash = (e) => !/[—–]/.test(e.message)
+
+  await ok('#85: a newer Manager is asked for a check, and its git packs with updates join the registry ones', async () => {
+    newManager()
+    const r = await checkUpdates(comfy)
+    assert.ok(!state.calls.includes('POST /customnode/fetch_updates'), 'never the 410 route')
+    const body = state.bodies['POST /customnode/check_update']
+    assert.equal(body.mode, 'cache')
+    assert.match(body.ui_id, /^iv-studio-check-[0-9a-f-]{36}$/)
+    const at = (c) => state.calls.indexOf(c)
+    assert.ok(at('WS /ws') < at('POST /customnode/check_update'), 'listens before asking, so a quick check’s result isn’t missed')
+    assert.ok(at('POST /customnode/check_update') < at('GET /customnode/getlist'), 'reads the list once the check is done')
+    assert.equal(r.packs.installed, 5)
+    assert.deepEqual(r.packs.withUpdates, [
+      { id: 'a', title: 'Alpha Pack' }, // registry: getlist's update-state
+      { id: 'ComfyUI-Gamma', title: 'Gamma Git Pack' }, // git, unknown to the registry: from the check, named by its key
+      { id: 'n', title: 'Nightly Pack' } // registry pack at nightly: from the check
+    ])
+    assert.deepEqual(r.comfyui, { current: 'v0.44.1', latest: 'v0.44.2', behind: true })
+  })
+
+  await ok('#85: a check that finds nothing leaves only the registry packs', async () => {
+    newManager()
+    state.checkUpdatable = []
+    assert.deepEqual((await checkUpdates(comfy)).packs.withUpdates.map((p) => p.id), ['a'])
+  })
+
+  await ok('#85: the end of an earlier check that doesn’t name ours is not our answer', async () => {
+    newManager()
+    state.check = 'earlier'
+    state.checkUpdatable = ['d']
+    assert.deepEqual((await checkUpdates(comfy)).packs.withUpdates.map((p) => p.id), ['a', 'd'], 'the earlier check’s list (a) is ignored, ours (d) used')
+  })
+
+  await ok('#85: a check_update route that refuses POST (405) is an older Manager too', async () => {
+    state = fresh()
+    state.manager = 'old405'
+    const r = await checkUpdates(comfy)
+    assert.ok(state.calls.includes('POST /customnode/fetch_updates'))
+    assert.deepEqual(r.packs.withUpdates.map((p) => p.id), ['a', 'comfyui-manager'])
+  })
+
+  await ok('#85: a check that fails (updatable null) says so in plain words', async () => {
+    newManager()
+    state.check = 'failed'
+    await assert.rejects(checkUpdates(comfy), (e) => e.code === 'check' && /update check failed\. ComfyUI’s console window says why/.test(e.message) && noDash(e))
+    assert.ok(!state.calls.includes('GET /customnode/getlist'))
+  })
+
+  await ok('#85: a check that never ends times out in plain words', async () => {
+    newManager()
+    state.check = 'silent'
+    await assert.rejects(checkUpdates(comfy, { checkTimeoutMs: 300 }), (e) => e.code === 'check' && /didn’t finish within 0 seconds|didn’t finish within \d+ seconds/.test(e.message) && noDash(e))
+  })
+
+  await ok('#85: losing the connection to ComfyUI during the check says so', async () => {
+    newManager()
+    state.check = 'drop'
+    await assert.rejects(checkUpdates(comfy, { checkTimeoutMs: 5000 }), (e) => e.code === 'check' && /lost its connection to ComfyUI/.test(e.message) && noDash(e))
+  })
+
+  await ok('#85: no websocket at all: a newer Manager’s check can’t be heard, an older Manager still works', async () => {
+    newManager()
+    state.noSocket = true
+    await assert.rejects(checkUpdates(comfy), (e) => e.code === 'check' && /couldn’t connect to ComfyUI/.test(e.message) && noDash(e))
+    state = fresh()
+    state.noSocket = true
+    assert.deepEqual((await checkUpdates(comfy)).packs.withUpdates.map((p) => p.id), ['a', 'comfyui-manager'])
     state = fresh()
   })
 
@@ -355,6 +499,38 @@ try {
     const rec = await studio.updateComfy({ ivPacks: false, restartComfy: async () => {}, listen: finished({ comfyui: 'skip' }) })
     assert.deepEqual(rec.ivPacks, [])
     assert.ok(!fs.existsSync(path.join(customNodes, IV)))
+  })
+  // ---------- #94: ComfyUI-Manager 4 built into ComfyUI ----------
+  await ok('Manager 4 (only under /v2/) is found and marked, not taken for a missing Manager (#94)', async () => {
+    state = { ...fresh(), v4: true, version: null }
+    assert.deepEqual(await managerInfo(comfy), { present: true, v4: true, version: 'V4.6', policy: 'stable-comfyui' })
+    // Manager 3 is still asked first
+    state = fresh()
+    assert.deepEqual(await managerInfo(comfy), { present: true, version: 'V3.42', policy: 'stable-comfyui' })
+    assert.equal(state.calls.filter((c) => c.includes('/v2/')).length, 0)
+  })
+  await ok('Manager 4: the check says so plainly and offers no install; the update changes nothing', async () => {
+    state = { ...fresh(), v4: true, version: null }
+    const info = await checkUpdates(comfy, { listen: () => ({ done: new Promise(() => {}), close() {} }) })
+    assert.equal(info.manager.v4, true)
+    const sum = summarize(info)
+    assert.equal(sum.reason, 'manager4')
+    assert.match(sum.text, /ComfyUI-Manager V4\.6 built in/)
+    assert.doesNotMatch(sum.text, /Install ComfyUI-Manager/)
+    assert.ok(!state.calls.some((c) => /getlist|check_update|fetch_updates|comfyui_versions/.test(c)))
+    state.calls = []
+    await assert.rejects(update(comfy, { listen: finished({}) }), (err) => err.code === 'v4' && /Manager button in ComfyUI itself/.test(err.message))
+    assert.ok(!state.calls.some((c) => /snapshot|queue/.test(c)), state.calls.join(', '))
+  })
+  await ok('Manager 4: Install ComfyUI-Manager adds no Manager 3 folder it would switch off (#94)', async () => {
+    const customNodes = tmp()
+    state = { ...fresh(), v4: true, version: null, customNodes }
+    const studio = new Studio({ dataDir: tmp(), resourcesDir: path.resolve('resources'), comfyUrl: comfy.url })
+    const r = await studio.installManager({ folder: path.dirname(customNodes) })
+    assert.equal(r.v4, true)
+    assert.equal(r.restart, false)
+    assert.equal(r.results[0].status, 'present')
+    assert.deepEqual(fs.readdirSync(customNodes), [])
   })
 } finally {
   server.close()

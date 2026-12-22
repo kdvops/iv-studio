@@ -12,6 +12,7 @@
 // @audio1 (ComfyUI's own Seedance templates write them that way), in the order the graph attaches them.
 import { fillDefaults, missingInputs } from './nodeschema.js'
 import { seedanceRole, wordsFor } from './bible.js'
+import { providerTags } from './seedlint.js'
 
 export const SEEDANCE = 'seedance'
 export const SEEDANCE_LABEL = 'Seedance 2.5'
@@ -22,8 +23,22 @@ export const SEEDANCE_TIERS = {
   // Seedance 2.5 Flash: cheaper and quicker, 480p or 720p; its takes are finals (Draft to Final takes only Draft takes).
   // In ComfyUI's ByteDance nodes since 2026-11-15 (after 0.45.0); IV Studio offers it when the ComfyUI has it.
   flash480: { model: 'Seedance 2.5 Flash', resolution: '480p', label: 'Flash · 480p', short: 480, flash: true },
-  flash720: { model: 'Seedance 2.5 Flash', resolution: '720p', label: 'Flash · 720p', short: 720, flash: true }
+  flash720: { model: 'Seedance 2.5 Flash', resolution: '720p', label: 'Flash · 720p', short: 720, flash: true },
+  // Seedance 2.6 (ByteDance, out 2026-12-18; Matthew: "add that in this next update too as a option that works"): the
+  // same modes and references as 2.5, 4 to 30 s, at 720p, 1080p or 4K, with no Draft. On fal.ai from day one
+  // (fal.js SEEDANCE26_FAL); on the Higgsfield plan once Higgsfield's CLI lists seedance_2_6 (it doesn't yet, though
+  // their website does); on Comfy credits once ComfyUI's ByteDance node lists it (tiersIn finds that by itself).
+  s26_720: { model: 'Seedance 2.6', resolution: '720p', label: '720p', short: 720, v26: true },
+  s26_1080: { model: 'Seedance 2.6', resolution: '1080p', label: '1080p', short: 1080, v26: true },
+  s26_4k: { model: 'Seedance 2.6', resolution: '4k', label: '4K', short: 2160, v26: true }
 }
+export const isSeedance26 = (tier) => !!SEEDANCE_TIERS[tier]?.v26
+// Seedance 2.6 is built (fal.ai today, the Higgsfield plan once its CLI lists seedance_2_6) but switched off for now
+// (Matthew, 2026-12-19: "keep it Seedance 2.5 for now inside of the app", since Higgsfield's CLI doesn't offer it yet).
+// Off: Create, the More models card, Credits and the agents' tier list show Seedance 2.5 only. Turn on here.
+export const SEEDANCE_26_ON = false
+export const SEEDANCE_26_TIERS = ['s26_720', 's26_1080', 's26_4k']
+export const seedanceLabel = (tier) => (isSeedance26(tier) ? 'Seedance 2.6' : 'Seedance 2.5')
 // The Seedance models a ComfyUI's text node offers (its "model" choices), from /object_info.
 export function modelsIn(info) {
   const spec = info?.[NODES.text]?.input?.required?.model
@@ -75,8 +90,8 @@ export function planSeedance(request, characters = [], { face = null, pictures: 
   if (!tier) errors.push(`Unknown Seedance quality "${r.tier}". Use ${Object.keys(SEEDANCE_TIERS).join(', ')}.`)
   // who runs it: the person's Comfy.org credits (ComfyUI's ByteDance nodes, the default), their Higgsfield plan, or
   // their fal.ai key (fal.js: every quality, Draft and Flash included)
-  if (r.payer === 'key') errors.push('Higgsfield’s API doesn’t offer Seedance 2.5 yet. Use your Higgsfield plan or your Comfy account.')
-  else if (r.payer === 'plan' && tier && !SEEDANCE_HF_TIERS.includes(r.tier)) errors.push('On your Higgsfield plan, Seedance 2.5 makes 720p or 1080p takes.')
+  if (r.payer === 'key') errors.push(`Higgsfield’s API doesn’t offer ${seedanceLabel(r.tier)} yet. Use your Higgsfield plan, your fal.ai key or your Comfy account.`)
+  else if (r.payer === 'plan' && tier && !SEEDANCE_HF_TIERS.includes(r.tier)) errors.push(isSeedance26(r.tier) ? 'On your Higgsfield plan, Seedance 2.6 makes 720p, 1080p or 4K takes.' : 'On your Higgsfield plan, Seedance 2.5 makes 720p or 1080p takes.')
   if (!['text', 'reference', 'frames', 'continue'].includes(r.mode)) errors.push(`Unknown mode "${r.mode}".`)
   if (!SEEDANCE_RATIOS.includes(r.aspect)) errors.push(`Seedance makes ${SEEDANCE_RATIOS.join(', ')}.`)
   const seconds = Math.round(Number(r.seconds))
@@ -166,7 +181,7 @@ export function seedanceGraph(plan, staged, info, name) {
   for (let k = 1; k <= resolved.previews; k++) {
     const inputs = {
       model: tier.model,
-      'model.prompt': r.prompt,
+      'model.prompt': providerTags(r.prompt, 'at'),
       'model.resolution': tier.resolution,
       'model.duration': resolved.seconds,
       'model.generate_audio': r.audio !== false,
@@ -184,7 +199,7 @@ export function seedanceGraph(plan, staged, info, name) {
       refs.videos.forEach((id, i) => (inputs[`model.reference_videos.video_${i + 1}`] = [id, 0]))
       refs.audios.forEach((id, i) => (inputs[`model.reference_audios.audio_${i + 1}`] = [id, 0]))
     }
-    g[`take${k}`] = { class_type: node.cls, inputs: info?.[node.cls] ? fillDefaults(info[node.cls], inputs) : inputs, _meta: { title: `${SEEDANCE_LABEL} take ${k}` } }
+    g[`take${k}`] = { class_type: node.cls, inputs: info?.[node.cls] ? fillDefaults(info[node.cls], inputs) : inputs, _meta: { title: `${tier.model} take ${k}` } }
     g[`save${k}`] = saveNode(`take${k}`, `${name}_take${k}`, info)
     if (resolved.draft) g[`tid${k}`] = { class_type: 'PreviewAny', inputs: { source: [`take${k}`, 1] }, _meta: { title: `draft task ${k}` } }
   }
@@ -196,10 +211,16 @@ export function seedanceGraph(plan, staged, info, name) {
 // paths: the CLI uploads them. Higgsfield's Seedance has no seed, and no Draft or Flash tier here: its takes are 720p
 // or 1080p finals. Higgsfield's API doesn't list Seedance 2.5 (2026-11-29), so there is no API-key route for it.
 export const SEEDANCE_HF = 'seedance_2_5'
-export const SEEDANCE_HF_TIERS = ['720p', '1080p']
+export const SEEDANCE_HF_26 = 'seedance_2_6'
+export const SEEDANCE_HF_TIERS = ['720p', '1080p', 's26_720', 's26_1080', 's26_4k']
+// Higgsfield's job type for a plan: seedance_2_6 for the 2.6 qualities
+export const seedanceHfModel = (plan) => (isSeedance26(plan?.request?.tier) ? SEEDANCE_HF_26 : SEEDANCE_HF)
+// Higgsfield's CLI answers "No model with job_type ..." for a model its catalog doesn't have yet: said plainly
+export const hfNotYet = (err, tier) =>
+  /no model with job_type/i.test(String(err?.message || err)) ? Object.assign(new Error(`${seedanceLabel(tier)} isn’t on Higgsfield’s CLI yet (IV Studio reaches your plan through it), though it may be on their website. Use your fal.ai key for it, or Seedance 2.5 on your plan, until it is.`), { code: 'hf_not_yet' }) : err
 export function seedanceCliParams(plan) {
   const { request: r, refs, resolved, node } = plan
-  const a = ['--prompt', r.prompt, '--duration', String(resolved.seconds), '--resolution', SEEDANCE_TIERS[r.tier].resolution, '--generate-audio', r.audio !== false ? 'true' : 'false']
+  const a = ['--prompt', providerTags(r.prompt, 'at-space'), '--duration', String(resolved.seconds), '--resolution', SEEDANCE_TIERS[r.tier].resolution, '--generate-audio', r.audio !== false ? 'true' : 'false']
   if (node.cls === NODES.frames) {
     a.push('--mode', 't2v', '--aspect-ratio', 'auto', '--start-image', refs.pictures[0])
     if (refs.pictures[1]) a.push('--end-image', refs.pictures[1])

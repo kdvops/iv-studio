@@ -124,11 +124,11 @@ await ok('a music video’s cover: saved, checked, listed, and it doesn’t move
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-await ok('the window: Start new and Continue rows that scroll with arrows, wheel and keys, and the cover picker', () => {
+await ok('the window: Start something cards, one list of projects, rows that scroll with arrows, wheel and keys, and the cover picker', () => {
   const ui = read('../src/renderer/src/components/Projects.jsx')
-  assert.match(ui, /<StartRails/)
-  assert.match(ui, /<Rail label="Start new">/)
-  assert.match(ui, /<Rail label="Continue">/)
+  assert.match(ui, /title="Start something"/)
+  assert.match(ui, /title="Your projects"/)
+  assert.doesNotMatch(ui, /<StartRails|<Rail /, 'no second copy of the newest projects')
   for (const k of ['film', 'ad', 'mv', 'site']) assert.match(ui, new RegExp(`\\{ id: '${k}', name:`))
   // the rows themselves are shared with Shots and Edit (PosterRails.jsx)
   const rails = read('../src/renderer/src/components/PosterRails.jsx')
@@ -137,12 +137,12 @@ await ok('the window: Start new and Continue rows that scroll with arrows, wheel
   assert.match(rails, /className="proj-poster-cover-btn mono"/)
   assert.match(rails, /window\.ivstudio\.files\.pick\('picture'\)/)
   assert.match(ui, /P\(\)\.setCover\(covering\.id, file\)/)
-  assert.match(ui, /onCover=\{\(\) => setCovering\(p\)\}/)
+  assert.match(ui, /label: 'Change the cover', onClick: \(\) => setCovering\(p\)/)
   assert.match(read('../src/preload/index.js'), /coverChoices: call\('productions:coverChoices'\),\s*setCover: call\('productions:setCover'\)/)
   const css = read('../src/renderer/src/studio.css')
   assert.match(css, /\.proj-rail-arrow \{[\s\S]*?width: 46px;[\s\S]*?height: 46px;/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.proj-poster,/)
-  const block = ui.slice(ui.indexOf('// "New game / load game"'), ui.indexOf('export function ProjectsList'))
+  const block = ui.slice(ui.indexOf('// Start something: each kind'), ui.indexOf('export function ProjectsList'))
   assert.doesNotMatch(block, /—/, 'no em dashes')
 })
 

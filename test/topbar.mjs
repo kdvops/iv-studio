@@ -52,7 +52,7 @@ ok('the cloud meter leaves out the money when asked', () => {
 
 ok('Settings has the Top bar card, and the main process cleans what it saves', () => {
   const settings = src('../src/renderer/src/components/Settings.jsx')
-  assert.match(settings, /\['topbar', 'Top bar'\]/)
+  assert.match(settings, /\['topbar', 'Top bar'[,\]]/)
   assert.match(settings, /<TopBarCard n=\{n\('topbar'\)\}/)
   // one short row and a pop-up, not a switch per item down the page (Matthew, 2026-11-23)
   assert.match(settings, /Customize top bar/)

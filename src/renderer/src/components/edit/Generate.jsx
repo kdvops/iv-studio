@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FirstRenders } from '../Speed'
 import { media } from '../../media'
 import { fileUrl } from './model'
+import MicButton from '../MicButton'
 
 // New footage from inside the edit: the right-click menu, the dialog for each kind, and picking a bridge's
 // previews. The work itself happens in the main process (src/service/editgen.js); placeholders on the timeline
@@ -230,6 +231,7 @@ export function GenDialog({ edit, spec, characters, notify, onStart, onClose }) 
           </button>
         </div>
         <textarea className="prompt" rows={6} value={prompt} placeholder="The H3 prompt. Write {char} where the character goes." onChange={(e) => setPrompt(e.target.value)} />
+        <MicButton />
 
         {(kind === 'bridge' || kind === 'fill') && <FirstRenders compact label="Previews" />}
         <div className="gen-foot">

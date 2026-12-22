@@ -10,6 +10,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { bundledPacks } from './runpod.js'
+import { checkLocalOnly } from './localonly.js'
 
 const WIN = process.platform === 'win32'
 // uv's own release builds, checked against the SHA-256 uv publishes next to each. The Linux and Mac ones unpack
@@ -261,6 +262,8 @@ export class Cloud {
   }
 
   async modal(args, { env = {}, quiet = false, secret = false, onSpawn, onText, onLine, quick = false } = {}) {
+    // Local only in Incognito (localonly.js): Modal's CLI sends work to Modal's computers
+    checkLocalOnly('Modal')
     if (!quick) await this.ensureCurrent()
     return this.exec(this.modalExe, args, { cwd: this.deployDir, env: { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', ...env }, quiet, secret, onSpawn, onText, onLine })
   }

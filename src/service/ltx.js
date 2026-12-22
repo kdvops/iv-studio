@@ -4,6 +4,7 @@
 // upscaler x2 and a short refining pass. A take is the half-size pass (fast); finishing a take runs the same pass
 // with the same seed (so it is the same take) and then the upscale stage, to full size with its own sound.
 import { photoRatio } from './plan.js'
+import { noDashes, missingWords, quotedWords, requote } from './seedlint.js'
 // LTX 2.5 makes a shot from words, or from a first frame (and a last frame). It has no character LoRAs or
 // reference pictures here: a person stays the same through their first frame.
 
@@ -150,15 +151,23 @@ export function ltxTakes(outputs = {}, previews = 1) {
   return out
 }
 
-// How the writer is told to write for LTX 2.5 (Lightricks' prompting guide, in IV Studio's words): one flowing
-// present-tense paragraph, in the order things happen, with the shot, the look and the sound, spoken words quoted.
-export const LTX_WRITER_RULES = `Write one prompt for LTX 2.5, a video model with sound. Rules:
-- One flowing paragraph in the present tense, 4 to 8 sentences, in the order things happen. No headings, lists, tags or section names.
-- Start with the shot and the subject (who or what, where, the light). Then the action, step by step, with the camera's own movement. Then the sound: the room, the effects, and any music.
-- Describe people by what we see (age, hair, clothes, build), never by a name the model can't know. Keep the style the idea asks for (cartoon, 3D animation, anime, live action).
-- Spoken words go in double quotes after who says them and how ("she says quietly, \\"..."). Only the words the idea gives.
-- Nothing the camera can't see: no feelings without a visible sign, no backstory.
-- When a first frame is given, the shot starts exactly on it: describe what moves from there.`
+// How the writer is told to write for LTX 2.5, from Lightricks' own LTX-2.5 prompting guide and prompt guide post
+// (docs.ltx.io, ltx.io/blog/ltx-2-5-prompt-guide), its sound post, and the LTX 2.5 prompt enhancer's own instructions
+// (github.com/Lightricks/LTX-2 gemma4_t2v / gemma4_i2v system prompts), read 2026-12-08: one flowing present-tense
+// paragraph in the order things happen, one shot size and the camera always stated, each sound where it happens,
+// spoken words quoted as given, and a first frame matched briefly and then left alone.
+export const LTX_WRITER_RULES = `Write one prompt for LTX 2.5, a video model that makes the picture and the sound together. Rules:
+- One flowing paragraph in English, present tense, in the order things happen. No headings, lists, tags, labels like "Audio:", timestamps or shot numbers. Usually 4 to 8 sentences; a scene with talking can run longer if every sentence adds something seen or heard.
+- One continuous shot with no cuts, unless the idea asks for cuts. If it does, use 2 to 4 shots, name each cut in words ("a hard cut to a close-up of..."), say again who is in frame by how they look, and say whether the sound carries across the cut. Never cut away from a given first frame.
+- Begin with the look, not "The scene opens" or "We see": the style first if the idea names one (cartoon, 3D animation, anime, live action), one shot size (wide, medium, close-up...), the angle, the subject, the place and the light. Keep one light logic and only a few characters.
+- Say what the camera does relative to the subject and what we see after it moves, or say that the camera stays still.
+- Give each sentence a verb that does something. Keep the motion simple and believable. Write pauses in as beats ("she pauses", "a beat of silence"), and fit the action and the words to the length given.
+- Describe people by what we see: apparent age, gender, skin tone, hair, build, clothes. Never use a name the model can't know, never guess ethnicity or culture, and describe two people the same way every time. Show feelings only as visible signs (brows, mouth, shoulders). No backstory, smells, tastes or touch.
+- Put each sound where it happens, not at the end. Name its source in the frame ("a mug clinks on the marble counter"), the room (a small tiled kitchen, an open street), music by its instruments and loudness rather than mood words, and which sound sits on top ("her voice clear over light rain"). If the idea wants no music, say "no music".
+- Spoken words go in double quotes, exactly as given and in the language they are spoken in, after who says them and how (voice, volume, and the accent or language if it matters). Only the words the idea gives.
+- No written words, signs or logos unless the idea needs them; if it does, keep them short.
+- When a first frame is given, the first sentence matches it exactly and briefly (the same people, clothes, place, light and framing), then describe only what moves and what we hear, in one continuous shot. When a last frame is also given, end with the shot arriving on it.
+- Use commas and full stops, not dashes.`
 
 // The person's writer turns an idea into an LTX prompt. writer: { engine, model } (Settings → Prompt writer);
 // frames: the first (and last) frame files, shown to a writer that sees pictures so it describes what's there.
@@ -171,11 +180,41 @@ export async function writeLtx({ writer, idea, mode = 'text', seconds = 5, frame
   const user = [
     `The idea: ${String(idea).trim()}`,
     `Length: about ${Math.round(seconds)} seconds.`,
-    mode === 'frames' ? `The shot starts exactly on the first frame${frames.length > 1 ? ' and ends exactly on the last frame' : ''} (attached${writer?.engine === 'claude' ? ' as image files in your working folder: open them with the Read tool' : ''}). Describe what you see in it, then what moves.` : '',
+    mode === 'frames' ? `The shot starts exactly on the first frame${frames.length > 1 ? ' and ends exactly on the last frame' : ''} (attached${writer?.engine === 'claude' ? ' as image files in your working folder: open them with the Read tool' : ''}). Open with one short sentence that matches it exactly, then describe only what moves and what we hear.` : '',
     'Answer as JSON: { "prompt": "..." }.'
   ].filter(Boolean).join('\n')
-  const out = await askWriter(writer, { system: LTX_WRITER_RULES, user, schema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, cpu, temperature: 0.6, images })
-  const prompt = String(out?.prompt || '').trim()
+  const ask = async (extra = '') => {
+    const out = await askWriter(writer, { system: LTX_WRITER_RULES, user: user + extra, schema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, cpu, temperature: 0.6, images })
+    return requote(noDashes(String(out?.prompt || '').trim()), idea)
+  }
+  let prompt = await ask()
   if (!prompt) throw new Error('The writer gave no prompt back. Try again.')
+  // one more try when the writer dropped the spoken words or used a name LTX can't know (a small local writer did
+  // both, 2026-12-08); the second answer is kept only when it has fewer of these slips
+  const problems = ltxProblems(prompt, idea)
+  if (problems.length) {
+    try {
+      const again = await ask(`\n\nYour previous prompt:\n${prompt}\n\nFix these and answer again:\n${problems.map((p) => `- ${p}`).join('\n')}`)
+      if (again && ltxProblems(again, idea).length < problems.length) prompt = again
+    } catch {}
+  }
   return prompt
+}
+
+// What an LTX prompt got wrong that the rules forbid: spoken words not kept in double quotes, a name the idea gives
+// a person (LTX can't know who that is), or lines, headings and timestamps instead of one paragraph.
+const NOT_NAMES = new Set('A An The She He They It I We You Her His Their Its This That These Those Then When As At In On Of To For With From By And But Or So If One Two Three Slowly Suddenly Close Wide Medium Live Cinematic Cartoon Anime English Spanish French German Italian Japanese Chinese Korean Portuguese Monday Tuesday Wednesday Thursday Friday Saturday Sunday'.split(' '))
+export function ltxProblems(prompt, idea) {
+  const out = []
+  const p = String(prompt || '')
+  const lost = missingWords(p, idea)
+  const quoted = quotedWords(idea).filter((w) => !lost.includes(w))
+  const unquoted = quoted.filter((w) => !new RegExp(`["“][^"“”]*${w.replace(/[.!?,;:]+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(p))
+  if (lost.length || unquoted.length) out.push(`Keep the spoken words exactly as given, in double quotes: ${[...lost, ...unquoted].map((w) => `"${w}"`).join(', ')}.`)
+  const outside = String(idea || '').replace(/["“][^"“”]*["”]/g, ' ')
+  const names = [...new Set([...outside.matchAll(/\b([A-Z][a-z]{2,})\b/g)].map((m) => m[1]).filter((w) => !NOT_NAMES.has(w)))]
+  const used = names.filter((n) => new RegExp(`\\b${n}\\b`).test(p.replace(/["“][^"“”]*["”]/g, ' ')))
+  if (used.length) out.push(`${used.map((n) => `"${n}"`).join(', ')} may be a person's name, which LTX can't know. If it is a person, describe them by how they look (apparent age, hair, clothes) instead; keep place names.`)
+  if (/\n\s*\S/.test(p.trim()) || /\b(Audio|Sound|Music|Camera|Scene)\s*:|\[Shot|\b\d{1,2}:\d{2}\b/.test(p)) out.push('Write one flowing paragraph: no line breaks, labels, shot numbers or timestamps.')
+  return out
 }

@@ -1,5 +1,7 @@
 // The node pack installer (src/service/nodepacks.js) without the network: which packs a ComfyUI needs, its
 // Python, the requirements it may install, copying IV Studio's own pack, and leaving existing folders alone.
+// GitHub #130: a pack it installs is one ComfyUI-Manager accepts (a .tracking file for a Comfy Registry pack, a git
+// checkout of the pinned commit for a GitHub pack), tried on a local git repo and a local stand-in registry.
 //   node test/nodepacks.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -7,7 +9,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { findPython, installPacks, missingPacks, packsNeedingRuntime, packsOutdated, requirementsFor, runtimeReady } from '../src/service/nodepacks.js'
+import http from 'node:http'
+import { adoptGit, findPython, installPacks, missingPacks, packsNeedingRuntime, packsOutdated, packsUntracked, requirementsFor, runtimeReady, untracked, writeTracking } from '../src/service/nodepacks.js'
+import { ivPacksText } from '../src/service/appupdate.js'
 import { explainRenderError } from '../src/service/studio.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -131,6 +135,135 @@ try {
     assert.equal(fs.readFileSync(path.join(dir, 'VERSION'), 'utf8').trim(), String(own.version))
     assert.match(fs.readFileSync(path.join(dir, '__init__.py'), 'utf8'), /SEE_THROUGH/)
     assert.deepEqual(packsOutdated(manifest, customNodes), [])
+  })
+
+  // ---------- GitHub #130: ComfyUI-Manager calls a folder without .git or .tracking an invalid installation ----------
+  await ok('a Comfy Registry pack gets the .tracking file Manager writes, its files one per line', () => {
+    const dir = path.join(tmp, 'tracked')
+    fs.mkdirSync(path.join(dir, 'nodes'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '__init__.py'), '')
+    fs.writeFileSync(path.join(dir, 'pyproject.toml'), '[project]\nname = "x"\nversion = "1.0.0"\n')
+    fs.writeFileSync(path.join(dir, 'nodes', 'a.py'), '')
+    assert.equal(writeTracking(dir), 3)
+    assert.equal(fs.readFileSync(path.join(dir, '.tracking'), 'utf8'), '__init__.py\nnodes/a.py\npyproject.toml')
+    assert.equal(writeTracking(dir), 3, 'the file never lists itself')
+  })
+
+  const gitOk = spawnSync('git', ['--version']).status === 0
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  await ok('a GitHub pack becomes a git checkout of its pinned commit, files untouched, following origin', async () => {
+    if (!gitOk) return console.log('      (no git here: skipped)')
+    // the pack's "GitHub": a pinned commit, and a newer one on main after it
+    const origin = path.join(tmp, 'origin-repo')
+    fs.mkdirSync(origin)
+    git(origin, 'init', '-q', '-b', 'main')
+    fs.writeFileSync(path.join(origin, '__init__.py'), 'NODE_CLASS_MAPPINGS = {}\n')
+    fs.mkdirSync(path.join(origin, 'nodes'))
+    fs.writeFileSync(path.join(origin, 'nodes', 'loop.py'), 'x = 1\n')
+    git(origin, 'add', '-A')
+    git(origin, 'commit', '-q', '-m', 'pinned')
+    const pinned = git(origin, 'rev-parse', 'HEAD')
+    fs.writeFileSync(path.join(origin, 'nodes', 'loop.py'), 'x = 2\n')
+    git(origin, 'commit', '-q', '-am', 'newer')
+    // the pack as IV Studio unpacks it from the pinned commit's zip
+    const dir = path.join(tmp, 'custom_nodes_git', 'ComfyUI-Loop')
+    fs.mkdirSync(path.join(dir, 'nodes'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '__init__.py'), 'NODE_CLASS_MAPPINGS = {}\n')
+    fs.writeFileSync(path.join(dir, 'nodes', 'loop.py'), 'x = 1\n')
+    const branch = await adoptGit(dir, { git: origin, commit: pinned })
+    assert.equal(branch, 'main')
+    assert.equal(git(dir, 'rev-parse', 'HEAD'), pinned, 'at the pinned commit, not the newer one')
+    assert.equal(git(dir, 'symbolic-ref', '--short', 'HEAD'), 'main', 'on its default branch, as a clone is')
+    assert.equal(git(dir, 'rev-parse', '--abbrev-ref', 'main@{upstream}'), 'origin/main', 'following origin, so Manager can update it')
+    assert.equal(git(dir, 'remote', 'get-url', 'origin'), origin, 'origin is its address (Manager matches the pack by it)')
+    assert.equal(git(dir, 'status', '--porcelain'), '', 'the unpacked files are exactly the commit')
+    assert.equal(fs.readFileSync(path.join(dir, 'nodes', 'loop.py'), 'utf8'), 'x = 1\n', 'and were not changed')
+    // a commit that isn't there throws (installPacks then takes the .git away and says so)
+    const bad = path.join(tmp, 'custom_nodes_git', 'ComfyUI-Bad')
+    fs.mkdirSync(bad)
+    await assert.rejects(adoptGit(bad, { git: origin, commit: '0'.repeat(40) }))
+    await assert.rejects(adoptGit(bad, { git: origin, commit: pinned }, { git: 'no-such-git-here' }), 'no git: throws')
+  })
+
+  await ok('installPacks gives a downloaded Comfy Registry pack its .tracking file', async () => {
+    const src = path.join(tmp, 'registry-src')
+    fs.mkdirSync(src)
+    fs.writeFileSync(path.join(src, '__init__.py'), 'NODE_CLASS_MAPPINGS = {}\n')
+    fs.writeFileSync(path.join(src, 'pyproject.toml'), '[project]\nname = "comfyui-loop"\nversion = "1.2.3"\n')
+    const archive = path.join(tmp, 'node.tar.gz')
+    const tarBin = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+    assert.equal(spawnSync(tarBin, ['-czf', archive, '-C', src, '__init__.py', 'pyproject.toml']).status, 0)
+    const server = http.createServer((req, res) => res.end(fs.readFileSync(archive)))
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    try {
+      const customNodes = path.join(tmp, 'custom_nodes_registry')
+      fs.mkdirSync(customNodes)
+      const pack = { dir: 'comfyui-loop', label: 'Loop', registry: `http://127.0.0.1:${server.address().port}/loop/1.2.3/node.tar.gz`, classes: ['Loop'] }
+      const [r] = await installPacks([pack], { customNodes, python: null, resourcesDir: path.join(ROOT, 'resources') })
+      assert.equal(r.status, 'installed', r.detail)
+      assert.equal(r.manager, undefined, 'nothing to warn about')
+      assert.equal(fs.readFileSync(path.join(customNodes, 'comfyui-loop', '.tracking'), 'utf8'), '__init__.py\npyproject.toml')
+    } finally {
+      server.close()
+    }
+  })
+
+  await ok('packs IV Studio installed before 1.2.8 are found and repaired in place, files unchanged (#130)', async () => {
+    const customNodes = path.join(tmp, 'custom_nodes_old')
+    // a Registry pack and a GitHub pack unpacked from zips, a pack Manager installed (.tracking), a git clone, a link
+    const make = (dir, files) => {
+      fs.mkdirSync(path.join(customNodes, dir), { recursive: true })
+      for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(customNodes, dir, f), t)
+    }
+    make('comfyui-minimaxh3-contex-loop', { '__init__.py': 'A = 1\n', 'pyproject.toml': '[project]\nname = "comfyui-minimaxh3-contex-loop"\nversion = "0.7.3"\n' })
+    make('ComfyUI-Old-Git', { '__init__.py': 'x = 1\n' })
+    make('ComfyUI-Tracked', { '__init__.py': '', '.tracking': '__init__.py' })
+    make('ComfyUI-Cloned', { '__init__.py': '' })
+    fs.mkdirSync(path.join(customNodes, 'ComfyUI-Cloned', '.git'))
+    make('IV-Own', { '__init__.py': '' })
+    assert.equal(untracked(path.join(customNodes, 'comfyui-minimaxh3-contex-loop')), true)
+    assert.equal(untracked(path.join(customNodes, 'ComfyUI-Tracked')), false, 'Manager’s own install is fine')
+    assert.equal(untracked(path.join(customNodes, 'ComfyUI-Cloned')), false, 'a git clone is fine')
+    assert.equal(untracked(path.join(customNodes, 'Not-There')), false)
+    // the GitHub pack's pinned commit, in a local repo standing in for GitHub
+    const origin = path.join(tmp, 'origin-old')
+    fs.mkdirSync(origin)
+    const git = (cwd, ...a) => spawnSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'core.autocrlf=false', ...a], { encoding: 'utf8' }).stdout.trim()
+    git(origin, 'init', '-q', '-b', 'main')
+    fs.writeFileSync(path.join(origin, '__init__.py'), 'x = 1\n')
+    git(origin, 'add', '-A')
+    git(origin, 'commit', '-q', '-m', 'pinned')
+    const pinned = git(origin, 'rev-parse', 'HEAD')
+    const manifest = {
+      node_packs: [
+        { dir: 'comfyui-minimaxh3-contex-loop', label: 'Context Loop', registry: 'https://cdn.comfy.org/x/0.7.3/node.zip', classes: ['L'] },
+        { dir: 'ComfyUI-Old-Git', label: 'Old Git', git: origin, commit: pinned, classes: ['G'] },
+        { dir: 'ComfyUI-Tracked', label: 'Tracked', registry: 'https://cdn.comfy.org/y/1/node.zip', classes: ['T'] },
+        { dir: 'ComfyUI-Cloned', label: 'Cloned', git: origin, commit: pinned, classes: ['C'] },
+        { dir: 'IV-Own', label: 'IV Studio', bundled: 'comfy_nodes/iv', version: 3, classes: ['I'] }
+      ]
+    }
+    assert.deepEqual(packsUntracked(manifest, customNodes, { git: true }).map((p) => p.label), ['Context Loop', 'Old Git'], 'only the two unpacked ones; never IV Studio’s own')
+    assert.deepEqual(packsUntracked(manifest, customNodes, { git: false }).map((p) => p.label), ['Context Loop'], 'without git a GitHub pack can’t be repaired, so it isn’t offered')
+    const before = fs.readFileSync(path.join(customNodes, 'comfyui-minimaxh3-contex-loop', '__init__.py'), 'utf8')
+    const offered = packsUntracked(manifest, customNodes, { git: true })
+    const untouched = await installPacks(offered, { customNodes, python: null, resourcesDir: path.join(ROOT, 'resources') })
+    assert.deepEqual(untouched.map((r) => r.status), ['skipped', 'skipped'], 'only the folders Setup offers to repair are changed')
+    assert.equal(untracked(path.join(customNodes, 'comfyui-minimaxh3-contex-loop')), true)
+    const results = await installPacks(offered, { customNodes, python: null, resourcesDir: path.join(ROOT, 'resources'), repair: offered.map((p) => p.dir) })
+    assert.deepEqual(results.map((r) => r.status), ['repaired', 'repaired'], JSON.stringify(results))
+    assert.equal(fs.readFileSync(path.join(customNodes, 'comfyui-minimaxh3-contex-loop', '.tracking'), 'utf8'), '__init__.py\npyproject.toml', 'Manager’s record, as its own install writes it')
+    assert.equal(fs.readFileSync(path.join(customNodes, 'comfyui-minimaxh3-contex-loop', '__init__.py'), 'utf8'), before, 'its files unchanged')
+    assert.equal(git(path.join(customNodes, 'ComfyUI-Old-Git'), 'rev-parse', 'HEAD'), pinned, 'the GitHub pack is now a checkout of its pinned commit')
+    assert.equal(git(path.join(customNodes, 'ComfyUI-Old-Git'), 'status', '--porcelain'), '', 'with its files exactly as they were')
+    assert.deepEqual(packsUntracked(manifest, customNodes, { git: true }), [], 'nothing left to repair, so it isn’t offered again')
+    // the update pop-up's sentence for them
+    assert.equal(ivPacksText([{ why: 'untracked' }]), 'IV Studio fixes 1 node pack ComfyUI-Manager lists as invalid.')
+    assert.equal(ivPacksText([{ why: 'missing' }, { why: 'untracked' }, { why: 'untracked' }]), 'IV Studio adds 1 node pack it needs and fixes 2 node packs ComfyUI-Manager lists as invalid.')
   })
 
   await ok('the VE_CLI.exe render error says what to press', () => {

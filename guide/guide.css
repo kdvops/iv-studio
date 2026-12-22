@@ -1,0 +1,113 @@
+/* The IV Studio Guide: IV Studio's own look (styles.css) on fixed A4 pages. paginate.js makes the pages. */
+@font-face { font-family: 'Barlow Condensed'; font-weight: 700; src: url('../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 800; src: url('../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-800-normal.woff2') format('woff2'); }
+@font-face { font-family: 'DM Sans'; font-weight: 400; src: url('../node_modules/@fontsource/dm-sans/files/dm-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'DM Sans'; font-weight: 600; src: url('../node_modules/@fontsource/dm-sans/files/dm-sans-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400; src: url('../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2') format('woff2'); }
+
+:root {
+  --ink: #100c0e;
+  --ink-2: #19131a;
+  --ink-3: #241b22;
+  --paper: #f1ede5;
+  --paper-dim: rgba(241, 237, 229, 0.78);
+  --red: #f44859;
+  --red-hi: #f47b8a;
+  --cream: #f4ecdc;
+  --line: rgba(241, 237, 229, 0.14);
+  --display: 'Barlow Condensed', Impact, sans-serif;
+  --body: 'DM Sans', 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', Consolas, monospace;
+}
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #444; }
+body { font: 400 9.6pt/1.5 var(--body); color: var(--paper); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+/* pages */
+.page { position: relative; width: 210mm; height: 297mm; overflow: hidden; background: var(--ink); break-after: page; page-break-after: always; }
+.page-body { position: absolute; top: 17mm; left: 19mm; right: 19mm; bottom: 21mm; overflow: hidden; }
+.page.has-opener .page-body { top: 86mm; }
+.page-foot { position: absolute; left: 19mm; right: 19mm; bottom: 9mm; display: flex; justify-content: space-between; gap: 6mm; font: 400 6.6pt/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: rgba(241, 237, 229, 0.5); border-top: 1px solid var(--line); padding-top: 3mm; }
+.page-foot .foot-n { color: var(--red); }
+.page-foot .foot-ch { flex: 1; text-align: center; }
+
+/* chapter opener: the page's own banner art from the app, full bleed */
+.opener { position: absolute; top: 0; left: 0; right: 0; height: 78mm; background-size: cover; background-position: center 40%; }
+.opener::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(16, 12, 14, 0.35) 0%, rgba(16, 12, 14, 0.7) 60%, var(--ink) 100%); }
+.opener > div { position: absolute; z-index: 1; left: 19mm; right: 19mm; bottom: 5mm; }
+.opener .ch-num { font: 400 7.5pt/1 var(--mono); letter-spacing: 0.24em; text-transform: uppercase; color: var(--red-hi); }
+.opener h2 { margin: 2mm 0 1mm; font: 800 44pt/0.9 var(--display); text-transform: uppercase; color: var(--cream); letter-spacing: 0.01em; }
+.opener .ch-kicker { font: 400 7.5pt/1.3 var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--paper); }
+
+/* text */
+p { margin: 0 0 2.6mm; }
+.lede { font-size: 11pt; line-height: 1.5; color: var(--paper); margin-bottom: 4mm; }
+h3 { margin: 4mm 0 2.4mm; padding-left: 3mm; border-left: 2px solid var(--red); font: 700 14pt/1.05 var(--display); text-transform: uppercase; letter-spacing: 0.02em; color: var(--cream); }
+h4 { margin: 3mm 0 1.5mm; font: 400 7.2pt/1.2 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--red-hi); }
+b, strong { font-weight: 600; color: #fff; }
+.ui { font-weight: 600; color: #fff; }
+.key { display: inline-block; padding: 0.2mm 1.4mm; border: 1px solid rgba(241, 237, 229, 0.35); border-radius: 1mm; font: 400 7.6pt/1.4 var(--mono); color: var(--paper); background: var(--ink-3); }
+a { color: var(--red-hi); text-decoration: none; }
+.dim { color: var(--paper-dim); }
+.small { font-size: 8.4pt; }
+
+/* screenshots with numbered markers */
+figure.shot { margin: 1mm 0 3mm; }
+figure.shot .frame { position: relative; border: 1px solid rgba(241, 237, 229, 0.18); border-radius: 1.6mm; overflow: hidden; line-height: 0; }
+figure.shot img { width: 100%; display: block; }
+figure.shot.half { width: 74%; }
+figure.shot figcaption { margin-top: 1.6mm; font: 400 6.8pt/1.4 var(--mono); letter-spacing: 0.06em; color: rgba(241, 237, 229, 0.55); }
+.marker { position: absolute; transform: translate(-50%, -50%); width: 5.4mm; height: 5.4mm; border-radius: 50%; background: var(--red); color: #fff; font: 700 8.6pt/5.4mm var(--display); text-align: center; box-shadow: 0 0 0 0.7mm rgba(16, 12, 14, 0.9), 0 1px 6px rgba(0, 0, 0, 0.6); z-index: 2; }
+
+/* numbered steps that match the markers */
+ol.steps { list-style: none; counter-reset: s; margin: 0 0 3mm; padding: 0; }
+ol.steps > li { counter-increment: s; position: relative; padding: 0 0 1.8mm 8mm; }
+ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0.2mm; width: 5mm; height: 5mm; border-radius: 50%; background: var(--red); color: #fff; font: 700 8pt/5mm var(--display); text-align: center; }
+ol.steps > li.nomark::before { background: transparent; border: 1px solid var(--red); color: var(--red-hi); line-height: calc(5mm - 2px); }
+ol.plain { margin: 0 0 3mm; padding-left: 5.5mm; }
+ol.plain > li { padding: 0 0 1.4mm 1mm; }
+ol.plain > li::marker { font: 700 9pt var(--display); color: var(--red-hi); }
+ul { margin: 0 0 3mm; padding-left: 4.5mm; }
+ul > li { padding: 0 0 1.1mm 0.5mm; }
+ul > li::marker { color: var(--red); }
+
+/* notes */
+.note { margin: 1mm 0 3.4mm; padding: 2.6mm 3.4mm; border-left: 2px solid var(--red); background: rgba(244, 72, 89, 0.08); border-radius: 0 1.4mm 1.4mm 0; font-size: 8.8pt; }
+.note > .label { display: block; margin-bottom: 1mm; font: 400 6.8pt/1 var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--red-hi); }
+.note.paid { border-left-color: #f1c40f; background: rgba(241, 196, 15, 0.08); }
+.note.paid > .label { color: #f6d55c; }
+.note p:last-child { margin-bottom: 0; }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; margin: 1mm 0 3.5mm; font-size: 8.6pt; }
+th { text-align: left; font: 400 6.8pt/1.2 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--red-hi); padding: 1.6mm 2mm; border-bottom: 1px solid rgba(244, 72, 89, 0.5); }
+td { padding: 1.7mm 2mm; border-bottom: 1px solid var(--line); vertical-align: top; }
+td:first-child { color: #fff; font-weight: 600; }
+table.keys td:first-child { white-space: nowrap; width: 30%; }
+
+/* two columns */
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+.cols > div > :first-child { margin-top: 0; }
+
+/* cover */
+.page.cover { background: var(--ink); }
+.page.cover .page-body { inset: 0; }
+.cover-art { position: absolute; top: 0; left: 0; right: 0; height: 196mm; background: url('art/cover.jpg') center 30% / cover; }
+.cover-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(16, 12, 14, 0.15) 0%, rgba(16, 12, 14, 0.25) 45%, rgba(16, 12, 14, 0.92) 72%, var(--ink) 100%); }
+.cover-text { position: absolute; left: 19mm; right: 19mm; bottom: 26mm; z-index: 1; }
+.cover-text .brand { display: flex; align-items: center; gap: 3mm; font: 400 8pt/1 var(--mono); letter-spacing: 0.3em; text-transform: uppercase; color: var(--paper); }
+.cover-text .brand img { width: 13mm; }
+.cover-text h1 { margin: 5mm 0 3mm; font: 800 78pt/0.84 var(--display); text-transform: uppercase; color: var(--cream); letter-spacing: 0.005em; }
+.cover-text h1 span { color: var(--red); }
+.cover-text .sub { font: 600 13pt/1.3 var(--body); color: var(--paper); margin-bottom: 9mm; }
+.cover-text .edition { font: 400 7.6pt/1.6 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: rgba(241, 237, 229, 0.7); border-top: 1px solid var(--line); padding-top: 3.5mm; }
+
+/* contents */
+.toc-title { font: 800 40pt/0.9 var(--display); text-transform: uppercase; color: var(--cream); margin: 0 0 6mm; }
+.toc-list { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(11, auto); grid-auto-flow: column; column-gap: 8mm; }
+.toc-list a { display: grid; grid-template-columns: 9mm 1fr 8mm; align-items: baseline; padding: 2.1mm 0; border-bottom: 1px solid var(--line); color: var(--paper); }
+.toc-list .toc-num { font: 400 7pt/1 var(--mono); color: var(--red-hi); letter-spacing: 0.1em; }
+.toc-list .toc-name { font: 700 12.5pt/1.05 var(--display); text-transform: uppercase; color: var(--cream); }
+.toc-list .toc-about { display: block; font: 400 7.6pt/1.35 var(--body); text-transform: none; color: var(--paper-dim); margin-top: 0.6mm; }
+.toc-list .toc-n { font: 700 12pt/1 var(--display); color: var(--red); text-align: right; }

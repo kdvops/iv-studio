@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { WRITER_CHOICES, writerMissing } from '../writers'
 import StartComfy, { RestartComfy } from './StartComfy'
 import { UpdateSettings } from './Update'
 import ComfyUpdates from './ComfyUpdates'
@@ -8,12 +9,14 @@ import AccentPicker from './AccentPicker'
 import Stage from './Stage'
 import { ask } from './Confirm'
 import { setUnblurred } from './Loras'
-import { SetCard, SetField, SetSwitch, Pill, SetPath, SetCode } from './SettingsKit'
+import { SetCard, SetField, SetSwitch, Pill, SetPath, SetCode, SetRows } from './SettingsKit'
+import { Group } from './PageKit'
 import { startTour } from '../tours'
 import { ProvidersCard } from './Providers'
 import { onTopBar, TOP_BAR } from '../topbar'
 import { READY_FX } from '../renders'
 import Credits from './Credits'
+import ReportProblem from './ReportProblem'
 import { openH3Terms, reportMisuse, useH3Terms } from './H3Terms'
 import { SAFEGUARDS_URL } from '../../../service/terms'
 import { FirstRenders, SpeedCards } from './Speed'
@@ -21,31 +24,44 @@ import { savedEnhancer, savedSpeed } from '../../../service/speed'
 import { PrivacyCard } from './Privacy'
 import NewsletterBox from './NewsletterBox'
 import { AgentRows, useAgentSetup } from './AgentSetup'
+import IncognitoGuardCard from './IncognitoGuardCard'
+import { IncognitoCard } from './IncognitoData'
+import VoiceTypingCard from './VoiceTypingCard'
 
 const WRITER_MODEL = 'huihui_ai/qwen3-vl-abliterated:8b-instruct'
 const GB = (b) => `${(b / 1e9).toFixed(1)} GB`
 const open = (url) => window.ivstudio.links.open(url)
 
-// The page's topics, in order: the index on the left and each card's number come from here.
+// The page's topics in four groups, most used first: the grouped index on the left comes from here. The third item is
+// the words a search finds a topic by, beside its name.
+const GROUPS = [
+  ['you', 'You and your PC', 'Who’s using it, on what, and how it reads.'],
+  ['making', 'Making things', 'Who writes your prompts, where paid models run, and what IV Studio uses.'],
+  ['privacy', 'Privacy', 'What stays on this PC, and the private space.'],
+  ['files', 'Files and updates', 'Where things are kept, and keeping up to date.']
+]
 const SECTIONS = [
-  ['pc', 'Your PC'],
-  ['you', 'You and your agent'],
-  ['words', 'Words'],
-  ['access', 'Accessibility'],
-  ['topbar', 'Top bar'],
-  ['comfy', 'ComfyUI'],
-  ['folders', 'Folders'],
-  ['data', 'Data folder'],
-  ['models', 'Models'],
-  ['writer', 'Prompt writer'],
-  ['providers', 'Providers'],
-  ['civitai', 'Civitai'],
-  ['agents', 'Agents'],
-  ['privacy', 'Privacy'],
-  ['newsletter', 'Newsletter'],
-  ['updates', 'Updates'],
-  ['comfyupdates', 'ComfyUI updates'],
-  ['about', 'About']
+  ['pc', 'Your PC', 'you', 'graphics card gpu memory ram speed upscaler amd free memory hardware'],
+  ['you', 'You and your agent', 'you', 'name agent claude chatgpt codex hermes ollama'],
+  ['words', 'Words', 'you', 'plain simple words language'],
+  ['access', 'Accessibility', 'you', 'text size colour color accent contrast motion interface'],
+  ['voicetyping', 'Voice typing', 'you', 'mic microphone speech talk dictation keys'],
+  ['topbar', 'Top bar', 'you', 'title bar chat gpu ram meter cloud cost'],
+  ['writer', 'Prompt writer', 'making', 'write it for me ollama local claude chatgpt hermes openrouter openai context ir'],
+  ['providers', 'Providers', 'making', 'higgsfield fal comfy account keys paid models'],
+  ['models', 'Models', 'making', 'h3 checkpoint fine-tune workflow'],
+  ['agents', 'Agents', 'making', 'mcp claude codex tools spending'],
+  ['civitai', 'Civitai', 'making', 'loras key download'],
+  ['comfy', 'ComfyUI', 'making', 'address port start localhost'],
+  ['privacy', 'Privacy', 'privacy', 'usage data analytics beta'],
+  ['incogdata', 'Incognito', 'privacy', 'private space local only clean exports shred'],
+  ['incoglock', 'Incognito lock', 'privacy', 'pin windows hello screen share panic key idle'],
+  ['folders', 'Folders', 'files', 'videos output renders save'],
+  ['data', 'Data folder', 'files', 'move drive projects'],
+  ['updates', 'Updates', 'files', 'version new install'],
+  ['comfyupdates', 'ComfyUI updates', 'files', 'manager node packs undo'],
+  ['newsletter', 'Newsletter', 'files', 'email join'],
+  ['about', 'About', 'files', 'credits licences licenses terms report a problem']
 ]
 
 const WORKFLOWS = [
@@ -61,6 +77,89 @@ const short = (n) => n.split(/[\\/]/).pop().replace(/\.safetensors$/, '')
 const kindOf = (n) => (/fl2va/i.test(n) ? 'fl2va' : /ref2va|omniref/i.test(n) ? 'ref2va' : null)
 
 // The welcome wizard's scan, and a way back into it.
+// Settings → Your PC → Latent upscaler (remote.js upscalerPick): LBH's 2D upscaler (Seed Hunter v3.6's pick) or the
+// 3D one every finish used before, and the 2D one's sharpness. The 2D model is a 364 MB download from Setup's list.
+const UPSCALER_2D_ID = 'upscaler2d'
+function UpscalerField({ settings, setSettings, notify }) {
+  const [st, setSt] = useState(null)
+  const [dl, setDl] = useState(null)
+  const refresh = () => window.ivstudio.upscaler.status().then(setSt, () => setSt(null))
+  useEffect(() => {
+    refresh()
+    return window.ivstudio.models.onUpdate((u) => {
+      if (u.id !== UPSCALER_2D_ID) return
+      setDl(u)
+      if (u.status === 'done') refresh()
+    })
+  }, [])
+  const use = settings.latentUpscaler === '3d' ? '3d' : '2d'
+  const sharpness = Math.min(6, Math.max(1, Math.round(Number(settings.upscaleSharpness) || 1)))
+  const save = async (patch) => {
+    try {
+      setSettings(await window.ivstudio.settings.set(patch))
+    } catch (err) {
+      notify(err.message)
+    }
+  }
+  async function download() {
+    try {
+      setDl(await window.ivstudio.upscaler.download())
+    } catch (err) {
+      notify(err.message)
+    }
+  }
+  const going = dl && ['queued', 'downloading', 'verifying'].includes(dl.status)
+  const pct = dl?.total ? Math.round((100 * (dl.received || 0)) / dl.total) : null
+  const status = !st
+    ? 'Checking ComfyUI…'
+    : !st.checked
+      ? 'ComfyUI isn’t answering, so IV Studio can’t tell whether the 2D model is there.'
+      : st.file
+        ? use === '2d'
+          ? `Finishes use the 2D upscaler (${st.file.split(/[\\/]/).pop()}).`
+          : 'The 2D model is here; finishes use the 3D one while 3D is picked.'
+        : !st.node
+          ? 'Your LBH latent upscaler node pack is too old for the 2D upscaler: update it in Settings → Setup. Until then finishes use the 3D one.'
+          : 'The 2D model isn’t downloaded yet, so finishes use the 3D one.'
+  return (
+    <SetField
+      label="Latent upscaler"
+      hint="What enlarges a take to its finish size before the full-size pass, inside the video model's own latent space. The 2D upscaler (LBH, Apache-2.0) is half the size of the 3D one and closer to the real picture at almost every size, and it has a sharpness setting: 1 keeps closest to the take, 6 is the sharpest. Deroping keeps the 3D one for its own step."
+    >
+      <div className="set-upscaler">
+        <div className="segmented set-seg" role="radiogroup" aria-label="Latent upscaler">
+          {[
+            ['2d', '2D'],
+            ['3d', '3D']
+          ].map(([id, label]) => (
+            <button key={id} role="radio" aria-checked={use === id} className={use === id ? 'on' : ''} onClick={() => save({ latentUpscaler: id === '3d' ? '3d' : 'auto' })}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {use === '2d' && (
+          <div className="segmented set-seg set-sharpness" role="radiogroup" aria-label="Sharpness of the 2D upscaler">
+            <span className="small dim">Sharpness</span>
+            {[1, 2, 3, 4, 5, 6].map((k) => (
+              <button key={k} role="radio" aria-checked={sharpness === k} className={sharpness === k ? 'on' : ''} title={k === 1 ? 'Closest to the take' : k === 6 ? 'Sharpest' : undefined} onClick={() => save({ upscaleSharpness: k })}>
+                {k}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="small dim set-upscaler-note" role="status">
+          {going ? `Downloading the 2D model${pct != null ? `: ${pct}%` : '…'}` : dl?.status === 'error' ? `The download stopped: ${dl.error}` : status}
+        </p>
+        {st?.checked && st.node && !st.file && !going && (
+          <button className="btn btn-small" onClick={download}>
+            {dl?.status === 'error' ? 'Try the download again' : 'Download the 2D model (364 MB)'}
+          </button>
+        )}
+      </div>
+    </SetField>
+  )
+}
+
 function PcCard({ n, settings, setSettings, notify }) {
   const hw = settings.hardware
   const speed = savedSpeed(settings)
@@ -86,6 +185,15 @@ function PcCard({ n, settings, setSettings, notify }) {
       notify(err.message)
     }
   }
+  // the AMD crash guard (GitHub #94, amdcrash.js): shown on Windows unless the check found a card that isn't AMD
+  async function pickAmdGuard(on) {
+    try {
+      setSettings(await window.ivstudio.settings.set({ amdCrashGuard: on }))
+    } catch (err) {
+      notify(err.message)
+    }
+  }
+  const amdShown = /Windows/i.test(navigator.userAgent) && (!hw?.gpu || /\b(amd|radeon)\b/i.test(hw.gpu) || settings.amdCrashGuard === false)
   const check = () => window.dispatchEvent(new CustomEvent('iv:welcome'))
   // the enhancer every finish uses when it names none: Create's finals, Film mode, agents (GitHub #77)
   const enhancer = savedEnhancer(settings, /Windows/i.test(navigator.userAgent) ? 'win32' : 'other')
@@ -145,11 +253,22 @@ function PcCard({ n, settings, setSettings, notify }) {
           ))}
         </div>
       </SetField>
+      <UpscalerField settings={settings} setSettings={setSettings} notify={notify} />
       <SetField label="Free memory after a render" hint="When a render is done, and so is anything it started (its finish, SeedVR2), ComfyUI unloads its models and clears what it kept from the run, so your memory and graphics card memory come back. It waits while anything else is queued. Off, ComfyUI keeps them loaded: the next render starts sooner, but the memory stays in use until then. Only for ComfyUI on this PC.">
         <SetSwitch checked={settings.freeAfterRender !== false} onChange={pickFree}>
           {settings.freeAfterRender !== false ? 'On' : 'Off'}
         </SetSwitch>
       </SetField>
+      {amdShown && (
+        <SetField
+          label="AMD crash guard"
+          hint="For AMD graphics cards on Windows. ComfyUI has a known crash there with MiniMax H3, usually on the second render after it starts, while the first render after a start goes through. With this on, ComfyUI frees its memory before each H3 render when nothing else is queued, so every render starts like that first one. IV Studio also sends ComfyUI one H3 render at a time (Film it, Render all in Music video and Keyframes, Rebuild, Sizzle, checkpoint tests), holding the rest until ComfyUI is free, so there is always that moment between them. Renders take a little longer to start. It may not stop every crash; that fix has to come from ComfyUI. Does nothing on NVIDIA cards."
+        >
+          <SetSwitch checked={settings.amdCrashGuard !== false} onChange={pickAmdGuard}>
+            {settings.amdCrashGuard !== false ? 'On' : 'Off'}
+          </SetSwitch>
+        </SetField>
+      )}
       <SetField
         label="One thing at a time"
         hint="For a PC with only enough memory for one of them. The director's thinking (writing prompts, reviewing takes, cutting the film, on a model on this PC) and ComfyUI's renders take turns: it waits for the render going on to finish, frees ComfyUI's memory, thinks, lets the model go, then the renders carry on. The director films one shot at a time and has it reviewed before the next. Slower, but they never fight over memory. Only for ComfyUI on this PC."
@@ -274,6 +393,13 @@ const TEXT_SIZE = [
   ['large', 'Large'],
   ['larger', 'Larger']
 ]
+// Interface size (GitHub #115): Automatic grows with the window to 150% (the height decides on an ultrawide), 100%
+// holds it at the pages' own size, Compact draws everything at 85% so a big screen shows more at once (uisize.js)
+const UI_SIZE = [
+  ['auto', 'Automatic'],
+  ['normal', '100%'],
+  ['compact', 'Compact']
+]
 function AccessCard({ n, settings, setSettings, notify }) {
   const set = async (patch) => {
     try {
@@ -285,7 +411,7 @@ function AccessCard({ n, settings, setSettings, notify }) {
   }
   // quiet hours as saved, with their defaults
   const quiet = { on: false, from: '22:00', to: '07:00', editor: true, ...(settings.quietHours || {}) }
-  const on = ['highContrast', 'reduceMotion', 'focusRings', 'underlineLinks'].filter((k) => settings[k]).length + (settings.textSize && settings.textSize !== 'normal' ? 1 : 0) + (settings.renderPopup === false ? 1 : 0) + (settings.readyFx && settings.readyFx !== 'full' ? 1 : 0)
+  const on = ['highContrast', 'reduceMotion', 'focusRings', 'underlineLinks'].filter((k) => settings[k]).length + (settings.textSize && settings.textSize !== 'normal' ? 1 : 0) + (settings.uiSize && settings.uiSize !== 'auto' ? 1 : 0) + (settings.renderPopup === false ? 1 : 0) + (settings.readyFx && settings.readyFx !== 'full' ? 1 : 0)
   return (
     <SetCard id="access" n={n} title="Accessibility" sub="Make IV Studio easier to read and to use. Each change applies straight away." aside={on ? <Pill tone="ok">{on} on</Pill> : null}>
       <SetField label="Colour" hint="The colour of buttons, highlights and the artwork. Red is the default.">
@@ -295,6 +421,15 @@ function AccessCard({ n, settings, setSettings, notify }) {
         <div className="segmented" role="radiogroup" aria-label="Text size">
           {TEXT_SIZE.map(([id, label]) => (
             <button key={id} role="radio" aria-checked={(settings.textSize || 'normal') === id} className={(settings.textSize || 'normal') === id ? 'on' : ''} onClick={() => set({ textSize: id })}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </SetField>
+      <SetField label="Interface size" hint="Automatic grows everything with a bigger window, up to 150%. On a big or very wide screen, 100% or Compact (85%) fits more on screen, and pages show more columns. Text size scales on top.">
+        <div className="segmented" role="radiogroup" aria-label="Interface size">
+          {UI_SIZE.map(([id, label]) => (
+            <button key={id} role="radio" aria-checked={(settings.uiSize || 'auto') === id} className={(settings.uiSize || 'auto') === id ? 'on' : ''} onClick={() => set({ uiSize: id })}>
               {label}
             </button>
           ))}
@@ -666,6 +801,13 @@ function ModelCard({ n, settings, setSettings, notify }) {
 }
 
 // The person's own Claude Code or Codex as the writer: whether it's on this PC, and which of its models writes.
+// The prompt writers by what they run on (the Settings row opens on these three columns)
+const WRITER_GROUPS = [
+  ['free', 'On this PC, free', ['local']],
+  ['agent', 'Your plan', ['claude', 'codex', 'hermes']],
+  ['paid', 'Your key or server', ['openai', 'openrouter', 'contextir']]
+]
+
 const HARNESS = {
   claude: { name: 'Claude', maker: 'Anthropic', login: 'Claude', get: 'https://claude.com/claude-code', key: 'claudeModel' },
   codex: { name: 'ChatGPT', maker: 'OpenAI', login: 'ChatGPT', get: 'https://openai.com/codex', key: 'codexModel' },
@@ -725,16 +867,8 @@ function WriterCard({ n, settings, setSettings, notify }) {
   const hasModel = models.some((m) => m.name === settings.ollamaModel)
   const pct = pull?.total ? Math.floor((pull.completed / pull.total) * 100) : null
   const addrChanged = addr.trim() !== (settings.ollamaUrl || '')
-  const missing = (id) => (id === 'local' ? status && !status.installed : id === 'contextir' ? !settings.hasComfyKey : id === 'openai' ? !settings.openaiUrl || !settings.openaiModel : id === 'openrouter' ? !settings.hasOpenrouterKey || !settings.openrouterModel : status && !status.harnesses?.[id]?.installed)
-  const ENGINES = [
-    ['local', 'Local', 'Free · your own Ollama', 'Not installed'],
-    ['claude', 'Claude', 'Your Claude plan', 'Not installed'],
-    ['codex', 'ChatGPT', 'Your ChatGPT plan', 'Not installed'],
-    ['hermes', 'Hermes', 'Your own Hermes and its model', 'Not installed'],
-    ['openai', 'OpenAI-compatible', 'Your own server or API', 'Needs setting up'],
-    ['openrouter', 'OpenRouter', 'Gemini, Claude, GPT and more · your key', 'Needs a key'],
-    ['contextir', 'Context IR', 'MiniMax · paid per prompt', 'Needs a key']
-  ]
+  const missing = (id) => writerMissing(id, settings, status)
+  const ENGINES = WRITER_CHOICES
   const h = HARNESS[engine]
   const harness = status?.harnesses?.[engine]
 
@@ -744,6 +878,15 @@ function WriterCard({ n, settings, setSettings, notify }) {
       n={n}
       title="Prompt writer"
       sub="Writes the H3 prompt from your idea in plain words (✦ Write it for me)."
+      value={(() => {
+        const c = ENGINES.find(([id]) => id === engine)
+        return c ? (
+          <>
+            <b>{c[1]}</b> <span className="dim">· {c[2]}</span>
+            {missing(engine) && <span className="pink"> · {c[3]}</span>}
+          </>
+        ) : null
+      })()}
       foot={
         engine !== 'contextir' && (
           <>
@@ -756,13 +899,23 @@ function WriterCard({ n, settings, setSettings, notify }) {
         )
       }
     >
-      <div className="set-engines" role="radiogroup" aria-label="Prompt writer">
-        {ENGINES.map(([id, name, line, off]) => (
-          <button key={id} role="radio" aria-checked={engine === id} className={`set-engine ${engine === id ? 'on' : ''}`} onClick={() => save({ promptEngine: id })}>
-            <span className="set-engine-name">{name}</span>
-            <span className="small dim">{line}</span>
-            {missing(id) && <span className="set-engine-off mono">{off}</span>}
-          </button>
+      <div className="set-engines pk-writer-cols" role="radiogroup" aria-label="Prompt writer">
+        {WRITER_GROUPS.map(([runs, label, ids]) => (
+          <div key={runs} className="pk-writer-col">
+            <span className="pk-writer-col-head mono">
+              <i className={`wf-dot wf-dot-${runs}`} aria-hidden="true" /> {label}
+            </span>
+            {ENGINES.filter(([id]) => ids.includes(id)).map(([id, name, line, off]) => (
+              <button key={id} role="radio" aria-checked={engine === id} className={`set-engine ${engine === id ? 'on' : ''}`} onClick={() => save({ promptEngine: id })}>
+                <span className="set-engine-name">
+                  {name}
+                  {engine === id && <span className="set-engine-use mono">In use</span>}
+                </span>
+                <span className="small dim">{line}</span>
+                {missing(id) && <span className="set-engine-off mono">{off}</span>}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
 
@@ -984,7 +1137,11 @@ function OpenAiWriter({ settings, setSettings, save, notify }) {
   const [key, setKey] = useState('')
   const [headers, setHeaders] = useState('')
   const [check, setCheck] = useState(null) // { ok, url, models, error } | 'checking'
+  const [unloadTry, setUnloadTry] = useState(null) // { ok, url, status, error, answered, freed, gpu, note } | 'trying'
+  const [unloadAddr, setUnloadAddr] = useState(settings.openaiUnloadUrl || '')
+  const [unloadKey, setUnloadKey] = useState('')
   useEffect(() => setAddr(settings.openaiUrl || ''), [settings.openaiUrl])
+  useEffect(() => setUnloadAddr(settings.openaiUnloadUrl || ''), [settings.openaiUnloadUrl])
   useEffect(() => setModel(settings.openaiModel || ''), [settings.openaiModel])
   const look = () => {
     if (!settings.openaiUrl) return setCheck(null)
@@ -1002,6 +1159,28 @@ function OpenAiWriter({ settings, setSettings, save, notify }) {
     }
   }
   const addrChanged = addr.trim() !== (settings.openaiUrl || '')
+  const unloadAddrChanged = unloadAddr.trim() !== (settings.openaiUnloadUrl || '')
+  const showUnloadPlace = !!(settings.openaiUnload || settings.openaiUnloadUrl || settings.hasOpenaiUnloadKey)
+  // Unload now's answer, in plain words (GitHub #98): only a yes in JSON counts, and the GPU has to show it
+  const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`
+  const unloadSaid =
+    !unloadTry || unloadTry === 'trying'
+      ? null
+      : unloadTry.ok
+        ? unloadTry.gpu === 'freed'
+          ? `Unloaded: ${gb(unloadTry.freed)} of GPU memory came free.`
+          : unloadTry.gpu === 'unread'
+            ? `It said it unloaded. ${unloadTry.note || ''}`.trim()
+            : 'It said it unloaded. It isn’t on this PC, so this PC’s GPU wasn’t checked.'
+        : `${unloadTry.error || `It answered ${unloadTry.status}.`} Renders still start; the model just stays loaded.`
+  const unloadPill =
+    !unloadTry || unloadTry === 'trying' ? null : unloadTry.ok ? (
+      <Pill tone="ok">{unloadTry.gpu === 'freed' ? `Unloaded · ${gb(unloadTry.freed)} freed` : 'Unloaded'}</Pill>
+    ) : unloadTry.answered ? (
+      <Pill tone="warn">Nothing freed</Pill>
+    ) : (
+      <Pill tone="warn">Didn’t unload</Pill>
+    )
   const modelChanged = model.trim() !== (settings.openaiModel || '')
   const models = check && check !== 'checking' ? check.models || [] : []
   const listed = !models.length || models.includes(settings.openaiModel)
@@ -1035,7 +1214,7 @@ function OpenAiWriter({ settings, setSettings, save, notify }) {
       <SetField
         label="Model"
         warn={!listed ? `The server doesn’t list ${settings.openaiModel}.` : null}
-        hint="The model name the server expects. With llama-swap, the name picks the model it loads. Your idea and pictures go to this server; nothing is unloaded by IV Studio."
+        hint="The model name the server expects. With llama-swap, the name picks the model it loads. Your idea and pictures go to this server. IV Studio only unloads it if you turn on Unload before renders below."
       >
         <div className="set-inline grow">
           <input value={model} list="iv-openai-models" placeholder={models[0] || 'qwen3-vl-8b'} onChange={(e) => setModel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && modelChanged && save({ openaiModel: model })} aria-label="Model name" />
@@ -1054,6 +1233,63 @@ function OpenAiWriter({ settings, setSettings, save, notify }) {
           It can see pictures
         </SetSwitch>
       </SetField>
+      <SetField
+        label="Unload before renders"
+        hint={
+          unloadSaid ||
+          'For a writer on this PC that shares the graphics card, like Strata: before each render on this PC, IV Studio asks the server to unload its model (POST /v1/unload), waits up to 15 seconds, and checks that GPU memory came free. It only counts as unloaded when the server says yes. With Strata’s lazy_load on, the model loads again the next time you write or chat. If it doesn’t unload, the render starts anyway.'
+        }
+      >
+        <div className="set-inline">
+          <SetSwitch checked={!!settings.openaiUnload} onChange={(on) => (setUnloadTry(null), save({ openaiUnload: on }))}>
+            {settings.openaiUnload ? 'On' : 'Off'}
+          </SetSwitch>
+          {(settings.openaiUrl || settings.openaiUnloadUrl) && (
+            <button className="btn btn-small" disabled={unloadTry === 'trying'} onClick={() => (setUnloadTry('trying'), window.ivstudio.prompts.openaiUnload().then(setUnloadTry, (err) => setUnloadTry({ ok: false, error: err.message })))}>
+              {unloadTry === 'trying' ? 'Unloading…' : 'Unload now'}
+            </button>
+          )}
+          {unloadPill}
+        </div>
+      </SetField>
+      {showUnloadPlace && (
+        <>
+          <SetField
+            label="Unload address"
+            tag="optional"
+            hint="Only if your server unloads somewhere other than the writer’s address, like Strata, whose model server has its own port and key. Enter the full address, like http://127.0.0.1:8081/v1/unload. When it’s set, IV Studio asks only there, with the unload key below, never the writer’s key."
+          >
+            <div className="set-inline grow">
+              <input value={unloadAddr} placeholder="Same as the writer’s address" onChange={(e) => setUnloadAddr(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && unloadAddrChanged && (setUnloadTry(null), save({ openaiUnloadUrl: unloadAddr }))} aria-label="Unload address" />
+              <button className="btn btn-small" disabled={!unloadAddrChanged} onClick={() => (setUnloadTry(null), save({ openaiUnloadUrl: unloadAddr }))}>
+                Save
+              </button>
+              {settings.openaiUnloadUrl && !unloadAddrChanged && (
+                <button className="link-btn" onClick={() => (setUnloadTry(null), save({ openaiUnloadUrl: '' }))}>
+                  Clear
+                </button>
+              )}
+            </div>
+          </SetField>
+          <SetField label="Unload key" tag="optional" hint="The unload address’s own key, if it needs one. Sent as Authorization: Bearer, only to the unload address. Stored encrypted on this PC. Agents using IV Studio's MCP server read it from IV_STUDIO_UNLOAD_KEY instead.">
+            {settings.hasOpenaiUnloadKey ? (
+              <div className="set-inline">
+                <Pill tone="ok">Saved · encrypted on this PC</Pill>
+                <button className="link-btn" onClick={() => (setUnloadTry(null), secrets({ unloadKey: '' }))}>
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="set-inline grow">
+                <input type="password" value={unloadKey} placeholder="Its own key" onChange={(e) => setUnloadKey(e.target.value)} autoComplete="off" aria-label="Unload key" />
+                <button className="btn btn-small" disabled={!unloadKey.trim()} onClick={() => (setUnloadTry(null), secrets({ unloadKey }, () => setUnloadKey('')))}>
+                  Save
+                </button>
+              </div>
+            )}
+          </SetField>
+        </>
+      )}
       <SetField label="API key" tag="optional" hint="Only if the server asks for one (OpenAI, a hosted provider, a LiteLLM with keys). Sent as Authorization: Bearer. Stored encrypted on this PC. Agents using IV Studio's MCP server read it from IV_STUDIO_LLM_KEY or OPENAI_API_KEY instead.">
         {settings.hasOpenaiKey ? (
           <div className="set-inline">
@@ -1116,7 +1352,7 @@ function CivitaiCard({ n, settings, setSettings, notify }) {
     setUnblurred(s.civitaiMature && s.civitaiUnblur)
   }
   return (
-    <SetCard id="civitai" n={n} title="Civitai" sub="Where the LoRAs page finds LoRAs to download.">
+    <SetCard id="civitai" n={n} title="Civitai" sub="Where the LoRAs page finds LoRAs to download." value={settings.hasCivitaiKey ? 'Key saved · for LoRA search and downloads' : 'No key yet · search works without one'}>
       <SetField label="API key">
         {settings.hasCivitaiKey ? (
           <div className="set-inline">
@@ -1300,6 +1536,7 @@ function AgentCard({ n, mcp, settings, setSettings, notify }) {
 
 function AboutCard({ n, info }) {
   const [credits, setCredits] = useState(false)
+  const [report, setReport] = useState(false)
   const terms = useH3Terms()
   const agreed = terms?.at ? new Date(terms.at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : null
   return (
@@ -1343,6 +1580,16 @@ function AboutCard({ n, info }) {
           </button>
         </div>
       </SetField>
+      <SetField
+        label="Report a problem"
+        hint="Makes one small text file with what's needed to look into a problem: versions, your graphics card, ComfyUI's node packs and models, and the last failed render with what went wrong. You read it first. Prompts, names, addresses and keys are left out, and IV Studio sends nothing: you attach the file to a GitHub issue yourself."
+      >
+        <div className="set-inline">
+          <button className="btn btn-small about-report-problem" onClick={() => setReport(true)}>
+            Report a problem
+          </button>
+        </div>
+      </SetField>
       <SetField label="Tour" hint="A two-minute walk round IV Studio, page by page. Each page also has its own How it works button.">
         <div className="set-inline">
           <button className="btn btn-small" onClick={() => startTour('full')}>
@@ -1358,22 +1605,28 @@ function AboutCard({ n, info }) {
         </div>
       </SetField>
       {credits && <Credits onClose={() => setCredits(false)} />}
+      {report && <ReportProblem onClose={() => setReport(false)} />}
     </SetCard>
   )
 }
 
-// Settings and Setup (what ComfyUI has and needs) are two tabs of one page; Setup's dot shows what to fix.
+// Settings, Setup (what ComfyUI has and needs) and Space (where the disk went, Space.jsx) are tabs of one page; Setup's
+// dot shows what to fix.
 export function SettingsTabs({ tab, go, setup }) {
   const missing = setup?.toFix ?? (setup?.items?.filter((i) => i.status === 'missing' && !i.notUsed).length || 0)
   return (
-    <div className="section-switch settings-tabs" role="tablist" aria-label="Settings or Setup">
+    <div className="section-switch settings-tabs" role="tablist" aria-label="Settings, Setup or Space">
       {[
-        ['settings', 'Settings'],
-        ['setup', 'Setup']
-      ].map(([id, label]) => (
+        ['settings', 'Settings', 'How IV Studio works'],
+        ['setup', 'Setup', 'Models and node packs'],
+        ['space', 'Space', 'Disk space and clean up']
+      ].map(([id, label, sub]) => (
         <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => go(id)}>
-          {label}
-          {id === 'setup' && missing > 0 && <span className="tab-count">{missing} to fix</span>}
+          <span className="tab-label">
+            {label}
+            {id === 'setup' && missing > 0 && <span className="tab-count">{missing} to fix</span>}
+          </span>
+          <span className="tab-sub">{sub}</span>
         </button>
       ))}
     </div>
@@ -1527,6 +1780,8 @@ function DataCard({ n, notify }) {
 export default function Settings({ info, recheck, notify, go, setup, remote }) {
   const [settings, setSettings] = useState(null)
   const [active, setActive] = useState('pc')
+  const [opened, setOpened] = useState(() => new Set())
+  const [find, setFind] = useState('')
 
   useEffect(() => {
     const load = () => window.ivstudio.settings.get().then(setSettings)
@@ -1536,14 +1791,27 @@ export default function Settings({ info, recheck, notify, go, setup, remote }) {
     return () => window.removeEventListener('iv:settings', load)
   }, [])
 
-  // the index follows the card at the top of the page
+  // another page asked for a topic open (Providers' "Add a provider", openSetting)
+  useEffect(() => {
+    const on = (e) => {
+      const id = e.detail
+      setFind('')
+      setOpened((o) => new Set(o).add(id))
+      setActive(id)
+      setTimeout(() => document.getElementById(`set-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+    }
+    window.addEventListener('iv:set-open', on)
+    return () => window.removeEventListener('iv:set-open', on)
+  }, [])
+
+  // the index follows the row at the top of the page
   const ready = !!settings
   useEffect(() => {
     const root = document.querySelector('.settings-v2')
     const sc = root && scroller(root)
     if (!sc) return
     const on = () => {
-      const cards = [...root.querySelectorAll('.set-card')]
+      const cards = [...root.querySelectorAll('.set-card:not([hidden])')]
       if (!cards.length) return
       const line = sc.getBoundingClientRect().top + sc.clientHeight * 0.3
       let cur = cards[0].dataset.set
@@ -1561,49 +1829,123 @@ export default function Settings({ info, recheck, notify, go, setup, remote }) {
   const comfyBusy = setup?.items?.some((i) => i.id === 'comfyui' && i.busy)
   const shown = SECTIONS.filter(([id]) => id !== 'agents' || info?.mcp)
   const n = (id) => shown.findIndex(([s]) => s === id) + 1
+  const q = find.trim().toLowerCase()
+  const matches = (id) => {
+    if (!q) return true
+    const t = shown.find(([s]) => s === id)
+    return !!t && `${t[1]} ${t[3]}`.toLowerCase().includes(q)
+  }
+  const toggle = (id) =>
+    setOpened((o) => {
+      const next = new Set(o)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
+    })
+  const rows = { isOpen: (id) => opened.has(id), toggle, hidden: (id) => !matches(id) }
   const jump = (id) => {
     setActive(id)
-    document.getElementById(`set-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setOpened((o) => new Set(o).add(id))
+    setTimeout(() => document.getElementById(`set-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30)
   }
   const common = { settings, setSettings, notify }
+  // only what's waiting on the person: Setup's list, ComfyUI not answering
+  const toFix = setup?.toFix ?? (setup?.items?.filter((i) => i.status === 'missing' && !i.notUsed).length || 0)
+  const needs = [
+    toFix > 0 && {
+      id: 'setup',
+      title: `${toFix} model${toFix === 1 ? '' : 's'} or node pack${toFix === 1 ? '' : 's'} missing`,
+      line: 'Some pages won’t work until they’re in.',
+      action: ['Open Setup', () => go('setup'), true]
+    },
+    setup?.items && !comfyUp && !comfyBusy && {
+      id: 'comfy',
+      title: 'ComfyUI isn’t answering',
+      line: 'Renders on this PC wait for it. Check its address or start it.',
+      action: ['Open ComfyUI', () => jump('comfy')]
+    }
+  ].filter(Boolean)
+  const groupHas = (g) => shown.some(([id, , gid]) => gid === g && matches(id))
 
   return (
-    <div className="settings settings-v2">
-      <Stage effect="dial" art="settings" title="Settings" kicker="Infinite Variance" />
+    <div className="settings settings-v2 settings-rows">
+      <Stage effect="dial" art="settings" title="Settings" kicker="Infinite Variance" compact>
+        <div className="stage-panel stage-quick pk-set-find">
+          <input type="search" aria-label="Find a setting" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a setting: writer, folders, Incognito, voice typing…" spellCheck={false} />
+        </div>
+      </Stage>
       <SettingsTabs tab="settings" go={go} setup={setup} />
 
+      {!q && (
+        <Group id="set-needs" className="pk-needs" title="Needs you" sub={needs.length ? 'Only what’s waiting. Everything else is fine as it is.' : 'Nothing right now. Everything is fine as it is.'}>
+          {needs.length > 0 && (
+            <div className="pk-needs-cards">
+              {needs.map((x) => (
+                <div key={x.id} className="pk-need">
+                  <span className="pk-status pk-status-next mono">To set up</span>
+                  <b>{x.title}</b>
+                  <span className="small dim">{x.line}</span>
+                  <button className={`btn btn-small ${x.action[2] ? 'btn-primary' : ''}`} onClick={x.action[1]}>
+                    {x.action[0]}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Group>
+      )}
+
       <div className="set-layout">
-        <nav className="set-nav" aria-label="Settings sections">
-          {shown.map(([id, label], i) => (
-            <button key={id} className={active === id ? 'on' : ''} aria-current={active === id ? 'true' : undefined} onClick={() => jump(id)}>
-              <span className="mono">{String(i + 1).padStart(2, '0')}</span>
-              {label}
-            </button>
+        <nav className="set-nav pk-set-nav" aria-label="Settings sections">
+          {GROUPS.filter(([g]) => groupHas(g)).map(([g, label]) => (
+            <div key={g} className="pk-set-nav-group">
+              <span className="pk-set-nav-head mono">{label}</span>
+              {shown
+                .filter(([id, , gid]) => gid === g && matches(id))
+                .map(([id, name]) => (
+                  <button key={id} className={active === id ? 'on' : ''} aria-current={active === id ? 'true' : undefined} onClick={() => jump(id)}>
+                    {name}
+                  </button>
+                ))}
+            </div>
           ))}
         </nav>
 
-        <div className="set-cards">
-          <PcCard n={n('pc')} {...common} />
-          <YouCard n={n('you')} {...common} />
-          <WordsCard n={n('words')} {...common} />
-          <AccessCard n={n('access')} {...common} />
-          <TopBarCard n={n('topbar')} {...common} />
-          <ComfyCard n={n('comfy')} {...common} recheck={recheck} comfyUp={comfyUp} comfyBusy={comfyBusy} />
-          <FolderCard n={n('folders')} {...common} incognito={!!info?.incognito} />
-          <DataCard n={n('data')} notify={notify} />
-          <ModelCard n={n('models')} {...common} />
-          <WriterCard n={n('writer')} {...common} />
-          <ProvidersCard n={n('providers')} {...common} />
-          <CivitaiCard n={n('civitai')} {...common} />
-          <AgentCard n={n('agents')} mcp={info?.mcp} {...common} />
-          <PrivacyCard n={n('privacy')} notify={notify} />
-          <SetCard id="newsletter" n={n('newsletter')} title="The IV Newsletter" sub="Optional. Nothing is sent unless you join here.">
-            <NewsletterBox api={window.ivstudio.newsletter} title={false} />
-          </SetCard>
-          <UpdateSettings n={n('updates')} notify={notify} />
-          <ComfyUpdates card n={n('comfyupdates')} notify={notify} recheck={recheck} comfyUp={comfyUp} remote={remote} />
-          <AboutCard n={n('about')} info={info} />
-        </div>
+        <SetRows.Provider value={rows}>
+          <div className="set-cards">
+            {q && !shown.some(([id]) => matches(id)) && <p className="small dim pk-set-none">No setting matches “{find.trim()}”.</p>}
+            <Group id="set-g-you" className={`pk-set-group ${groupHas('you') ? '' : 'pk-off'}`} title={GROUPS[0][1]} sub={GROUPS[0][2]}>
+              <PcCard n={n('pc')} {...common} />
+              <YouCard n={n('you')} {...common} />
+              <WordsCard n={n('words')} {...common} />
+              <AccessCard n={n('access')} {...common} />
+              <VoiceTypingCard n={n('voicetyping')} {...common} />
+              <TopBarCard n={n('topbar')} {...common} />
+            </Group>
+            <Group id="set-g-making" className={`pk-set-group ${groupHas('making') ? '' : 'pk-off'}`} title={GROUPS[1][1]} sub={GROUPS[1][2]}>
+              <WriterCard n={n('writer')} {...common} />
+              <ProvidersCard n={n('providers')} {...common} />
+              <ModelCard n={n('models')} {...common} />
+              <AgentCard n={n('agents')} mcp={info?.mcp} {...common} />
+              <CivitaiCard n={n('civitai')} {...common} />
+              <ComfyCard n={n('comfy')} {...common} recheck={recheck} comfyUp={comfyUp} comfyBusy={comfyBusy} />
+            </Group>
+            <Group id="set-g-privacy" className={`pk-set-group ${groupHas('privacy') ? '' : 'pk-off'}`} title={GROUPS[2][1]} sub={GROUPS[2][2]}>
+              <PrivacyCard n={n('privacy')} notify={notify} />
+              <IncognitoCard n={n('incogdata')} {...common} incognito={!!info?.incognito} />
+              <IncognitoGuardCard n={n('incoglock')} notify={notify} info={info} />
+            </Group>
+            <Group id="set-g-files" className={`pk-set-group ${groupHas('files') ? '' : 'pk-off'}`} title={GROUPS[3][1]} sub={GROUPS[3][2]}>
+              <FolderCard n={n('folders')} {...common} incognito={!!info?.incognito} />
+              <DataCard n={n('data')} notify={notify} />
+              <UpdateSettings n={n('updates')} notify={notify} />
+              <ComfyUpdates card n={n('comfyupdates')} notify={notify} recheck={recheck} comfyUp={comfyUp} remote={remote} />
+              <SetCard id="newsletter" n={n('newsletter')} title="The IV Newsletter" sub="Optional. Nothing is sent unless you join here.">
+                <NewsletterBox api={window.ivstudio.newsletter} title={false} />
+              </SetCard>
+              <AboutCard n={n('about')} info={info} />
+            </Group>
+          </div>
+        </SetRows.Provider>
       </div>
     </div>
   )

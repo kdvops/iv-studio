@@ -1,59 +1,63 @@
-/* Animal Cam (AnimalCam.jsx): seven steps, one panel at a time. Built on the Music video and Keyframes editors'
-   classes in studio.css (.mv-*, .kf-*). */
-.ac-genre-row {
+/* Animal Cam (AnimalCam.jsx): three steps beside a Your clip card, the other four parts under More. Built on the
+   Music video and Keyframes editors' classes in studio.css (.mv-*, .kf-*) and the tool-page template (.flow-page). */
+/* the list: Your animal cams, then New animal cam (the genre chips only pick; Start makes it) */
+.animalcam .ac-new {
+  margin-top: 28px;
+}
+.ac-new-go {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px 20px;
+  margin-top: 12px;
+}
+.ac-new-go p {
+  flex: 1 1 420px;
+  margin: 0;
+}
+.ac-new-genre {
+  color: var(--cream);
+}
+/* one animal cam: its name and the checklist meter under the banner, then three steps and More */
+.ac-top {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-bottom: 18px;
+}
+.ac-top-name {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ac-top-facts {
+  flex: 1 1 260px;
+  align-self: center;
+}
+.ac-top .mv-progress {
+  margin-left: auto;
 }
 .ac-name {
   width: 100%;
   max-width: 520px;
-  padding: 0;
-  border: 0;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 1px solid transparent;
   background: none;
   color: var(--cream);
-  font: 800 32px/1.05 var(--display);
+  font: 800 26px/1.05 var(--display);
   text-transform: uppercase;
 }
+.ac-name:hover,
 .ac-name:focus {
-  outline: 1px solid var(--line);
+  border-color: var(--line);
+  outline: none;
 }
-.ac-steps {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
-  margin: 16px 0;
-}
-.ac-step {
-  position: relative;
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  min-height: 56px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  background: none;
-  color: var(--paper-dim);
-  text-align: left;
-  cursor: pointer;
-}
-.ac-step.on {
-  border-color: var(--red);
-  color: var(--cream);
-  background: rgba(var(--accent-rgb), 0.08);
-}
-.ac-step-n {
-  font-size: 12px;
-  color: var(--red);
-}
-.ac-step-label {
-  font: 700 14px/1.15 var(--display);
-  text-transform: uppercase;
-}
+/* how many checklist misses a part controls: a red count beside its heading */
 .ac-step-miss {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+  display: inline-block;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -63,14 +67,49 @@
   font: 700 11px/18px var(--mono);
   text-align: center;
 }
-.ac-panel {
-  gap: 16px;
+.ac-more > summary .ac-step-miss {
+  margin-left: auto;
 }
-.ac-panel-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
+/* the four parts under More, each a row that opens */
+.ac-part {
+  border: 1px solid var(--line);
+}
+.ac-part.on {
+  border-color: rgba(var(--accent-rgb), 0.5);
+}
+.ac-part-head {
+  display: grid;
+  grid-template-columns: minmax(130px, auto) minmax(0, 1fr) auto;
+  align-items: center;
   gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: var(--cream);
+  text-align: left;
+  cursor: pointer;
+}
+.ac-part-head:hover {
+  background: rgba(var(--accent-rgb), 0.06);
+}
+.ac-part-head b {
+  font: 700 15px/1.15 var(--display);
+  text-transform: uppercase;
+}
+.ac-part-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-part-body {
+  display: grid;
+  gap: 12px;
+  padding: 4px 14px 16px;
+}
+.ac-part-body > p {
+  margin: 0;
 }
 .ac-step-body {
   display: grid;
@@ -108,13 +147,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px 14px;
-}
-.ac-nav {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
 }
 .ac-sheet {
   display: grid;
@@ -279,9 +311,6 @@
   border-top: 1px solid var(--line);
 }
 @media (max-width: 1100px) {
-  .ac-steps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
   .ac-grid2,
   .ac-sheet,
   .ac-beats {
@@ -290,4 +319,20 @@
   .ac-extra {
     grid-template-columns: minmax(0, 1fr) 44px;
   }
+}
+/* the Music video editor's colours, for the checklist meter and takes (.mv-*) */
+.animalcam {
+  --mv-done: #6ee7a8;
+  --mv-busy: #f2c46d;
+}
+/* 44 px to click, everywhere on the page */
+.animalcam .create-steps .link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.animalcam .ac-field input,
+.animalcam .ac-field select,
+.animalcam .ac-pills .mv-shape-btn {
+  min-height: 44px;
 }

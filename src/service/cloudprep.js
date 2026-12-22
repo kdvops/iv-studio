@@ -174,6 +174,33 @@ export function planFor(graph, { catalog, have }) {
 
 export const gb = (bytes) => Math.round((bytes / 1e9) * 10) / 10
 
+// The saved model lists (#111): trusted for INFO_TTL while a cloud GPU is up to ask again, and asked again at once when
+// the GPU is a new one (another pod, another boot) or the volume changed (an upload, a download). Whether one is up is
+// asked at most every LIVE_EVERY, and never wakes one.
+export const INFO_TTL = 10 * 60 * 1000
+const LIVE_EVERY = 60 * 1000
+const LIVE_WAIT = 4000
+const FRESH_WAIT = 15000 // the most a model list waits for fresh lists; the asking carries on behind it
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timed out')), ms).unref?.())])
+
+// The LoRAs and RefMods the ledger knows are on the volume (uploads, listings), by the names their loaders use.
+export function volumeNames(files) {
+  const loras = []
+  const refmods = []
+  for (const f of Object.keys(files || {})) {
+    if (f.startsWith('loras/')) loras.push(f.slice(6))
+    else if (f.startsWith('refmods/')) refmods.push(f.slice(8).replace(/\.safetensors$/i, ''))
+  }
+  return { loras, refmods }
+}
+
+// The ledger's files with a fresh listing of the volume's model files in place of the old ones (a file deleted there
+// stops counting); entries that aren't model files (the voice engine) stay.
+export function withListing(files, listing) {
+  const keep = Object.fromEntries(Object.entries(files || {}).filter(([f]) => !MODEL_FILE.test(f)))
+  return { ...keep, ...(listing || {}) }
+}
+
 export class CloudPrep {
   // provider: the adapter (see the top). ask({downloads, bytes, grow}) -> true to go ahead. localFile(kind, name)
   // -> a path on this PC or null. localNames() -> {loras, refmods} on this PC. hfToken() -> the person's token or
@@ -196,7 +223,8 @@ export class CloudPrep {
   ledger() {
     try {
       const l = JSON.parse(fs.readFileSync(this.file, 'utf8'))
-      return { files: l.files || {}, uploads: l.uploads || {}, info: l.stamp === this.stamp ? l.info || null : null, stamp: l.stamp }
+      const same = l.stamp === this.stamp
+      return { files: l.files || {}, uploads: l.uploads || {}, info: same ? l.info || null : null, infoAt: same ? l.infoAt || null : null, infoKey: same ? l.infoKey || null : null, infoStale: same ? !!l.infoStale : false, stamp: l.stamp }
     } catch {
       return { files: {}, uploads: {}, info: null }
     }
@@ -228,24 +256,79 @@ export class CloudPrep {
   }
 
   // ---------- model lists without a GPU ----------
-  // The saved lists (fetched from the cloud the first time, which wakes it), with what can be downloaded added.
+  // The saved lists (fetched from the cloud the first time, which wakes it), with what can be downloaded added, this
+  // PC's LoRAs and RefMods, and those the ledger knows are on the volume. While a cloud GPU is up, the saved lists are
+  // asked for again when they're old or the GPU is a new one (freshen), so a LoRA put there since isn't "missing".
   async objectInfo(cls) {
     let raw = this.ledger().info
     if (!raw) {
       raw = await this.fetchInfo()
-      this.saveLedger({ info: raw })
+      this.saveLedger({ info: raw, infoAt: Date.now(), infoKey: null, infoStale: false })
+    } else {
+      // a changed volume or a new GPU is waited for (briefly: no GPU up, no wait past a few seconds); an old list
+      // only gets a fresh one in the background, for the next ask
+      const why = this.freshDue()
+      if (why === 'stale' || why === 'gpu') {
+        if (await within(this.freshen(), FRESH_WAIT).catch(() => false)) raw = this.ledger().info
+      } else if (why) this.freshen()
     }
     const now = Date.now()
     if (!this.cached || now - this.cached.at > 60000) {
       const names = await this.localNames().catch(() => ({ loras: [], refmods: [] }))
-      this.cached = { at: now, info: augmentInfo(raw, { catalog: this.catalog, ...names }) }
+      const vol = volumeNames(this.ledger().files)
+      this.cached = { at: now, info: augmentInfo(raw, { catalog: this.catalog, loras: [...(names.loras || []), ...vol.loras], refmods: [...(names.refmods || []), ...vol.refmods] }) }
     }
     const info = this.cached.info
     return cls ? (info[cls] ? { [cls]: info[cls] } : {}) : info
   }
   // after the cloud answered for real (setup, or a render): its lists replace the saved ones
-  remember(info) {
-    if (info && Object.keys(info).length > 50) this.saveLedger({ info })
+  remember(info, key = null) {
+    if (info && Object.keys(info).length > 50) this.saveLedger({ info, infoAt: Date.now(), infoKey: key, infoStale: false })
+  }
+
+  // Why the saved lists are due to be asked for again, or null: 'stale' (the volume changed since), 'gpu' (another
+  // GPU than the one that answered, by provider.podKey(), known without asking the cloud) or 'old' (INFO_TTL).
+  freshDue(l = this.ledger()) {
+    if (!this.provider.live || !l.info) return null
+    if (l.infoStale) return 'stale'
+    const key = this.provider.podKey?.() || null
+    if (key && key !== l.infoKey) return 'gpu'
+    if (!l.infoAt || Date.now() - l.infoAt > INFO_TTL) return 'old'
+    return null
+  }
+  // The saved lists asked for again when they're due (freshDue) or force (Check again on Characters), and only when
+  // a cloud GPU is already up to answer: provider.live() says so without starting one, and the asking doesn't count
+  // as use, so it never keeps a GPU up. With provider.live().files, the ledger's model files are replaced by a fresh
+  // listing too. Resolves true when the lists were replaced; never throws.
+  freshen({ force = false } = {}) {
+    if (!this.provider.live) return Promise.resolve(false)
+    if (this.freshening) return this.freshening
+    const now = Date.now()
+    if (!force && (!this.freshDue() || (this.liveAt && now - this.liveAt < LIVE_EVERY))) return Promise.resolve(false)
+    this.liveAt = now
+    this.freshening = (async () => {
+      const live = await within(Promise.resolve(this.provider.live()), LIVE_WAIT).catch(() => null)
+      if (!live) return false
+      const info = await within(live.fetchInfo(), 120000)
+      if (!info || Object.keys(info).length <= 50) return false
+      const patch = { info, infoAt: Date.now(), infoKey: live.key || null, infoStale: false }
+      if (live.files) {
+        try {
+          patch.files = withListing(this.ledger().files, await within(live.files(), 120000))
+        } catch {}
+      }
+      this.saveLedger(patch)
+      return true
+    })()
+      .catch(() => false)
+      .finally(() => (this.freshening = null))
+    return this.freshening
+  }
+  // the volume changed (an upload, a download, a checkpoint chosen): the saved lists are asked for again the next time
+  // a cloud GPU is up to answer
+  stale() {
+    this.saveLedger({ infoStale: true })
+    this.liveAt = 0
   }
 
   // ---------- before a render ----------
@@ -297,6 +380,7 @@ export class CloudPrep {
       this.record({ [f.remote]: true })
       this.saveLedger({ uploads: { ...this.ledger().uploads, [f.remote]: { sha256, size: f.size, at: new Date().toISOString() } } })
     }
+    this.stale()
     await this.provider.changed?.()
     this.onEvent({ state: 'done' })
     return { downloaded: download.map((e) => e.id), uploaded: files.map((f) => f.name) }

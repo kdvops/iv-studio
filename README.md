@@ -20,39 +20,30 @@
 
 # IV Studio
 
-A free Infinite Variance desktop app for making short films with
-[MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) on your own PC. Give a recurring actor a face
-and a voice, write a shot, hunt a few quick previews and finish the best one at full size. Make
-pictures, songs and spoken lines, cut it all together and export. IV Studio drives your own
-[ComfyUI](https://github.com/comfyanonymous/ComfyUI); nothing leaves your machine unless you choose the
-cloud. No strong graphics card? Shots can also render on a GPU in your own [RunPod](https://www.runpod.io) or
-[Modal](https://modal.com) account, billed by the second, or on Comfy Cloud (see [Cloud](#cloud)).
+**A free, open-source AI film studio that runs on your own PC.** Give an actor a face and a voice, write their
+shots, and cut a short film with them in it, using [MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) on your
+own [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 
-**IV Studio 1.2** adds **More models** beside MiniMax H3 (MAGI-2, Seedance 2.5 and LTX 2.5) and
-**Settings → Providers**, where you choose who runs the paid ones: your Comfy account, your Higgsfield plan or API
-key, or your own **fal.ai** key (which also brings five picture models), plus **OpenRouter** for the prompt writer.
-It adds a **queue** for many renders at once, **Projects** that make commercials and music videos as well as films, a
-**crew and director** that take a film from its storyboard to a finished cut, and a new look for Projects, Shots and
-Edit. See [what's new in 1.2](#whats-new-in-12).
+<p align="center">
+  <a href="https://github.com/hollisorg/iv-studio/releases/latest"><img src="https://img.shields.io/github/v/release/hollisorg/iv-studio?label=latest" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/hollisorg/iv-studio" alt="MIT license"></a>
+  <a href="https://github.com/hollisorg/iv-studio/stargazers"><img src="https://img.shields.io/github/stars/hollisorg/iv-studio" alt="GitHub stars"></a>
+</p>
 
-**IV Studio 1.1.7** opens on a simpler welcome that asks how much you already know and keeps things short if
-you're new, shows a picture for every one of the 165 **Cinematography** setups, lets **Hermes** write your prompts,
-and opens Create's examples and staging board as pop-ups. **1.1.6** lets you name your agent (and tell it your
-name), pick a **colour** for the whole app (red, blue, purple, orange or a dark grey), and gives the editor's cut
-tool a red katana.
+- **Recurring actors.** Your characters keep the same face and voice from shot to shot, across a whole film.
+- **Everything a short film needs.** Video shots, pictures, spoken lines and music, then a real editor to trim,
+  title, add sound and export. A crew and director can take a storyboard all the way to a finished cut.
+- **Your PC first.** Nothing leaves your machine unless you choose the cloud. No strong graphics card? Render on a
+  GPU in your own [RunPod](https://www.runpod.io), [Modal](https://modal.com) or Comfy Cloud account, billed by the
+  second (see [Cloud](#cloud)).
+- **More models when you want them.** MAGI-2, Seedance 2.5 and LTX 2.5 on your own Comfy, Higgsfield or fal.ai
+  account, with the price shown before every take.
+- **Your agent can drive it.** 250 MCP tools, so Claude Code, Codex or Hermes can make, edit and fix things for
+  you, in the app's own chat or from outside it.
 
-**IV Studio 1.1.4** adds **Hermes** to the chat beside Claude Code and Codex, and a **History** tab for earlier
-conversations. The [IV Studio plugin for Hermes](https://github.com/hollisorg/hermes-iv-studio) works the other way
-round: Hermes's own `video_generate` and `image_generate` render in IV Studio, on your GPU, for free.
-
-**IV Studio 1.1.3** lets you talk to the chat (it hears you with IV Studio's own speech recognition, on your PC) and
-read its replies aloud, shows every agent's work in an **Activity** log with Undo, gives the chat a cleaner look and
-its own window, and tells it more about what you're looking at.
-
-**IV Studio 1.1** brings your own Claude Code or Codex into the app as a chat that can make, edit and fix things
-for you, MiniMax H3 Image and Seedance 2.5 beside MiniMax H3, effects for any clip, nearly every feature on your
-own RunPod or Modal, speed presets for smaller graphics cards, and a new look that fits any window. See
-[what's new in 1.1](#whats-new-in-11).
+**Runs on** Windows 10 or 11 (signed installer), Linux and macOS 12 or newer (Macs render in the cloud). Best with an
+NVIDIA card with 24 GB of VRAM; 16 GB works. See [What you need](#what-you-need), then
+[what's new in 1.2](#whats-new-in-12).
 
 IV Studio is **Powered by MiniMax H3**. Using H3 through it means agreeing to the
 [IV Studio terms of use](TERMS.md), which carry MiniMax's use restrictions: IV Studio asks once, before your first
@@ -220,8 +211,9 @@ H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infi
   [Freefield](https://github.com/neuregex/freefield)'s apps (MIT).
 - **Effects, Sounds and picture tools.** Workflows → Effects turns a photo into an effect clip, a transformation
   or a transition. Audio → Sounds makes sound effects, ambiences, one-shots and loops with Stable Audio 3.
-  Create → Image → Tools inpaints (paint over a part and describe it), relights, removes backgrounds, upscales
-  and makes depth or normal maps.
+  Create → Picture also changes a picture you have: paint over a part and say what it becomes (with Flux 3 Klein, Qwen
+  Image 2.1, Flux.2 Klein, Krea 2 or MiniMax H3 Image), relight it, cut out the background, upscale it, or make a depth
+  or normal map.
 - **LoRAs for every model.** The LoRAs page and every LoRA picker cover MiniMax H3, LTX-2.5, Wan 2.1, Flux 3
   Klein, Flux.2 Klein, Krea 2, Qwen Image 2.1, Z-Image Turbo, SDXL (with Pony and Illustrious) and Moss: find a
   model's LoRAs on Civitai, see yours sorted by model, and send one to that model's tray. A LoRA IV Studio
@@ -375,6 +367,20 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
   Use Policy). Read them again, or report misuse, in **Settings → About**. If you're updating from 1.0, you'll be asked
   at your next H3 render.
 
+### Smaller 1.1 updates
+
+- **1.1.7** opens on a simpler welcome that asks how much you already know and keeps things short if you're new,
+  shows a picture for every one of the 165 **Cinematography** setups, lets **Hermes** write your prompts, and opens
+  Create's examples and staging board as pop-ups.
+- **1.1.6** lets you name your agent (and tell it your name), pick a **colour** for the whole app (red, blue, purple,
+  orange or a dark grey), and gives the editor's cut tool a red katana.
+- **1.1.4** adds **Hermes** to the chat beside Claude Code and Codex, and a **History** tab for earlier
+  conversations. The [IV Studio plugin for Hermes](https://github.com/hollisorg/hermes-iv-studio) works the other way
+  round: Hermes's own `video_generate` and `image_generate` render in IV Studio, on your GPU, for free.
+- **1.1.3** lets you talk to the chat (it hears you with IV Studio's own speech recognition, on your PC) and read its
+  replies aloud, shows every agent's work in an **Activity** log with Undo, gives the chat a cleaner look and its own
+  window, and tells it more about what you're looking at.
+
 ## What's new in 1.0
 
 - **Help on every page.** A **How it works** button on every page lights up its real controls one at a time
@@ -446,7 +452,7 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 - **Cloud.** Render shots and sequences on your own RunPod or Modal account, or on Comfy Cloud, set up with a
   guided wizard, with a running time and cost meter in the title bar and a **Shut down GPU** button.
 - **Incognito.** A private space whose work never shows in the normal app.
-- **Agents.** A local MCP server with 214 tools and a start menu gives Claude Code or any MCP client nearly
+- **Agents.** A local MCP server with 250 tools and a start menu gives Claude Code or any MCP client nearly
   everything a person can do in the window.
 - **Updates.** IV Studio updates itself: one click installs a new version and reopens.
 
@@ -1355,7 +1361,7 @@ Seedance finish, and New angle. Training a character runs on your PC, RunPod or 
 
 ## Agents (MCP)
 
-IV Studio includes a local MCP server (stdio) with 214 tools. It uses the same projects, characters, voices
+IV Studio includes a local MCP server (stdio) with 250 tools. It uses the same projects, characters, voices
 and songs as the window, so Claude Code or any MCP client can render shots and sequences, make pictures,
 speak lines, make music, cut them together and export. **Settings → Agents** has the command for your
 install, a message to paste into any agent, and a button that adds the IV Studio skill to Claude Code.

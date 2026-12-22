@@ -127,6 +127,29 @@ await ok('reference: the six sections, shots listed, markers kept to the guide',
   assert.match(t, /\n\ndetailed_description:\nThe target video is a warm, realistic kitchen scene\.\n\[Shot 1\] A baker opens the shutters\.\n\[Shot 2\] At 00:05\.000, /)
   assert.match(t, /\n\noverall_soundscape:\nShutters scrape\.\n\nnon_diegetic_music:\nN\/A$/)
 })
+await ok('long dashes in the writer’s answer become commas; the layout’s own " - " and hyphens stay', () => {
+  // the local writer's answer, 2026-12-08: "streaks of glowing neon light begin falling around her like rain — vivid cyan and magenta arcs"
+  const dashed = {
+    style: 'Live-action — cinematic',
+    shots: [
+      { start_seconds: 0, description: 'Neon light falls like rain — vivid cyan and magenta arcs descend. She waits 2–3 seconds.' },
+      { start_seconds: 4, description: 'She smiles—then looks away. A well-lit street.' }
+    ],
+    soundscape: 'City hum — soft sizzling.',
+    music: 'N/A'
+  }
+  const t = assemble(dashed, { mode: 'text', seconds: 8 })
+  assert.ok(!/[–—]/.test(t), t)
+  assert.match(t, /^integrated_multimodal_description: \[Shot 1\] Live-action, cinematic\. Neon light falls like rain, vivid cyan and magenta arcs descend\. She waits 2-3 seconds\. \[Shot 2\] At 00:04\.000, she smiles, then looks away\. A well-lit street\.\n\noverall_soundscape: City hum, soft sizzling\.\n\nnon_diegetic_music: N\/A$/)
+  const r = assemble(
+    { ...dashed, subjects: [{ definition: 'the street in <Picture 1> — wet and bright' }], summary: '[reference generation] A street — at night.', retention: [{ subject: 1, shots: [1], relation: 'fully preserved', carries: 'the wet street — and its signs' }] },
+    { mode: 'reference', seconds: 8 }
+  )
+  assert.ok(!/[–—]/.test(r), r)
+  assert.match(r, /<Subject 1> is the street in <Picture 1>, wet and bright\./)
+  assert.match(r, /<Subject 1> \(appears in \[Shot 1\]\): fully_preserved - the wet street, and its signs\n/, 'the layout’s own " - " is kept')
+  assert.match(r, /\nsummary:\n\[reference generation\] A street, at night\./)
+})
 await ok('reference with audio: its definition, marker and the task types', () => {
   const t = assemble(
     {

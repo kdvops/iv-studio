@@ -11,9 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-export const API = 'https://api.runpod.io/v2'
-// REST v1, only to create a pod from a template and keep it linked to that template (training pods from Fizgig's)
-export const API_V1 = 'https://rest.runpod.io/v1'
+export const API = 'https://api.runpod.io/v2' // REST v1 (rest.runpod.io/v1) is retired and no longer resolves (#100)
 export const IMAGE = 'runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404'
 export const VOLUME_NAME = 'iv-studio'
 export const VOLUME_GB = 100 // the H3 models are about 60 GB; ComfyUI, its Python and renders take the rest
@@ -22,6 +20,18 @@ export const VOLUME_PER_GB_MONTH = 0.07
 export const POD_PREFIX = 'iv-studio'
 const PORT = 8189
 const CHUNK = 64 * 1024 * 1024 // RunPod's proxy refuses request bodies over 100 MB
+
+// A full disk, in any of the ways a pod reports it: the gate's 507 (#110), Python's own words for ENOSPC (28) and
+// EDQUOT (122, RunPod's network volumes have a quota), from an older pod that still answers a bare 500.
+export const DISK_FULL = /No space left on device|Disk quota exceeded|\[Errno (28|122)\]|ENOSPC|EDQUOT|storage is full/i
+// The plain sentence for a full cloud volume. sizeGb: the volume's size when known (settings.runpod, RunPod's API).
+export function diskFullWords({ file = null, sizeGb = null, what = 'cloud storage' } = {}) {
+  const size = sizeGb ? ` (${sizeGb} GB)` : ''
+  const lost = file ? `, so ${file} couldn’t be saved there` : ''
+  return `Your ${what}${size} is full${lost}. Make the volume bigger on RunPod, then shut down the cloud GPU on the Cloud page so the next one starts with the new size.`
+}
+// An error for a full disk, marked so callers can add what they know (the volume's size)
+const diskError = (message, extra = {}) => Object.assign(new Error(message), { code: 'disk_full', status: 507, ...extra })
 
 // GPUs that hold MiniMax H3 comfortably, in the order IV Studio falls back through when the chosen one is out
 // of stock in the volume's data center. Prices are RunPod's Secure Cloud list prices (2026-11-03, per hour,
@@ -47,10 +57,10 @@ export class RunPod {
     this.api = api
   }
 
-  async req(route, { method = 'GET', json, v1 = false } = {}) {
+  async req(route, { method = 'GET', json } = {}) {
     const key = this.key()
     if (!key) throw new Error('Add your RunPod API key first.')
-    const res = await this.fetch((v1 ? API_V1 : this.api) + route, {
+    const res = await this.fetch(this.api + route, {
       method,
       headers: { Authorization: `Bearer ${key}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
       body: json ? JSON.stringify(json) : undefined
@@ -261,7 +271,7 @@ export class RunPod {
       // the setup's progress view follows every answer (model percentages change within a stage)
       this.onHealth?.(h)
       if (h?.stage === 'ready') return { seconds: Math.round((Date.now() - t0) / 1000) }
-      if (h?.stage === 'error') throw new Error(`The cloud pod stopped: ${h.detail}`)
+      if (h?.stage === 'error') throw DISK_FULL.test(h.detail || '') ? diskError(diskFullWords()) : new Error(`The cloud pod stopped: ${h.detail}`)
       if (Date.now() - t0 > timeoutMs) throw new Error('The cloud pod took too long to start.')
       await new Promise((r) => setTimeout(r, 5000))
     }
@@ -289,10 +299,18 @@ export class RunPod {
     return this.req(`/network-volumes/${id}`, { method: 'PATCH', json: { size: sizeGb } })
   }
 
-  // The model files on the volume ({path: bytes}), through the running pod's gate.
-  async files(url, token) {
-    const res = await this.fetch(`${url}/iv/files`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(120000) })
+  // The model files on the volume ({path: bytes}), through the running pod's gate. peek: only looking (refreshing
+  // the saved lists), which the gate doesn't count as use, so it never keeps an idle GPU up.
+  async files(url, token, { peek = false } = {}) {
+    const res = await this.fetch(`${url}/iv/files`, { headers: { Authorization: `Bearer ${token}`, ...(peek ? { 'X-IV-Peek': '1' } : {}) }, signal: AbortSignal.timeout(120000) })
     if (!res.ok) throw new Error(`Listing your cloud storage failed (${res.status}).`)
+    return res.json()
+  }
+
+  // A running pod's model lists (ComfyUI's /object_info), only looking: never starts a pod, never keeps one up (#111).
+  async peekInfo(url, token) {
+    const res = await this.fetch(`${url}/object_info`, { headers: { Authorization: `Bearer ${token}`, 'X-IV-Peek': '1' }, signal: AbortSignal.timeout(120000) })
+    if (!res.ok) throw new Error(`Reading the cloud's model lists failed (${res.status}).`)
     return res.json()
   }
 
@@ -307,12 +325,14 @@ export class RunPod {
       const f = await res.json()
       onProgress?.(f)
       if (f.state === 'done') return f.done || ids
-      if (f.state === 'error') throw new Error(f.error || 'The download in the cloud stopped.')
+      if (f.state === 'error') throw DISK_FULL.test(f.error || '') ? diskError(diskFullWords()) : new Error(f.error || 'The download in the cloud stopped.')
     }
   }
 
   // A local file (a character LoRA or RefMod) into the volume's models folder, through the running pod's
-  // gate in 64 MB chunks, then checked against its SHA-256 there.
+  // gate in 64 MB chunks, then checked against its SHA-256 there. The first chunk says the whole size, so a gate
+  // that can see the volume is too full stops before anything is sent (507); a full disk mid-way is a 507 too, and
+  // either comes back as an error with code 'disk_full' and plain words (#110).
   async uploadModel(url, token, localFile, remotePath) {
     this.onLog(`Uploading ${path.basename(localFile)}…`)
     const size = fs.statSync(localFile).size
@@ -323,17 +343,30 @@ export class RunPod {
         const buf = Buffer.alloc(Math.min(this.chunk, size - offset))
         fs.readSync(fd, buf, 0, buf.length, offset)
         hash.update(buf)
-        const res = await this.fetch(`${url}/iv/upload?path=${encodeURIComponent(remotePath)}&offset=${offset}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: buf })
-        if (!res.ok) throw new Error(`Uploading ${path.basename(localFile)} failed (${res.status}): ${(await res.text()).slice(0, 200)}`)
+        const res = await this.fetch(`${url}/iv/upload?path=${encodeURIComponent(remotePath)}&offset=${offset}${offset === 0 ? `&size=${size}` : ''}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: buf })
+        if (!res.ok) throw await uploadError(res, `Uploading ${path.basename(localFile)}`, path.basename(localFile))
         if (size === 0) break
       }
     } finally {
       fs.closeSync(fd)
     }
     const res = await this.fetch(`${url}/iv/upload?path=${encodeURIComponent(remotePath)}&sha256=${hash.digest('hex')}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
-    if (!res.ok) throw new Error(`Saving ${path.basename(localFile)} in the cloud failed (${res.status}): ${(await res.text()).slice(0, 200)}`)
+    if (!res.ok) throw await uploadError(res, `Saving ${path.basename(localFile)} in the cloud`, path.basename(localFile))
     return res.json()
   }
+}
+
+// What a refused upload chunk means, in words: a full disk (the gate's 507, or a disk error in the text) is its own
+// error with the gate's numbers; anything else keeps the status and the first of the body.
+export async function uploadError(res, doing, file) {
+  const text = await res.text().catch(() => '')
+  let body = null
+  try {
+    body = JSON.parse(text)
+  } catch {}
+  // the pod's own words when it gave them (the training pod names its training volume), else ours
+  if (res.status === 507 || body?.disk === 'full' || DISK_FULL.test(text)) return diskError(body?.disk === 'full' && body.error ? body.error : diskFullWords({ file }), { freeGb: body?.freeGb ?? null, totalGb: body?.totalGb ?? null, file })
+  return Object.assign(new Error(`${doing} failed (${res.status}): ${(body?.error || text).slice(0, 200)}`), { status: res.status })
 }
 
 // The node packs that ship inside IV Studio (its own, Viggle Remake's): models.json's node_packs with "bundled".

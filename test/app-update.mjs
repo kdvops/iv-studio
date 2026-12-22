@@ -104,6 +104,24 @@ await ok('check: a cloud ComfyUI, one that is down, and a failing check never th
   assert.equal(err.status, 'error')
   assert.equal(err.error, 'Manager timed out')
 })
+await ok("check: 'isn't running' is looked at again, so a ComfyUI that started since shows its updates (#101)", async () => {
+  let up = false
+  const calls = []
+  const studio = { comfy: { remote: false, url: 'http://127.0.0.1:8188' }, comfyUpdates: async () => (calls.push('check'), info()) }
+  const u = new AppUpdate({ studio, comfyUp: async () => up, isLocal: () => true, install: async () => {}, dataDir: tmp() })
+  // the check as the update finishes downloading, while ComfyUI is still starting
+  assert.equal((await u.check({ version: '1.2.6' })).summary.reason, 'down')
+  assert.equal((await u.check({ version: '1.2.6' })).summary.reason, 'down')
+  up = true
+  // the pop-up opens (no force) once ComfyUI is ready: it checks again instead of repeating "isn't running"
+  const s = await u.check({ version: '1.2.6' })
+  assert.equal(s.status, 'done')
+  assert.equal(s.summary.kind, 'updates')
+  assert.equal(calls.length, 1)
+  // a real answer is still kept for the hour
+  await u.check({ version: '1.2.6' })
+  assert.equal(calls.length, 1)
+})
 await ok('run: just IV Studio installs at once and leaves ComfyUI alone', async () => {
   const { u, calls } = make()
   const steps = []

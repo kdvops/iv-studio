@@ -30,7 +30,7 @@ ok('MiniMax H3 is first, the default, and not in More models', () => {
   assert.equal(MODELS[0].id, 'h3')
   assert.equal(modelOf('nope').id, 'h3')
   assert.ok(!MORE_MODELS.some((m) => m.id === 'h3'))
-  assert.deepEqual(MORE_MODELS.map((m) => m.id).sort(), ['ltx', 'magi2', 'seedance'])
+  assert.deepEqual(MORE_MODELS.map((m) => m.id).sort(), ['happywan', 'kling45', 'ltx', 'magi2', 'muse2', 'seedance'])
 })
 
 ok('every route names a known provider and a payer; local models have none', () => {
@@ -143,10 +143,10 @@ ok('first / last frame only names the character, on both', () => {
   assert.ok(m.notes.some((x) => /only named/.test(x)))
 })
 
-ok('Create: H3 card, More models picker, Add a provider, no Higgsfield sign-in boxes', () => {
+ok('Create: the model picker, Add a provider, no Higgsfield sign-in boxes', () => {
   const c = src('../src/renderer/src/components/Create.jsx')
-  assert.match(c, /function ModelPicker/)
-  assert.match(c, /More models/)
+  assert.match(c, /<ModelPicker\s/)
+  assert.match(c, /pickerModels/)
   assert.match(c, /Add a provider/)
   assert.match(c, /readyRoutes\(form\.engine/)
   assert.doesNotMatch(c, /const ENGINES/)
@@ -155,7 +155,7 @@ ok('Create: H3 card, More models picker, Add a provider, no Higgsfield sign-in b
 
 ok('Settings: one Providers section in place of Comfy account and Higgsfield', () => {
   const s = src('../src/renderer/src/components/Settings.jsx')
-  assert.match(s, /\['providers', 'Providers'\]/)
+  assert.match(s, /\['providers', 'Providers'[,\]]/)
   assert.doesNotMatch(s, /\['account', 'Comfy account'\]|\['higgsfield', 'Higgsfield'\]/)
   assert.match(s, /<ProvidersCard/)
   const p = src('../src/renderer/src/components/Providers.jsx')

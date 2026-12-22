@@ -27,7 +27,8 @@ const RELEASES = 'https://github.com/hollisorg/iv-studio/releases/latest'
 let state = { status: 'idle', version: app.getVersion(), available: null, percent: null, error: null, checkedAt: null, manual: MANUAL, portable: PORTABLE, mac: MAC, why: null }
 export const updateState = () => state
 
-export function initUpdater(onChange) {
+// allowed: () => false while nothing may leave this PC (Local only in Incognito, localonly.js): no check is made
+export function initUpdater(onChange, { allowed = null } = {}) {
   const set = (patch) => {
     state = { ...state, ...patch }
     onChange(state)
@@ -70,6 +71,7 @@ export function initUpdater(onChange) {
 
   const check = async () => {
     if (state.status === 'downloading' || state.status === 'ready') return state
+    if (allowed && !allowed()) return state
     try {
       await autoUpdater.checkForUpdates()
     } catch {

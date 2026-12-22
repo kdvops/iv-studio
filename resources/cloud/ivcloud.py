@@ -61,11 +61,12 @@ def requirements_without_torch(text):
 
 
 def catalog(cloud, manifest):
-    """Every model the cloud can download, by id."""
+    """Every model the cloud can download, by id. Opt-in models (a licence the person accepts on their own PC first,
+    such as deroping's non-commercial one) are left out: their node packs never go to the cloud either."""
     out = {}
     gated = set(cloud.get("gatedRepos", []))
     for m in list(manifest.get("models", [])) + list(cloud.get("extraModels", [])):
-        if m.get("url"):
+        if m.get("url") and not m.get("optIn"):
             repo = re.search(r"huggingface\.co/([^/]+/[^/]+)/", m["url"])
             if not m.get("gated") and repo and repo.group(1) in gated:
                 m = {**m, "gated": f"https://huggingface.co/{repo.group(1)}"}
@@ -350,3 +351,36 @@ def listing(root):
 
 def present(models, root):
     return [m["id"] for m in models if target(root, m).exists()]
+
+
+# A full disk: ENOSPC (28) on an ordinary disk, EDQUOT (122) on RunPod's network volumes, which have a quota. Python's
+# own words for them, for an error that only kept its message (a download thread, a failed command).
+DISK_FULL_ERRNOS = (28, 122)
+DISK_FULL_TEXT = re.compile(r"No space left on device|Disk quota exceeded|\[Errno (28|122)\]|ENOSPC|EDQUOT", re.I)
+
+
+def disk_full(e):
+    """Whether an error (or its message) means the disk the file was going to is full (#110)."""
+    if isinstance(e, OSError) and e.errno in DISK_FULL_ERRNOS:
+        return True
+    return bool(DISK_FULL_TEXT.search(str(e)))
+
+
+def disk_space(path):
+    """(free, total) bytes where path lives, or (None, None). A network volume's quota can be smaller than the
+    total the filesystem reports, so these are a guide, not the last word."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        import shutil
+
+        u = shutil.disk_usage(p)
+        return u.free, u.total
+    except OSError:
+        return None, None
+
+
+def disk_words(what="the models volume"):
+    """The plain sentence IV Studio shows for a full disk (no errno, no traceback)."""
+    return f"Your cloud storage is full: {what} has no room left, so nothing more can be saved there. Make the volume bigger, then start a new cloud GPU so it sees the new size."

@@ -108,11 +108,14 @@ export class Voices {
   }
 
   // The words in a recording. Any format: it goes to the engine as a 16 kHz WAV.
-  async transcribe(file) {
+  // Voice typing (voicetype.js) asks with local: true (this PC's engine even while rendering in the cloud, so the
+  // recording never leaves the PC), a language or none, device 'cpu' while a render has the GPU, and room: false.
+  async transcribe(file, { local = false, language = null, device = null, room = true } = {}) {
     const wav = path.join(os.tmpdir(), `ivs-asr-${randomUUID().slice(0, 8)}.wav`)
     try {
       await this.ffmpegTo(file, wav, ['-ac', '1', '-ar', '16000'])
-      const out = await this.eng().call('transcribe', { file: wav })
+      const extra = { ...(language ? { language } : {}), ...(device ? { device } : {}) }
+      const out = await (local ? this.engine : this.eng()).call('transcribe', { file: wav, ...extra }, { room })
       this.releaseSoon()
       return String(out.text || '').trim()
     } finally {
@@ -251,12 +254,13 @@ export class Voices {
   lines(voiceId = null) {
     return this.allLines().filter((l) => !voiceId || l.voiceId === voiceId)
   }
-  deleteLine(id) {
+  // files: false leaves the file to the caller (Select, then Delete, sends it to the Recycle Bin first: bulkdelete.js).
+  deleteLine(id, { files = true } = {}) {
     const all = this.allLines()
     const line = all.find((l) => l.id === id)
     if (!line) throw new Error(`No line ${id}.`)
     writeJson(this.linesFile(), all.filter((l) => l.id !== id))
-    if (!all.some((l) => l.id !== id && l.file === line.file)) fs.rmSync(line.file, { force: true })
+    if (files && !all.some((l) => l.id !== id && l.file === line.file)) fs.rmSync(line.file, { force: true })
     return { deleted: id }
   }
 

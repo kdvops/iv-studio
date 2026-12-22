@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom'
 import { ask } from './Confirm'
 import StageBoard from './StageBoard'
 import { cameraWords, defaultStage, previsWords, stagingWords } from '../../../service/staging'
+import { ideaFromCards } from '../../../service/refcards'
+import MicButton from './MicButton'
+import { referenceIdea } from '../../../service/imagerefs'
 
 const HARNESS_NAME = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes' }
 // The writers the header's menu switches between (the same setting as Settings → Prompt writer). Context IR is paid per
@@ -161,6 +164,57 @@ export function writerBlocker(status, engine) {
   )
 }
 // a writer's name for the run history ("written by Claude")
+// "Booting up Your Local AI": the local writer (Ollama on this PC) isn't started with IV Studio; it starts when it's
+// first needed, and its model loads into memory on its first answer. around() runs a write behind that: Ollama is
+// started first (prompts:boot), then, while the answer is on its way, the bar says the model is loading until Ollama
+// holds it, and the button goes back to "Writing…". Other writers, and an Ollama on another PC, write straight away.
+export function useLocalBoot() {
+  const [boot, setBoot] = useState(null) // null | { stage: 'starting' | 'loading', model }
+  function watch(model) {
+    let done = false
+    setBoot({ stage: 'loading', model })
+    const tick = async () => {
+      if (done) return
+      const names = await window.ivstudio.prompts.loaded().catch(() => [])
+      if (done) return
+      if (names.includes(model)) return setBoot(null)
+      setTimeout(tick, 1000)
+    }
+    setTimeout(tick, 400)
+    return () => (done = true)
+  }
+  async function around(engine, status, make) {
+    if (engine !== 'local' || status?.local === false) return make()
+    // a running Ollama answers at once: show the bar only when the start takes a moment
+    const slow = setTimeout(() => setBoot({ stage: 'starting' }), 300)
+    let stop = null
+    try {
+      const b = await window.ivstudio.prompts.boot()
+      clearTimeout(slow)
+      setBoot(null)
+      if (b?.managed && !b.loaded) stop = watch(b.model)
+      return await make()
+    } finally {
+      clearTimeout(slow)
+      stop?.()
+      setBoot(null)
+    }
+  }
+  return { boot, around }
+}
+export function LocalBoot({ boot }) {
+  if (!boot) return null
+  return (
+    <div className="writer-boot" role="status" aria-live="polite">
+      <span className="mono writer-boot-title">Booting up Your Local AI</span>
+      <div className="bar">
+        <span className="indeterminate" />
+      </div>
+      <span className="small dim">{boot.stage === 'starting' ? 'Starting Ollama on this PC. The first time can take up to a minute.' : `Loading ${boot.model} into memory. Writing starts as soon as it’s in.`}</span>
+    </div>
+  )
+}
+
 export const writerName = (id) => ({ local: 'the local writer', claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', openai: 'your OpenAI-compatible server', openrouter: 'OpenRouter', contextir: 'Context IR' })[id] || id
 
 // keep: a key that keeps the idea typed here when the page goes away (useKeptText)
@@ -208,6 +262,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
   const [undo, setUndo] = useState(null)
   // the prompt goes back with who wrote it, for the run's history
   const [busy, run] = useLasting(lastingKey, (text) => (setUndo(current || ''), onWritten(text, chosen)), onLate)
+  const localBoot = useLocalBoot()
   async function pickWriter(id) {
     try {
       await pick(id)
@@ -217,7 +272,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
   }
 
   // Context IR is MiniMax's H3 rewriter: a Seedance shot is written by the local writer instead
-  const engine = ['seedance', 'magi2'].includes(context.engine) && chosen === 'contextir' ? 'local' : chosen
+  const engine = ['seedance', 'magi2', 'happywan', 'kling45', 'muse2'].includes(context.engine) && chosen === 'contextir' ? 'local' : chosen
   const harness = engine === 'claude' || engine === 'codex' || engine === 'hermes'
   const blocker = writerBlocker(status, engine)
 
@@ -242,11 +297,14 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
     if (writeNow && idea.trim() && status) (setWriteNow(false), write())
   }, [writeNow, idea, status])
 
+  // an empty idea is fine when the reference cards say what everyone does (refcards.js): the cards are the idea
+  const cardIdea = context?.mode === 'reference' ? ideaFromCards(context.media || []) : ''
+  const ideaText = idea.trim() ? idea : cardIdea
   async function write() {
     const staged =
-      (board && stage?.people?.length ? `${idea.trim()}\nStaging (follow it exactly): ${stagingWords(stage)}\nCamera: ${cameraWords(stage)}.` : idea) +
+      (board && stage?.people?.length ? `${ideaText.trim()}\nStaging (follow it exactly): ${stagingWords(stage)}\nCamera: ${cameraWords(stage)}.` : ideaText) +
       (previsN ? `\n${previsWords(previs.stage, previsN)} Say so in the prompt, with these words.` : '')
-    await run(() => window.ivstudio.prompts.write({ ...context, idea: staged, writer: engine }), (err) => notify(err.message))
+    await run(() => localBoot.around(engine, status, () => window.ivstudio.prompts.write({ ...context, idea: staged, writer: engine })), (err) => notify(err.message))
   }
 
   return (
@@ -255,15 +313,17 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
         <span className="mono label writer-label">✦ Write it for me</span>
         <span className="writer-engine-pick">
           <WriterMenu status={status} engine={engine} onPick={pickWriter} />
-          {['seedance', 'magi2'].includes(context.engine) && <span className="mono dim small"> · Seedance guide</span>}
+          {['seedance', 'magi2', 'happywan', 'kling45', 'muse2'].includes(context.engine) && <span className="mono dim small"> · Seedance guide</span>}
         </span>
       </div>
       <div className="writer-row">
-        <textarea rows={compact ? 2 : 2} value={idea} placeholder={context.sequence ? 'What happens in this shot, in plain words' : 'Your idea in plain words, e.g. Tess in a parked car at night admits she kept the letter'} onChange={(e) => setIdea(e.target.value)} />
-        <button className="btn btn-primary" disabled={busy || !idea.trim() || !!blocker} onClick={write}>
-          {busy ? 'Writing…' : current?.trim() ? 'Rewrite prompt' : 'Write my prompt'}
+        <textarea rows={compact ? 2 : 2} value={idea} placeholder={context.sequence ? 'What happens in this shot, in plain words' : cardIdea ? `Or leave it empty: your cards say “${cardIdea.length > 70 ? `${cardIdea.slice(0, 68)}…` : cardIdea}”` : 'Your idea in plain words, e.g. Tess in a parked car at night admits she kept the letter'} onChange={(e) => setIdea(e.target.value)} />
+        <MicButton />
+        <button className="btn btn-primary" disabled={busy || !ideaText.trim() || !!blocker} onClick={write}>
+          {busy ? (localBoot.boot ? 'Booting up…' : 'Writing…') : current?.trim() ? 'Rewrite prompt' : 'Write my prompt'}
         </button>
       </div>
+      <LocalBoot boot={localBoot.boot} />
       {names && (
         <div className="writer-staged">
           {board && stage?.people?.length ? (
@@ -391,6 +451,9 @@ const pickedCounts = new Map()
 // story + onStory: the story kept by the page; lastingKey + onLate as PromptWriter's (GitHub #40).
 export function StoryWriter({ character, shotSeconds, existing, onShots, notify, story: storyProp, onStory, lastingKey = null, onLate = null }) {
   const [busy, run] = useLasting(lastingKey, onShots, onLate)
+  // the writer chosen in Settings; Context IR hands stories to the local writer
+  const { status, engine: setWriter } = useToolWriter(null)
+  const localBoot = useLocalBoot()
   const [open, setOpen] = useState(() => !!storyProp || busy)
   const [storyLocal, setStoryLocal] = useState('')
   const story = storyProp ?? storyLocal
@@ -403,7 +466,7 @@ export function StoryWriter({ character, shotSeconds, existing, onShots, notify,
 
   async function write() {
     if (existing && !(await ask({ title: 'Replace your shots?', message: 'The shots you have are replaced with new ones written from the story.', confirm: 'Write new shots', danger: true }))) return
-    await run(() => window.ivstudio.prompts.story({ story, shots: count, seconds: shotSeconds, character }), (err) => notify(err.message))
+    await run(() => localBoot.around(setWriter === 'contextir' ? 'local' : setWriter, status, () => window.ivstudio.prompts.story({ story, shots: count, seconds: shotSeconds, character })), (err) => notify(err.message))
   }
 
   if (!open)
@@ -421,6 +484,7 @@ export function StoryWriter({ character, shotSeconds, existing, onShots, notify,
         </button>
       </div>
       <textarea rows={4} value={story} placeholder="A few sentences: who, where, what happens and what they say. {char} works here." onChange={(e) => setStory(e.target.value)} />
+      <MicButton />
       <div className="writer-row tight">
         <div className="segmented">
           {[2, 3, 4, 5, 6].map((n) => (
@@ -430,9 +494,10 @@ export function StoryWriter({ character, shotSeconds, existing, onShots, notify,
           ))}
         </div>
         <button className="btn btn-primary" disabled={busy || !story.trim()} onClick={write}>
-          {busy ? 'Writing…' : 'Write the shots'}
+          {busy ? (localBoot.boot ? 'Booting up…' : 'Writing…') : 'Write the shots'}
         </button>
       </div>
+      <LocalBoot boot={localBoot.boot} />
       <p className="small dim writer-note">Uses the writer chosen in Settings (the local one if that's Context IR). Each shot follows the join rules so they play as one take.</p>
     </div>
   )
@@ -442,22 +507,26 @@ export function StoryWriter({ character, shotSeconds, existing, onShots, notify,
 // its own guide (service/imagewriter.js). With no idea but a prompt, it rewrites that prompt for this model. The
 // menu is the Images page's own writer (remembered like every tool's); Context IR writes H3 shots only, so pictures
 // go to the local writer then. A model that uses a negative prompt gets one written too.
-export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [], triggers = [], current = '', negative = '', usesNegative = false, onWritten, notify, go }) {
+export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [], cards = [], triggers = [], current = '', negative = '', usesNegative = false, onWritten, notify, go }) {
   // kept when switching to Video and back (GitHub #62)
   const [idea, setIdea] = useKeptText('images:writer')
   const { status, engine: chosen, pick } = useToolWriter('images')
   const engine = chosen === 'contextir' ? 'local' : chosen
   const [busy, setBusy] = useState(false)
   const [undo, setUndo] = useState(null)
+  const localBoot = useLocalBoot()
   const blocker = writerBlocker(status, engine)
-  const edit = mode === 'edit'
+  // Reference (imagerefs.js): the pictures are references for a new picture, and an empty idea comes from the cards
+  const reference = mode === 'reference'
+  const edit = mode === 'edit' || reference
   const harness = engine === 'claude' || engine === 'codex' || engine === 'hermes'
   const sees = harness || (viaOpenAi(engine) ? status?.openai?.vision : status?.models?.find((m) => m.name === status.model)?.vision)
+  const cardIdea = reference && !current.trim() ? referenceIdea(cards) : ''
   const rewriteOnly = !idea.trim() && !!current.trim()
   async function write() {
     setBusy(true)
     try {
-      const out = await window.ivstudio.prompts.image({ family, model, mode, aspect, idea: idea.trim(), current, refs, triggers, writer: engine })
+      const out = await localBoot.around(engine, status, () => window.ivstudio.prompts.image({ family, model, mode, aspect, idea: idea.trim(), current, refs, cards, triggers, writer: engine }))
       setUndo({ prompt: current, negative })
       onWritten(out, engine)
     } catch (err) {
@@ -476,14 +545,16 @@ export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [
         </span>
       </div>
       <div className="writer-row">
-        <textarea rows={2} value={idea} placeholder={edit ? 'What to change, in plain words, e.g. make it night and keep her face' : 'Your idea in plain words, e.g. an old farmer in a golden field at sunset'} onChange={(e) => setIdea(e.target.value)} aria-label="Your idea in plain words" />
-        <button className="btn btn-primary" disabled={busy || (!idea.trim() && !current.trim()) || !!blocker} onClick={write} title={rewriteOnly ? `Rewrites the prompt below the way ${familyLabel} reads prompts` : undefined}>
-          {busy ? 'Writing…' : rewriteOnly ? `Rewrite for ${familyLabel}` : current.trim() ? 'Rewrite prompt' : 'Write my prompt'}
+        <textarea rows={2} value={idea} placeholder={cardIdea ? `Or leave it empty: your cards say “${cardIdea.length > 70 ? `${cardIdea.slice(0, 68)}…` : cardIdea}”` : reference ? 'The new picture in plain words, e.g. she wears the jacket in the café, at night' : edit ? 'What to change, in plain words, e.g. make it night and keep her face' : 'Your idea in plain words, e.g. an old farmer in a golden field at sunset'} onChange={(e) => setIdea(e.target.value)} aria-label="Your idea in plain words" />
+        <MicButton />
+        <button className="btn btn-primary" disabled={busy || (!idea.trim() && !current.trim() && !cardIdea) || !!blocker} onClick={write} title={rewriteOnly ? `Rewrites the prompt below the way ${familyLabel} reads prompts` : undefined}>
+          {busy ? (localBoot.boot ? 'Booting up…' : 'Writing…') : rewriteOnly ? `Rewrite for ${familyLabel}` : current.trim() ? 'Rewrite prompt' : 'Write my prompt'}
         </button>
       </div>
+      <LocalBoot boot={localBoot.boot} />
       {edit && refs.length > 0 && !blocker && (
         <p className={`small writer-note ${sees ? 'dim' : 'pink'}`}>
-          ✦ {sees ? `Looks at your ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} and writes the change for them.` : viaOpenAi(engine) ? `The ${engine === 'openrouter' ? 'OpenRouter model chosen' : 'OpenAI-compatible writer'} doesn't see pictures, so it writes from your words alone.` : `${status?.model || 'The writer model'} can't see pictures, so it writes from your words alone.`}
+          ✦ {sees ? `Looks at your ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} and writes ${reference ? 'the new picture from them, each named the way the model reads it' : 'the change for them'}.` : viaOpenAi(engine) ? `The ${engine === 'openrouter' ? 'OpenRouter model chosen' : 'OpenAI-compatible writer'} doesn't see pictures, so it writes from your words alone.` : `${status?.model || 'The writer model'} can't see pictures, so it writes from your words alone.`}
         </p>
       )}
       {blocker && (

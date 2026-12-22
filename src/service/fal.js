@@ -20,6 +20,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { mimeOf } from './higgsfield.js'
+import { picturePrice } from './imagerefs.js'
 
 export const FAL_KEYS_PAGE = 'https://fal.ai/dashboard/keys'
 const QUEUE = () => (process.env.IV_STUDIO_FAL_QUEUE || 'https://queue.fal.run').replace(/\/+$/, '')
@@ -154,14 +155,25 @@ export const SEEDANCE_FAL = {
   flashFrames: 'bytedance/seedance-2.5/flash/image-to-video',
   flashReference: 'bytedance/seedance-2.5/flash/reference-to-video'
 }
+// Seedance 2.6 on fal (2026-12-18): the same inputs as 2.5, no Draft, 720p / 1080p / 4K
+export const SEEDANCE26_FAL = {
+  text: 'bytedance/seedance-2.6/text-to-video',
+  frames: 'bytedance/seedance-2.6/image-to-video',
+  reference: 'bytedance/seedance-2.6/reference-to-video'
+}
 // fal's price per second of video without a reference clip (its model pages, 2026-11-30). With a reference clip fal
 // bills the clip's seconds too, at a lower rate, so those takes are quoted as "about".
-export const SEEDANCE_FAL_USD_PER_SECOND = { draft: 0.2205, '720p': 0.473, '1080p': 1.164, flash480: 0.1345, flash720: 0.3024 }
+// Seedance 2.6 (fal's pages, 2026-12-18) bills tokens: (height x width x seconds x 24) / 1024, at $0.0226 per 1,000
+// tokens at 720p, $0.0248 at 1080p, $0.0100 at 4K: for 16:9, 1280x720 / 1920x1080 / 3840x2160 a second.
+const SEEDANCE26_PER_KTOKEN = { s26_720: 0.0226, s26_1080: 0.0248, s26_4k: 0.01 }
+const SEEDANCE26_PIXELS = { s26_720: 1280 * 720, s26_1080: 1920 * 1080, s26_4k: 3840 * 2160 }
+const per26 = (t) => (SEEDANCE26_PIXELS[t] * 24) / 1024 / 1000 * SEEDANCE26_PER_KTOKEN[t]
+export const SEEDANCE_FAL_USD_PER_SECOND = { draft: 0.2205, '720p': 0.473, '1080p': 1.164, flash480: 0.1345, flash720: 0.3024, s26_720: per26('s26_720'), s26_1080: per26('s26_1080'), s26_4k: per26('s26_4k') }
 // with reference clips: fal's token rate drops (0.0128 / 0.0214 at 480p and 720p, 0.0140 / 0.0234 at 1080p) and the
 // clips' own seconds are billed
-const WITH_VIDEO = { draft: 0.0128 / 0.0214, '720p': 0.0128 / 0.0214, '1080p': 0.014 / 0.0234, flash480: 1, flash720: 1 }
+const WITH_VIDEO = { draft: 0.0128 / 0.0214, '720p': 0.0128 / 0.0214, '1080p': 0.014 / 0.0234, flash480: 1, flash720: 1, s26_720: 0.0136 / 0.0226, s26_1080: 0.0148 / 0.0248, s26_4k: 0.0062 / 0.01 }
 export const SEEDANCE_FAL_FINAL_USD_PER_SECOND = 1.164
-export const SEEDANCE_FAL_TIERS = ['draft', '720p', '1080p', 'flash480', 'flash720']
+export const SEEDANCE_FAL_TIERS = ['draft', '720p', '1080p', 'flash480', 'flash720', 's26_720', 's26_1080', 's26_4k']
 
 const usd = (v) => Math.round(v * 100) / 100
 
@@ -184,12 +196,14 @@ const ASPECTS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']
 export function seedanceFalInput(plan, n = 1, urls = { pictures: [], videos: [], audios: [] }) {
   const { request: r, node, resolved } = plan
   const flash = r.tier.startsWith('flash')
-  const resolution = r.tier === 'draft' || r.tier === 'flash480' ? '480p' : r.tier === 'flash720' ? '720p' : r.tier
+  const v26 = r.tier.startsWith('s26_')
+  const resolution = r.tier === 'draft' || r.tier === 'flash480' ? '480p' : r.tier === 'flash720' ? '720p' : v26 ? { s26_720: '720p', s26_1080: '1080p', s26_4k: '4k' }[r.tier] : r.tier
+  const EP = v26 ? SEEDANCE26_FAL : null
   const prompt = String(r.prompt).replace(/@(image|video|audio)(\d+)/gi, (_, k, d) => `@${k[0].toUpperCase()}${k.slice(1).toLowerCase()}${d}`)
   const base = { prompt, resolution, duration: String(resolved.seconds), generate_audio: r.audio !== false }
   if (r.tier === 'draft') base.draft = true
   if (node.cls === 'ByteDance2FirstLastFrameNode') {
-    return { endpoint: flash ? SEEDANCE_FAL.flashFrames : SEEDANCE_FAL.frames, input: { ...base, image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) } }
+    return { endpoint: EP ? EP.frames : flash ? SEEDANCE_FAL.flashFrames : SEEDANCE_FAL.frames, input: { ...base, image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) } }
   }
   if (node.cls === 'ByteDance2ReferenceNodeV2') {
     const input = { ...base, aspect_ratio: ASPECTS.includes(r.aspect) ? r.aspect : '16:9', task: node.task === 'extend' ? 'extension' : 'reference' }
@@ -197,9 +211,9 @@ export function seedanceFalInput(plan, n = 1, urls = { pictures: [], videos: [],
     if (urls.pictures.length) input.image_urls = urls.pictures
     if (urls.videos.length) input.video_urls = urls.videos
     if (urls.audios.length) input.audio_urls = urls.audios
-    return { endpoint: flash ? SEEDANCE_FAL.flashReference : SEEDANCE_FAL.reference, input }
+    return { endpoint: EP ? EP.reference : flash ? SEEDANCE_FAL.flashReference : SEEDANCE_FAL.reference, input }
   }
-  return { endpoint: flash ? SEEDANCE_FAL.flashText : SEEDANCE_FAL.text, input: { ...base, aspect_ratio: ASPECTS.includes(r.aspect) ? r.aspect : '16:9' } }
+  return { endpoint: EP ? EP.text : flash ? SEEDANCE_FAL.flashText : SEEDANCE_FAL.text, input: { ...base, aspect_ratio: ASPECTS.includes(r.aspect) ? r.aspect : '16:9' } }
 }
 
 // A take's video and draft id from fal's result.
@@ -209,7 +223,8 @@ export const falVideoOf = (result) => ({ url: result?.video?.url || null, draftI
 // Each is a picture "family" in Create's Image side, like ChatGPT Images: no ComfyUI, paid per picture on the
 // person's fal key. price: USD per picture (fal's pages, 2026-11-30); editPerRef: what each reference adds to an edit.
 // shape: how the model takes the picture's shape ('aspect' → aspect_ratio, 'size' → image_size), count: the most
-// pictures one request makes (1 = one request per picture).
+// pictures one request makes (1 = one request per picture). refMp: for a 'size' model, the megapixels a picture made
+// from references (Reference) is asked for at, as width and height in the shape picked (fal's edit pages, 2026-12-13).
 export const FAL_FAMILIES = [
   {
     id: 'fal-nano-banana',
@@ -220,9 +235,32 @@ export const FAL_FAMILIES = [
     maxRefs: 10,
     shape: 'aspect',
     count: 4,
-    price: 0.04,
+    // fal bills it by tokens (2026-12-08: $35.294 per million picture tokens, a 1K picture is 1,120, plus its thinking
+    // tokens at $8.823 per million), so the price is fal's estimate, shown as "about"
+    price: 0.05,
+    about: true,
     note: 'Google’s picture model on your fal.ai key: strong at keeping a face or product across pictures, and at lettering.',
     tips: 'Write it in plain sentences: the subject, the place, the light and the style. Put exact words in quotes. To edit, say what to change and what to keep.'
+  },
+  {
+    // Google's newest (released 2026-12-08). Listed only when the fal.ai key is saved; also on the Higgsfield plan and
+    // Comfy credits (nanobanana3.js). background: opaque, so a picture never comes back see-through by itself.
+    id: 'fal-nano-banana-3',
+    label: 'Nano Banana 3',
+    maker: 'Google',
+    generate: 'google/nano-banana-3',
+    edit: 'google/nano-banana-3/edit',
+    maxRefs: 14,
+    shape: 'aspect',
+    resolution: '1K',
+    extra: { background: 'opaque' },
+    count: 4,
+    // the same token prices as 2.1: a 1K picture is about $0.04, and its thinking about $0.01
+    price: 0.05,
+    about: true,
+    onlyWithKey: true,
+    note: 'Google’s newest picture model (December 2026) on your fal.ai key: up to 14 references, and lettering it reads before it draws.',
+    tips: 'Write it as a description, not a list of words: what it’s for, the subject, the place, the light and the camera. Name each reference by its order. Say what you want, not what you don’t.'
   },
   {
     id: 'fal-seedream',
@@ -234,7 +272,11 @@ export const FAL_FAMILIES = [
     shape: 'size',
     count: 4,
     price: 0.0405,
+    // an edit is sent with no size, so fal makes it at its default 2K: $0.0525 a picture (fal's page, 2026-12-08)
+    editPrice: 0.0525,
     editPerRef: 0.012,
+    // Reference asks for its 2K too (about 4 MP; fal takes 0.92 to 8.3 MP as width and height), at the edit price
+    refMp: 4,
     note: 'ByteDance’s picture model on your fal.ai key: sharp 2K pictures, good with several references at once.',
     tips: 'Describe the picture in a sentence or two, then the style. To edit, name what changes; the references keep the rest.'
   },
@@ -264,6 +306,7 @@ export const FAL_FAMILIES = [
     // fal bills it by tokens ($30 per million image tokens), so the price is fal's estimate, shown as "about"
     price: 0.06,
     about: true,
+    refMp: 1,
     note: 'OpenAI’s picture model on your fal.ai key, billed by fal (not your ChatGPT plan). Good at layouts and lettering.',
     tips: 'Write it the way you’d ask ChatGPT, in full sentences. Put exact words in quotes.'
   },
@@ -287,23 +330,34 @@ const SIZES = { '1:1': 'square_hd', '16:9': 'landscape_16_9', '9:16': 'portrait_
 // fal's aspect_ratio choices for the 'aspect' models (IV Studio's 3:2, 2:3 and 21:9 included)
 const FAL_ASPECTS = ['21:9', '16:9', '3:2', '4:3', '1:1', '3:4', '2:3', '9:16']
 
-// The price of a picture set: { usd, perPicture, about }.
-export function falPicturePrice(fam, { count = 1, refs = 0, mode = 'generate' } = {}) {
-  const each = fam.price + (mode === 'edit' ? (fam.editPerRef || 0) * refs : 0)
-  return { usd: usd(each * count), perPicture: usd(each), about: !!fam.about }
+// The price of a picture set: { usd, perPicture, about }. Edit and Reference both pay the edit price and per reference
+// (imagerefs.js picturePrice, which the window uses too).
+export const falPicturePrice = (fam, opts = {}) => picturePrice(fam, opts)
+
+// width and height at about mp megapixels in this shape, on a 32-pixel grid
+const sizeAt = (aspect, mp) => {
+  const [a, b] = String(aspect).split(':').map(Number)
+  const ar = a && b ? a / b : 1
+  const px = mp * 1024 * 1024
+  return { width: Math.round(Math.sqrt(px * ar) / 32) * 32, height: Math.round(Math.sqrt(px / ar) / 32) * 32 }
 }
 
 // The requests for a picture set: [{ endpoint, input, pictures }] (one per request; a model that makes several at
-// once gets one request for all of them). refUrls: the references' fal addresses (Edit).
+// once gets one request for all of them). refUrls: the references' fal addresses (Edit and Reference).
+// Edit follows picture 1: an aspect model gets aspect_ratio auto (fal: "auto uses the first reference image") and a
+// size model no image_size. Reference makes the shape picked: aspect_ratio, or image_size as width and height (refMp).
 export function falPictureRequests(fam, { mode = 'generate', prompt, aspect = '1:1', count = 1, refUrls = [], seed = null }) {
   const n = Math.max(1, Math.min(4, Math.round(Number(count) || 1)))
+  const withRefs = mode === 'edit' || mode === 'reference'
   const input = { prompt }
-  if (fam.shape === 'aspect') input.aspect_ratio = FAL_ASPECTS.includes(aspect) ? aspect : '1:1'
+  if (fam.shape === 'aspect') input.aspect_ratio = mode === 'edit' ? 'auto' : FAL_ASPECTS.includes(aspect) ? aspect : '1:1'
+  else if (mode === 'reference') input.image_size = sizeAt(FAL_ASPECTS.includes(aspect) ? aspect : '1:1', fam.refMp || 1)
   else if (mode !== 'edit') input.image_size = SIZES[aspect] || 'square_hd'
   if (fam.resolution) input.resolution = fam.resolution
+  if (fam.extra) Object.assign(input, fam.extra)
   if (Number.isInteger(seed)) input.seed = seed
-  if (mode === 'edit') input.image_urls = refUrls
-  const endpoint = mode === 'edit' ? fam.edit : fam.generate
+  if (withRefs) input.image_urls = refUrls
+  const endpoint = withRefs ? fam.edit : fam.generate
   if (fam.count > 1) return [{ endpoint, input: { ...input, num_images: n }, pictures: n }]
   return Array.from({ length: n }, (_, i) => ({ endpoint, input: { ...input, ...(Number.isInteger(seed) ? { seed: seed + i } : {}) }, pictures: 1 }))
 }

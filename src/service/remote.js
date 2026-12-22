@@ -6,6 +6,14 @@
 export const DLSS_FPS = [0, 30, 50, 60, 120] // what the DLSS program accepts
 export const CLOUD_FPS = [0, 48, 72, 120] // RIFE multiplies 24 fps by a whole number
 export const CLOUD_UPSCALER = 'RealESRGAN_x2plus.pth'
+export const UPSCALER_2D_FILE = /^minimax_h3_latent_upscaler_2d/i
+export const UPSCALER_2D_ID = 'upscaler2d' // its models.json id
+// Settings → Your PC → Latent upscaler: what a finish's latent upscale uses. 2D when its model is on this PC (the
+// default), else the 3D one; sharpness 1 (most faithful) to 6 (sharpest).
+export function upscalerPick(s = {}) {
+  const sharpness = Math.min(6, Math.max(1, Math.round(Number(s.upscaleSharpness) || 1)))
+  return { use: s.latentUpscaler === '3d' ? '3d' : '2d', sharpness }
+}
 
 const isLink = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
 const MODEL_FILE = /\.(safetensors|gguf|sft|pth|pt|ckpt|bin)$/i
@@ -23,6 +31,10 @@ export function capabilities(objectInfo, systemStats) {
     fps: objectInfo.DLSS5_Enhance_Video ? DLSS_FPS : objectInfo['RIFE VFI'] ? CLOUD_FPS : [0],
     // ComfyUI 0.44+ has the H3 latent upscaler built in (the same LBH weights, from models/latent_upscale_models)
     coreUpscaler: !!(objectInfo.MiniMaxH3LatentUpscaleWithModel && objectInfo.LatentUpscaleModelLoader),
+    // LBH's 2D latent upscaler (Seed Hunter v3.6's pick: sharper and closer than the 3D one at most sizes, with a
+    // sharpness 1 to 6): its node from the same LBH pack, and the file ComfyUI lists for it (null until downloaded)
+    upscaler2dNode: !!objectInfo.MinimaxH3LatentUpscalerNode2D,
+    upscaler2d: comboOptions(objectInfo.MinimaxH3LatentUpscalerNode2D?.input?.required?.model_name).find((o) => UPSCALER_2D_FILE.test(String(o).replace(/\\/g, '/').split('/').pop())) || null,
     // KJNodes' per-step preview with H3's tiny VAE (models/vae_approx/taeh3.safetensors), for live previews
     livePreview: comboOptions(objectInfo.ModelPreviewOverrideKJ?.input?.optional?.tiny_vae).includes(LIVE_TAE),
     // the same node for everything else (sequences, pictures, Replace, effects...), with whichever tiny VAEs there are
@@ -128,8 +140,23 @@ function resolve(g, v) {
 // upscaleSize: a finish's size after the latent upscale (plan.js resolved.upscaleSize). With it, on a ComfyUI that
 // has the built-in upscaler, the LBH node pack's upscaler becomes ComfyUI's own: the same model and size, faster,
 // without its memory spikes. Without it, or on an older ComfyUI, the LBH node stays.
-export function adaptGraph(graph, caps, { upscaleSize = null } = {}) {
+// upscaler (upscalerPick): with use '2d' and the 2D model on this ComfyUI, every LBH 3D upscale becomes LBH's 2D
+// node at the same size (its mode inputs kept), at the picked sharpness; it then stays the LBH node (ComfyUI's own
+// loader is the 3D one). With '3d', or without the 2D model, nothing changes.
+export function adaptGraph(graph, caps, { upscaleSize = null, upscaler = null } = {}) {
   const g = structuredClone(graph)
+  if (upscaler?.use === '2d' && caps.upscaler2d && caps.upscaler2dNode) {
+    for (const [id, node] of Object.entries(g)) {
+      if (node.class_type !== 'MinimaxH3LatentUpscaler3D') continue
+      const inp = node.inputs || {}
+      const mode = Object.fromEntries(Object.entries(inp).filter(([k]) => k === 'mode' || k.startsWith('mode.')))
+      g[id] = {
+        class_type: 'MinimaxH3LatentUpscalerNode2D',
+        inputs: { latent: inp.latent, model_name: caps.upscaler2d, ...mode, sharpness: upscaler.sharpness || 1, align: inp.align ?? 32, temporal_chunking: inp.enable_temporal_chunking === false ? 'single pass' : 'chunked', ...(inp.enable_temporal_chunking === false ? {} : { 'temporal_chunking.chunk_frames': 32 }), force_unload: inp.force_unload ?? true, device: inp.device || 'cuda', precision: inp.precision || 'fp16' },
+        _meta: { ...(node._meta || {}), title: 'Minimax H3 Latent Upscaler (2D)' }
+      }
+    }
+  }
   if (caps.coreUpscaler && upscaleSize) {
     for (const [id, node] of Object.entries(g)) {
       if (node.class_type !== 'MinimaxH3LatentUpscaler3D') continue

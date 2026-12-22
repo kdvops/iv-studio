@@ -18,23 +18,43 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
 import { ASPECTS } from './plan.js'
+import { refName, untagged } from './imagewriter.js'
+import { aliasList, autoPictureModels, firstMoment, looksAnimal, looksEnglish, sketchMegapixels, sketchMoment, sketchRefs, sketchStaging, shotProps, stillFraming } from './sketchplan.js'
 import { SPEED_IDS, SPEEDS, applySpeed, finishFor, isSpeed } from './speed.js'
 import { LTX, writeLtx } from './ltx.js'
 import { DEFAULT_LOCAL_MODEL, jpegOf, localChat, localWriterModel, noMusic, unloadOllama, writeHarness, writeLocal } from './prompter.js'
 import { askWriter, continuityCheck, writerSees, coverageRules, promptVariants, rewritePrompt, shotListCsv, shotListMarkdown } from './filmcraft.js'
 import { parseScript, sceneText } from './screenplay.js'
 import { applyOps, titleLines, tracksOf } from './timeline.js'
-import { applyTrim, blackStretches, captionCues, colorGrades, EDITOR_ROUNDS, fitMusic, snapToBeats, tidyWatch, trimOf, watchBrief, watchFrames, WATCH_SCHEMA, WATCH_SYSTEM } from './editor.js'
+import { applyTrim, blackStretches, captionCues, colorGrades, EDITOR_ROUNDS, fitMusic, snapToBeats, tidyWatch, trimOf, trimToLine, watchBrief, watchFrames, WATCH_SCHEMA, WATCH_SYSTEM } from './editor.js'
 import { barEnergy, barsOf, sectionsOf } from './musicvideo.js'
 import { findBeats } from './reel.js'
 import { FORMATS } from './edits.js'
 import { spawn } from 'node:child_process'
-import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
+import { canUse, LENGTH, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeSeedance } from './seedwriter.js'
 import { AD_BEATS, AD_RULES, adBrief, adLogline, adUser, BEAT_IDS, beatsOf, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
+import { fitSeconds, languageWarning, LINE_MODES, lineFitWarning, lineLanguage, lineModeOf, padArgs, padTarget, SAMPLE_SECONDS, spokenLength, withVoiceSample } from './filmspeech.js'
+import { lineSpan } from './ranking.js'
+import { familyOf } from './civitai.js'
+import { pictureModel, showFor } from './bible.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
+// a project file's kind by its extension (Projects → Files)
+const FILE_KINDS = { picture: /\.(png|jpe?g|webp|bmp|gif)$/i, video: /\.(mp4|mov|webm|mkv|m4v)$/i, sound: /\.(wav|mp3|flac|m4a|ogg|aac)$/i }
+export const fileKind = (file) => Object.keys(FILE_KINDS).find((k) => FILE_KINDS[k].test(String(file))) || null
+const samePath = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(String(b)).toLowerCase()
+// what a project file can be used for, and which kinds of file and project each takes (one: only one file at a time)
+export const FILE_USES = {
+  cover: { label: 'The cover', kinds: ['picture'], one: true },
+  face: { label: 'A cast face', kinds: ['picture'], kindOf: ['short', 'ad'] },
+  place: { label: 'A place', kinds: ['picture'], kindOf: ['short', 'ad'] },
+  prop: { label: 'A prop', kinds: ['picture'], kindOf: ['short', 'ad'] },
+  product: { label: 'The product', kinds: ['picture'], kindOf: ['ad'] },
+  music: { label: 'The music', kinds: ['sound'], one: true },
+  cut: { label: 'In the cut', kinds: ['video', 'picture', 'sound'] }
+}
 const first = (x) => String(x || '').split(/\s+/)[0].toLowerCase() // people match by first name
 // the film's video model (MiniMax H3 by default, or LTX 2.5, GitHub #34) and each shot's own pick: filmmodels.js shotVideo
 // a paid pick films through the queue (film-timeline plan phase F3, builders plan B3): queuePaid prices it and lines it
@@ -52,6 +72,19 @@ const readJson = (file, fallback) => {
     return fallback
   }
 }
+// A film's or a shot's picture LoRAs as they're kept (GitHub #128): [{ name, strength, title?, family? }], each name
+// once. family is what it was picked as; the LoRA's family on this PC (My LoRAs) decides when it's drawn with.
+export function pictureLoraList(list) {
+  const out = []
+  for (const l of Array.isArray(list) ? list : []) {
+    const name = String(l?.name || '').trim()
+    if (!name || out.some((x) => x.name === name)) continue
+    const s = Number(l.strength)
+    out.push({ name, strength: Number.isFinite(s) ? Math.round(s * 100) / 100 : 1, ...(l.title ? { title: String(l.title) } : {}), ...(l.family ? { family: String(l.family) } : {}) })
+  }
+  return out
+}
+const sameLoras = (a, b) => JSON.stringify((a || []).map((l) => [l.name, l.strength])) === JSON.stringify((b || []).map((l) => [l.name, l.strength]))
 const STEPS = ['idea', 'story', 'cast', 'board', 'film', 'watch']
 const FORMAT_FOR = { '16:9': '1080p', '9:16': 'vertical', '1:1': 'square' }
 const DONE = ['success', 'error', 'cancelled']
@@ -69,18 +102,18 @@ const ROUTE_RULES = `You are a film's director. The person who made the film giv
 Answer with JSON only: who, shot (its number, or 0), and why in one short sentence to the person.`
 const ROUTE_SCHEMA = { type: 'object', properties: { who: { type: 'string', enum: ['art', 'reviewer', 'editor'] }, shot: { type: 'number' }, why: { type: 'string' } }, required: ['who', 'shot', 'why'] }
 
-const SHOT_RULES = `You are a film director breaking one scene of a screenplay into shots for an AI video model. Each shot is one continuous camera take of 3 to 10 seconds with native sound.
+export const SHOT_RULES = `You are a film director breaking one scene of a screenplay into shots for an AI video model. Each shot is one continuous camera take of 3 to 10 seconds with native sound.
 - Keep the scene's order. Cover its action within the seconds you are given for the scene: when there's more than fits, keep the moments that tell the story and every spoken line.
 - Every line of dialogue appears in exactly one shot, word for word, and a shot has at most one speaker. A long speech can be split over shots, each with its own part.
 - Open with a shot that shows where we are, then go closer when people talk or do something small.
-- action: what we see, present tense, one or two concrete sentences: who, where, what they do and how. Name people by their names. No camera words here.
+- action: what we see, present tense, one or two concrete sentences: who, where, what they do and how. The first sentence is how the shot opens, as one moment. Name people by their names. No camera words here.
 - A shot never cuts. Something like "close-up on her hand, then cut to a wide shot" is two shots: write them as two.
 - staging: where each person is at the start of the shot by screen side (screen-left is the viewer's left, not the character's), which way they face, who they look at and how far apart they are, and where they move. With two people, keep the camera on one side of the line between them for the whole scene, so they stay on the same sides of the frame.
 - camera: one shot size and the camera's movement (e.g. "Wide, slow push in", "Close-up, handheld"), never two sizes with an arrow. Choose the framing that shows the action: hands and the object for a small action, enough body and floor for a movement, the face for a reaction.
 - ends: how the shot leaves things: where each person is and which way they face, where their hands and the important props are, who they look at and which way anyone is moving. The next shot starts from exactly that, unless the scene says otherwise.
-- characters: the names of the people on screen (from the cast list, or as the script names them).
+- characters: the names of the people on screen (from the cast list, or as the script names them). Only people and animals who are really there: anyone or anything seen only on a screen, in a photo or on a broadcast (a face on a monitor, soldiers on the news, a rover on a display) is not a character; describe it in action instead.
 - speaker and line: who speaks in this shot and their exact words, or "" for both.
-- seconds: 3 to 10. A spoken line needs about 1 second per 2.5 words plus 1 second.
+- seconds: 3 to 10. H3 speaks fast: a spoken line needs about 1 second per 3.5 words plus 1 second. Give a shot with a line that, plus only the time something visible needs (something appearing, a walk, a reaction). Spare seconds with nothing to see get filled with the line said again or made-up words.
 - Don't add lines, people, props or camera moves the script doesn't have. A quiet reaction can carry a moment.`
 const SHOT_SCHEMA = {
   type: 'object',
@@ -438,17 +471,148 @@ export function withRoom(prompt, { place, description, people = [], sketch = tru
   ].join('\n')
 }
 
-// A storyboard still's prompt: a film still of the shot, in the film's look.
-export function sketchPrompt({ action, camera, place, time, description, look, faces = [], staging, outfits = [] }) {
+// A shot prompt with its place's and props' names in English outside the spoken lines (GitHub #126): pairs
+// [[original, English]]. Whole names only, in any case; the words inside <d>...</d> stay exactly as they are.
+export function namesInEnglish(text, pairs = []) {
+  const esc = (s) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+  const use = pairs
+    .filter(([a, b]) => String(a || '').trim().length > 2 && String(b || '').trim() && String(a).trim().toLowerCase() !== String(b).trim().toLowerCase())
+    .sort((x, y) => y[0].length - x[0].length)
+  if (!use.length) return String(text || '')
+  // an English article just before the name goes when the English name brings its own ("in the Werkplaats")
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])((?:the|a|an)\\s+)?(${use.map(([a]) => esc(a)).join('|')})(?![\\p{L}\\p{N}])`, 'giu')
+  const to = (m, article = '', name) => {
+    const en = use.find(([a]) => new RegExp(`^${esc(a)}$`, 'iu').test(name))?.[1].trim() ?? name
+    const out = article && !/^(?:the|a|an)\s/i.test(en) ? `${article}${en}` : en
+    return /^\p{Lu}/u.test(m) ? out.replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : out
+  }
+  return String(text || '').split(/(<d>[\s\S]*?<\/d>)/).map((part, i) => (i % 2 ? part : part.replace(re, to))).join('')
+}
+
+// The writer's brief for putting a sketch's words into English (GitHub #118).
+const ENGLISH_RULES = `You translate short texts from a film into plain English for a picture model.
+"texts" is a list. Give back "english": exactly one entry per text, in the same order.
+Keep the meaning and keep it short; add nothing. Keep people's names as they are. Translate the names of places and objects ("de fiets" is "the bike").
+A text that is already English stays exactly as it is. An empty text stays empty.`
+
+// A storyboard still's prompt: a film still of the shot's first moment, in the film's look.
+// The pictures go in this order: faces, then things (a product, props), then the place (placeRef), each named the way
+// the drawing family reads them (refName: <Picture 1> on MiniMax H3 Image, <image1> on Qwen Image 2.1, GitHub #118).
+// others: people on screen with no picture in this sketch (over the model's limit), named in words, as are things
+// with no picture (thingWords: [{ name, description }]).
+// present: everyone in the shot (faces and others by default), for the closing "only people" line (GitHub #125);
+// animals: the ones of them that are animals; aliases: { name: [other names the words use for them] }.
+// The words (action, staging, camera) come in already cut to the shot's first moment with only the people in it
+// (sketchplan.js sketchMoment, sketchStaging): sketchPlan does that.
+// MiniMax H3 Image gets the prompt its own guide asks for (h3imagePrompt): when IV Studio's prompt named the people
+// out of frame and asked for several moments, it drew strangers and doubles in one-person shots.
+export function sketchPrompt(opts) {
+  if (opts.family === 'h3image') return h3imagePrompt(opts)
+  const { action, camera, place, time, description, look, faces = [], things = [], placeRef = false, others = [], thingWords = [], staging, outfits = [], family = null } = opts
+  const total = faces.length + things.length + (placeRef ? 1 : 0)
+  const ref = (i) => (untagged(family, total) ? 'the image' : refName(family, i))
+  const moment = firstMoment(action)
   return [
-    `Cinematic film still, ${camera ? `${camera.replace(/[.\s]+$/, '').toLowerCase()} framing` : 'medium shot'}.`,
-    faces.length ? `${faces.map((f, i) => `${f} is the person in picture ${i + 1}`).join('; ')}; keep their face.` : '',
-    ...outfits.map(([n, o]) => `${n} wears ${String(o).replace(/[.\s]+$/, '')}.`),
-    action,
-    staging ? `${staging.replace(/[.\s]+$/, '')}.` : '',
-    place ? `${place}${time ? `, ${time.toLowerCase()}` : ''}${description ? `: ${description}` : ''}.` : '',
+    `Cinematic film still, ${camera ? `${bare(camera).replace(/^\w/, (c) => c.toLowerCase())} framing` : 'medium shot'}.`,
+    faces.length ? `${faces.map((f, i) => `${f} is the person in ${ref(i + 1)}`).join('; ')}; keep their face.` : '',
+    ...things.map((t, i) => `${cap(t.name)} looks exactly like ${ref(faces.length + i + 1)}.`),
+    ...others.map((o) => `${o.name} is also in the shot${o.description ? `: ${bare(o.description)}` : ''}.`),
+    ...thingWords.filter((t) => t.description).map((t) => `${cap(t.name)}: ${bare(t.description)}.`),
+    ...outfits.map(([n, o]) => `${n} wears ${bare(o)}.`),
+    moment ? `${bare(moment)}.` : '',
+    staging ? `${bare(staging)}.` : '',
+    place ? `${place}${time ? `, ${time.toLowerCase()}` : ''}${description ? `: ${bare(description)}` : ''}.` : '',
+    placeRef ? `The place looks like ${ref(total)}.` : '',
     look ? `Look: ${look}.` : 'Natural light, realistic, shallow depth of field.',
-    'One single frame: no split screen, no collage, no text, no captions, no borders.'
+    'The first moment of the shot only. Each person appears once.',
+    onlyPeople(presentOf(opts), opts.animals),
+    'One single frame: no split screen, no collage, no text, no captions, no borders, and no written words on screens, signs or paper.'
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+const cap = (s) => String(s || '').replace(/^\w/, (c) => c.toUpperCase())
+const bare = (s) => String(s || '').replace(/[.\s]+$/, '')
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const count = (n, one, many) => `${NUMBERS[n] || n} ${n === 1 ? one : many}`
+const listed = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
+// everyone in the shot once, by first name: present, else the faces and the others
+function presentOf({ present = null, faces = [], others = [] }) {
+  const seen = new Set()
+  return (present || [...faces, ...others.map((o) => o.name)]).filter((n) => n && !seen.has(firstWord(n)) && seen.add(firstWord(n)))
+}
+const firstWord = (n) => String(n || '').trim().split(/\s+/)[0].toLowerCase()
+// The closing fact about who is in the picture (GitHub #125): MiniMax's guide states exclusions as facts ("No
+// additional people appear."). label: how each is called in the prompt (a name, or <Subject N> on H3 Image).
+function onlyPeople(present, animals = [], label = (n) => n) {
+  if (!present.length) return ''
+  const isAnimal = (n) => (animals || []).some((a) => firstWord(a) === firstWord(n))
+  const people = present.filter((n) => !isAnimal(n))
+  const beasts = present.filter(isAnimal)
+  const all = present.map(label)
+  if (!beasts.length && people.length === 1) return `${all[0]} is the only person in the image; no additional people appear.`
+  if (!beasts.length) return `Exactly ${count(people.length, 'person', 'people')} appear: ${listed(all)}. These are the only people in the image; no additional people appear, and each of them appears once.`
+  if (!people.length) return `Exactly ${count(beasts.length, 'animal', 'animals')} ${beasts.length === 1 ? 'appears' : 'appear'}: ${listed(all)}. No people appear in the image, and no additional animals appear.`
+  return `Exactly ${count(people.length, 'person', 'people')} and ${count(beasts.length, 'animal', 'animals')} appear: ${listed(all)}. These are the only people and animals in the image; no additional people or animals appear, and each of them appears once.`
+}
+
+// A sketch for MiniMax H3 Image, written the way its own guide reads an edit with reference pictures
+// (resources/guides/images/h3image.md, from MiniMax's h3-image-prompt-writing skill; GitHub #125): each picture
+// defined as a Subject, the overview opening with "The target image", a relationship for each Subject (what stays,
+// what changes), one frozen moment, and the exclusions as facts with the number of people. The people with a face
+// picture are called by their Subject everywhere, so no name is left for the model to draw as someone new.
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function h3imagePrompt({ action, camera, place, time, description, look, faces = [], things = [], placeRef = false, others = [], thingWords = [], staging, outfits = [], present = null, animals = [], aliases = {} }) {
+  const subjectOf = new Map()
+  faces.forEach((f, i) => subjectOf.set(firstWord(f), `<Subject ${i + 1}>`))
+  const thingSubject = (i) => `<Subject ${faces.length + i + 1}>`
+  const placeSubject = `<Subject ${faces.length + things.length + 1}>`
+  const placePicture = `<Picture ${faces.length + things.length + 1}>`
+  // a face's names (its own, its role's and any other the words use) become its Subject: longest first
+  // (a whole name in any case, "close-up van mila"; one word of a longer name only with its capital, so "Old Man"
+  // never turns "an old workbench" into a Subject)
+  const swaps = faces
+    .flatMap((f, i) => [f, ...(aliases[f] || [])].flatMap((n) => {
+      const whole = String(n || '').trim().replace(/\s+/g, ' ')
+      const words = whole.split(' ').filter((w) => w.length >= 2 && w !== whole && !/^(?:the|a|an|de|het|een|mr|mrs|ms|dr)$/i.test(w))
+      return [[whole, true], ...words.map((w) => [w, false])].map(([n, any]) => ({ n, any, s: `<Subject ${i + 1}>` }))
+    }))
+    .filter((x) => x.n)
+    .sort((a, b) => b.n.length - a.n.length)
+  const subjects = (text) => {
+    let t = String(text || '')
+    for (const { n, any, s } of swaps) t = t.replace(new RegExp(`(?:\\bthe\\s+)?(?<![\\p{L}\\p{N}<])${esc(n)}(?![\\p{L}\\p{N}>])`, 'giu'), (m) => (any || /^\p{Lu}/u.test(m.replace(/^the\s+/i, '')) ? s : m))
+    return t.replace(/(<Subject \d+>)(?:\s+\1)+/g, '$1')
+  }
+  const who = presentOf({ present, faces, others })
+  const label = (n) => subjectOf.get(firstWord(n)) || n
+  // the framing: the camera's shot size ("a close-up of <Subject 1>"), with the people in it when it names nobody
+  let frame = subjects(stillFraming(camera)) || 'medium shot'
+  if (/^(?:wide|medium|medium wide|extreme wide|full|long)$/i.test(frame)) frame += ' shot'
+  const inFrame = who.map(label)
+  if (inFrame.length && !/<Subject \d+>|\b(?:of|on|with)\b/.test(frame)) frame += ` of ${listed(inFrame)}`
+  const article = /^(?:a|an|the)\s/i.test(frame) ? '' : /^[aeiou]/i.test(frame) ? 'an ' : 'a '
+  const setting = place ? `, set in ${place}${time ? `, ${time.toLowerCase()}` : ''}` : ''
+  const outfit = new Map(outfits.map(([n, o]) => [firstWord(n), bare(o)]))
+  const moment = firstMoment(action)
+  return [
+    ...faces.map((f, i) => `The person in <Picture ${i + 1}> is <Subject ${i + 1}>.`),
+    ...things.map((t, i) => `${cap(t.name)} in <Picture ${faces.length + i + 1}> is ${thingSubject(i)}.`),
+    placeRef ? `The surroundings in ${placePicture} are ${placeSubject}.` : '',
+    `The target image is a cinematic film still: ${article}${frame}${setting}.`,
+    ...faces.map((f, i) => `<Subject ${i + 1}> is partially preserved; the face, hair and identity remain, while the pose, framing and light change.${outfit.has(firstWord(f)) ? ` <Subject ${i + 1}> wears ${subjects(outfit.get(firstWord(f)))}.` : ''}`),
+    ...things.map((t, i) => `${thingSubject(i)} is partially preserved; its shape, colours, materials${t.kind === 'product' ? ', label and logo' : ' and markings'} remain, while its position and light change${t.kind === 'product' ? '' : ' to fit the shot'}.`),
+    placeRef ? `${placeSubject} serves as a weak reference for the surroundings: its materials, light and colours carry over, with freely adapted forms, and the viewpoint follows the shot.` : '',
+    ...others.map((o) => `${o.name} is also in the image${o.description ? `: ${bare(o.description)}` : ''}.`),
+    ...outfits.filter(([n]) => !subjectOf.has(firstWord(n))).map(([n, o]) => `${n} wears ${bare(o)}.`),
+    ...thingWords.filter((t) => t.description).map((t) => `${cap(t.name)}: ${bare(t.description)}.`),
+    moment ? `${subjects(bare(moment))}.` : '',
+    staging ? `${subjects(bare(staging))}.` : '',
+    place && description ? `${place}${time ? `, ${time.toLowerCase()}` : ''}: ${bare(description)}.` : '',
+    look ? `Look: ${bare(look)}.` : 'Natural light, realistic, shallow depth of field.',
+    'The image shows one frozen moment: the opening of the shot.',
+    onlyPeople(who, animals, label),
+    'One single frame: no split screen, no collage and no borders. The image contains no text, letters or numbers, and no written words on screens, signs or paper.'
   ]
     .filter(Boolean)
     .join(' ')
@@ -469,13 +633,13 @@ export function propPrompt({ name, description, look }) {
 }
 // The props that matter (the look book): the writer names them from the script, each with one fixed look.
 export const PROPS_RULES = `You are the art department of a short film. From the script:
-1. props: list the 1 to 4 physical objects that matter: ones the story turns on, or that appear in more than one shot. Not people, clothes, places, buildings or furniture. For each, give its name as the script calls it ("the blue bowl") and its look in one sentence: colour, material, shape, size and finish, so it can be made the same in every shot. If no object matters, give an empty list.
+1. props: list the 1 to 4 physical objects that matter: ones the story turns on, or that appear in more than one shot. Not people, clothes, places, buildings or furniture. For each, give its name as the script calls it ("the blue bowl"), its look in one sentence: colour, material, shape, size and finish, so it can be made the same in every shot, and its other names: the other words the script uses for it, in the script's own language too ("bowl", "dish", "kom"), or an empty list. If no object matters, give an empty list.
 2. places: for each place you are given, its look in one or two sentences, so it can be drawn once and kept the same in every shot: what kind of place it is, what is in it and where, the materials, the light and the weather at that time of day. No people, and no signs or lettering.
 Use what the script says; where it says nothing, choose something plain that fits. Answer with JSON only.`
 export const PROPS_SCHEMA = {
   type: 'object',
   properties: {
-    props: { type: 'array', maxItems: 4, items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' } }, required: ['name', 'description'] } },
+    props: { type: 'array', maxItems: 4, items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' }, aliases: { type: 'array', maxItems: 6, items: { type: 'string' } } }, required: ['name', 'description', 'aliases'] } },
     places: { type: 'array', maxItems: 12, items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' } }, required: ['name', 'description'] } }
   },
   required: ['props', 'places']
@@ -562,8 +726,8 @@ export function animaticPlan(scenes) {
 export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
-  // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null, jobStarted = () => {}, oneAtATime = () => false }) {
+  // (breakdown progress, renders). loras: () => the LoRAs on this PC (civitai.js), for the family of each picture LoRA.
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null, jobStarted = () => {}, oneAtATime = () => false, loras = () => null }) {
     this.dir = path.join(dataDir, 'productions')
     // the take reviewer (review.js) and what it and the look book are doing (agentic phase 1)
     this.reviewer = reviewer
@@ -589,6 +753,7 @@ export class Productions {
     this.voices = voices
     this.previs = previs // the staging board in motion (previs.js), for shots whose camera arcs
     this.images = images
+    this.loras = loras
     this.catalog = catalog // the ready-made characters, for faces of presets that have none of their own
     this.edits = edits
     this.localCopy = localCopy
@@ -601,6 +766,7 @@ export class Productions {
     this.running = new Map() // production id -> breakdown promise
     this.writing = new Set() // production ids whose script is being written
     this.filming = new Map() // production id -> { speaking: shot id or null, waiting: Set of shot ids } while lines are said
+    this.retrying = new Set() // production ids whose failed shots are being sent again (retryFailed)
   }
 
   file = (id) => path.join(this.dir, `${id}.json`)
@@ -618,7 +784,7 @@ export class Productions {
         const pic = (xs) => (xs || []).flatMap((x) => x.pictures || []).find((f) => f && fs.existsSync(f))
         // the one the person picked comes first
         const own = p.cover && fs.existsSync(p.cover) ? p.cover : null
-        return { id: p.id, kind: p.kind === 'ad' ? 'ad' : 'short', name: p.name, logline: p.logline, aspect: p.aspect, step: p.step || (shots.length ? 'board' : p.scenes.length ? 'cast' : 'idea'), scenes: p.scenes.length, shots: shots.length, cover: own || shots.find((s) => s.sketch)?.sketch || pic(p.locations) || pic(p.props) || null, coverPicked: !!own, editId: p.editId || null, editorCut: !!p.editor?.rounds?.length, updatedAt: p.updatedAt }
+        return { id: p.id, kind: p.kind === 'ad' ? 'ad' : p.kind === 'open' ? 'open' : 'short', files: (p.files || []).length, name: p.name, logline: p.logline, aspect: p.aspect, step: p.step || (shots.length ? 'board' : p.scenes.length ? 'cast' : 'idea'), scenes: p.scenes.length, shots: shots.length, cover: own || shots.find((s) => s.sketch)?.sketch || pic(p.locations) || pic(p.props) || null, coverPicked: !!own, editId: p.editId || null, editorCut: !!p.editor?.rounds?.length, updatedAt: p.updatedAt }
       })
   }
   get(id) {
@@ -635,14 +801,16 @@ export class Productions {
     return p
   }
   // kind: 'short' (a short film) or 'ad' (a commercial, wizard plan W2: its brief in p.ad, adbrief.js)
+  // kind 'open': an empty project, a folder of files with no steps yet; it picks a kind later (update { kind }) or never
   create({ kind = 'short', name, logline = '', aspect, targetSeconds, script = '', ad = null } = {}) {
     const isAd = kind === 'ad'
+    const isOpen = kind === 'open'
     const brief = isAd ? adBrief(ad || {}) : null
-    name = name || (isAd ? 'Untitled commercial' : 'Untitled film')
+    name = name || (isAd ? 'Untitled commercial' : isOpen ? 'Untitled project' : 'Untitled film')
     aspect = aspect || (isAd ? PLATFORMS[brief.platform].aspect : '16:9')
     targetSeconds = targetSeconds || (isAd ? 15 : 120)
     if (!ASPECTS[aspect]) throw new Error(`aspect must be ${Object.keys(ASPECTS).join(', ')}.`)
-    const p = { id: randomUUID().slice(0, 8), kind: isAd ? 'ad' : 'short', name, logline, aspect, targetSeconds, step: 'idea', createdAt: now(), cast: [], locations: [], props: [], look: { notes: '', loras: [] }, script: { text: script }, scenes: [], breakdown: null, editId: null, ...(isAd ? { ad: brief } : {}) }
+    const p = { id: randomUUID().slice(0, 8), kind: isAd ? 'ad' : isOpen ? 'open' : 'short', name, logline, aspect, targetSeconds, step: 'idea', createdAt: now(), cast: [], locations: [], props: [], look: { notes: '', loras: [] }, script: { text: script }, scenes: [], breakdown: null, editId: null, files: [], ...(isAd ? { ad: brief } : {}) }
     if (script) Object.assign(p, this.parsed(p, script))
     return this.write(p)
   }
@@ -656,7 +824,20 @@ export class Productions {
     const p = this.get(id)
     const oldOutfits = new Map((p.cast || []).map((c) => [first(c.as), String(c.outfit || '').trim()]))
     const oldAngles = new Map((p.locations || []).map((l) => [l.id, l.angles || []]))
+    const oldVoices = new Map((p.cast || []).filter((c) => !c.characterId && c.voice).map((c) => [first(c.as), c.voice]))
     for (const k of ['name', 'logline', 'aspect', 'targetSeconds', 'look', 'cast', 'locations', 'props', 'step']) if (patch[k] !== undefined) p[k] = patch[k]
+    // an empty project picks its kind once: a short film or a commercial (its files and name stay)
+    if (patch.kind !== undefined && patch.kind !== p.kind) {
+      if (p.kind !== 'open') throw new Error('Only an empty project can pick a kind.')
+      if (!['short', 'ad'].includes(patch.kind)) throw new Error('kind must be short or ad.')
+      p.kind = patch.kind
+      p.step = 'idea'
+      if (p.kind === 'ad') {
+        p.ad = adBrief({})
+        if (patch.aspect === undefined) p.aspect = PLATFORMS[p.ad.platform].aspect
+        if (!patch.targetSeconds) p.targetSeconds = 15
+      }
+    }
     // a commercial's brief: product, call to action, where it runs, brand (adbrief.js). Where it runs sets the shape,
     // and the product's line is the idea the rest of the wizard reads.
     if (patch.ad !== undefined) {
@@ -674,7 +855,23 @@ export class Productions {
       // spend: the most a film's paid suggestions may come to, per money (filmmodels.js applySuggestions); none: never applied
       const limit = (x) => (Number(x) > 0 ? Math.round(Number(x) * 100) / 100 : undefined)
       const spend = Object.fromEntries(['comfyUsd', 'hfCredits', 'hfKeyUsd', 'falUsd'].map((k) => [k, limit(s.spend?.[k])]).filter(([, x]) => x !== undefined))
-      p.settings = { picture: typeof s.picture === 'string' && s.picture ? s.picture : 'auto', speed: s.speed || null, video: s.video || 'h3', ...(Object.keys(spend).length ? { spend } : {}) }
+      // pictureLoras: LoRAs for every picture drawn for the film (GitHub #128); a picked model of another family keeps
+      // them on the list, they just aren't sent (pictureLoras())
+      const loras = pictureLoraList(s.pictureLoras)
+      const before = p.settings?.pictureLoras || []
+      // pictureModel: one checkpoint of the picked family instead of its first (GitHub #128), for a fine-tune next to
+      // the original. Only with a picked family; picking another family drops it unless the same change names one.
+      const picture = typeof s.picture === 'string' && s.picture ? s.picture : 'auto'
+      const famChanged = picture !== (p.settings?.picture || 'auto')
+      const beforeModel = p.settings?.pictureModel || null
+      // the window sends every setting back, so only a checkpoint that differs from the one before counts as given anew
+      const givenNew = patch.settings?.pictureModel !== undefined && (patch.settings.pictureModel || null) !== beforeModel
+      const pictureModel = picture !== 'auto' && (!famChanged || givenNew) && typeof s.pictureModel === 'string' && s.pictureModel.trim() ? s.pictureModel.trim() : null
+      p.settings = { picture, speed: s.speed || null, video: s.video || 'h3', ...(Object.keys(spend).length ? { spend } : {}), ...(LINE_MODES.includes(s.lineMode) ? { lineMode: s.lineMode } : {}), ...(loras.length ? { pictureLoras: loras } : {}), ...(pictureModel ? { pictureModel } : {}) }
+      // sketches drawn with the old list are older than the film now, as after an outfit change (a shot with its own list keeps its sketch)
+      if (!sameLoras(before, loras)) for (const sc of p.scenes || []) for (const sh of sc.shots || []) if ((sh.sketch || sh.sketchSet) && !Array.isArray(sh.sketchLoras)) sh.sketchStale = true
+      // and every sketch drawn with another checkpoint of the same family (a new family asks to redraw in the window)
+      if (!famChanged && beforeModel !== pictureModel) for (const sc of p.scenes || []) for (const sh of sc.shots || []) if (sh.sketch || sh.sketchSet) sh.sketchStale = true
     }
     // the cut's one music track ({ file, name, volume } or null) and the crew's settings ({ review: false } turns the
     // take reviewer off for this film)
@@ -683,13 +880,26 @@ export class Productions {
     if (!ASPECTS[p.aspect]) throw new Error(`aspect must be ${Object.keys(ASPECTS).join(', ')}.`)
     if (!STEPS.includes(p.step || 'idea')) throw new Error(`step must be ${STEPS.join(', ')}.`)
     // a place keeps its drawn angles when the new list doesn't give them
-    p.locations = (p.locations || []).map((l) => ({ id: l.id || id6(), name: l.name || 'Location', description: l.description || '', pictures: l.pictures || [], angles: l.angles || oldAngles.get(l.id) || [] }))
+    // sketchEn: its words in English for sketches, kept until they change (GitHub #118)
+    const enOf = (l) => (l.sketchEn?.key ? { sketchEn: l.sketchEn } : {})
+    p.locations = (p.locations || []).map((l) => ({ id: l.id || id6(), name: l.name || 'Location', description: l.description || '', pictures: l.pictures || [], angles: l.angles || oldAngles.get(l.id) || [], ...enOf(l) }))
     // outfit: what they wear in this film, in every sketch and shot of them (GitHub #37)
-    p.cast = (p.cast || []).map((c) => ({ ...(c.characterId ? { characterId: c.characterId, as: c.as } : { as: c.as, characterId: null, description: c.description || '', face: c.face || null }), ...(String(c.outfit || '').trim() ? { outfit: String(c.outfit).trim() } : {}) }))
-    p.props = (p.props || []).map((l) => ({ id: l.id || id6(), name: l.name || 'Prop', description: l.description || '', pictures: l.pictures || [] }))
+    p.cast = (p.cast || []).map((c) => ({ ...(c.characterId ? { characterId: c.characterId, as: c.as } : { as: c.as, characterId: null, description: c.description || '', face: c.face || null }), ...(String(c.outfit || '').trim() ? { outfit: String(c.outfit).trim() } : {}), ...enOf(c) }))
+    // aliases: the prop's other names, so a shot that calls the bike "bicycle" or "fiets" still finds it (GitHub #119)
+    // someone the person took out (leaveOut) and then cast again is back in the film
+    if (p.leftOut) p.leftOut = p.leftOut.filter((n) => !p.cast.some((c) => first(c.as) === first(n)))
+    p.props = (p.props || []).map((l) => ({ id: l.id || id6(), name: l.name || 'Prop', description: l.description || '', pictures: l.pictures || [], ...(aliasList(l).length ? { aliases: aliasList(l) } : {}), ...enOf(l) }))
     // a changed outfit: their sketches redraw, and their shot prompts were written for the old clothes
     const changed = p.cast.filter((c) => (oldOutfits.get(first(c.as)) || '') !== (c.outfit || '')).map((c) => first(c.as))
     if (changed.length) this.markOutfitShots(p, changed)
+    // a made-up role's voice (#121) stays with the role: { voiceId } from the Voices library, or { sample }; a cast
+    // entry sent without voice keeps the one it had, voice: null takes it off
+    p.cast = p.cast.map((c) => {
+      if (c.characterId) return c
+      const given = (patch.cast || []).find((x) => x && !x.characterId && first(x.as) === first(c.as))
+      const v = given && 'voice' in given ? given.voice : oldVoices.get(first(c.as))
+      return v && (v.voiceId || v.sample) ? { ...c, voice: { ...(v.voiceId ? { voiceId: String(v.voiceId) } : { sample: String(v.sample) }), name: String(v.name || ''), language: v.language || null, ...(v.seconds ? { seconds: Number(v.seconds) } : {}) } } : c
+    })
     return this.write(p)
   }
   // Shots that show or hear these people (first names): their sketches marked to redraw, their prompts to write again.
@@ -859,16 +1069,12 @@ export class Productions {
 
   // A commercial's product in a shot: its photos (two at most) when the shot names the product, or the word product,
   // or it's the last shot (the call to action shows it). [{ name, file }]
-  // The film's props a shot names (by the last word of the prop's name: "the blue bowl" is in a shot with "bowl"):
+  // The film's props a shot shows (sketchplan.js shotProps: its words name them, by the head of the name, a compound
+  // like "mountainbike", or one of the prop's other names, prompt included; or the person added it on the shot):
   // [{ name, description, file }], file the prop's picture when it has one (the look book draws it).
   propsNamed(p, sh) {
-    const text = [sh.action, sh.staging, sh.camera, sh.ends, sh.line].filter(Boolean).join(' ').toLowerCase()
-    return (p.props || [])
-      .filter((x) => {
-        const head = String(x.name || '').toLowerCase().replace(/[^a-z0-9\s-]/g, '').split(/\s+/).filter((w) => w.length > 2).pop()
-        return head && new RegExp(`\\b${head}(e?s)?\\b`).test(text)
-      })
-      .map((x) => ({ name: x.name, description: x.description || '', file: (x.pictures || []).find((f) => fs.existsSync(f)) || null }))
+    return shotProps(p.props, sh)
+      .map((x) => ({ id: x.id, name: x.name, description: x.description || '', file: (x.pictures || []).find((f) => fs.existsSync(f)) || null }))
   }
   // A shot's things kept exactly as in their pictures: a commercial's product, then the props it names.
   thingsIn(p, sh) {
@@ -1057,19 +1263,58 @@ export class Productions {
   }
   // The people on screen in a shot who have a face picture: the shot's own character first, then anyone else it
   // names who is in the cast, then made-up people with a face (three at most: a shot of a man, his dog and a bird
-  // drew the man from nothing with two), as [{ ch, face, made }].
-  onScreen(p, sh) {
+  // drew the man from nothing with two; a sketch passes its picture model's own limit), as [{ ch, face, made }].
+  onScreen(p, sh, most = 3) {
     const names = [...(sh.speaker ? [sh.speaker] : []), ...(sh.characters || [])]
     const ids = [sh.character, ...names.map((n) => p.cast.find((c) => c.characterId && (first(c.as) === first(n) || first(this.character(c.characterId)?.name) === first(n)))?.characterId)]
     const presets = [...new Set(ids.filter((x) => x && x !== 'none'))].map((cid) => ({ ch: this.character(cid), face: this.facePicture(this.character(cid)), made: false })).filter((x) => x.ch && x.face)
     const made = [...new Map(names.map((n) => this.madeUp(p, n)).filter((c) => c?.face && fs.existsSync(c.face)).map((c) => [first(c.as), c])).values()]
       .filter((c) => !presets.some((x) => first(x.ch.name) === first(c.as)))
       .map((c) => ({ ch: { id: `made:${first(c.as)}`, name: nameCase(c.as) }, face: c.face, made: true }))
-    return [...presets, ...made].slice(0, 3)
+    return [...presets, ...made].slice(0, most)
+  }
+  // The LoRAs a character in the shot carries for the picture model drawing it (bible.js models.<family>), and their
+  // trigger words, when the shot shows that one character and no other: a face LoRA pulls every face in the picture
+  // towards that person, so a shot of two keeps both by their face pictures, as before. have: the LoRA names ComfyUI
+  // lists (null when unknown). -> { loras, trigger, name }
+  characterLoras(p, sh, fam, have = null) {
+    const none = { loras: [], trigger: '', name: null }
+    if (!fam || !pictureModel(fam.id)) return none
+    const idOf = (n) => p.cast.find((c) => c.characterId && (first(c.as) === first(n) || first(this.character(c.characterId)?.name) === first(n)))?.characterId
+    const names = [sh.speaker, ...(sh.characters || [])].filter(Boolean)
+    // everyone on screen: the shot's own character, cast roles a preset plays, and made-up roles
+    const ids = [...new Set([sh.character, ...names.map(idOf)].filter((x) => x && x !== 'none'))]
+    const madeUp = new Set(names.filter((n) => !idOf(n)).map(first))
+    if (ids.length !== 1 || madeUp.size) return none
+    const ch = this.character(ids[0])
+    if (!ch) return none
+    const same = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase()
+    const s = showFor(fam.id, ch, { exists: (n) => !have || have.some((l) => same(l, n)) })
+    return s.way === 'lora' ? { loras: s.loras, trigger: s.trigger || '', name: ch.name } : none
   }
   // A made-up person's cast entry (someone no character preset plays), or null.
   madeUp(p, name) {
     return (p.cast || []).find((c) => !c.characterId && first(c.as) === first(name)) || null
+  }
+  // The cast entries a shot shows or hears that have words a sketch uses (a made-up role's description, an outfit).
+  castIn(p, sh) {
+    const names = [sh.speaker, ...(sh.characters || [])].filter(Boolean).map(first)
+    return (p.cast || []).filter((c) => (names.includes(first(c.as)) || (c.characterId && (c.characterId === sh.character || names.includes(first(this.character(c.characterId)?.name))))) && ((!c.characterId && c.description) || c.outfit))
+  }
+  // Who a sketch may name (GitHub #125): keep, the people in the shot (its speaker and characters, and its own
+  // character preset), once each; others, everyone else the film names (cast roles, their presets' names, every
+  // shot's people, roles taken out), whom the video's staging may place out of frame but a still must never name.
+  shotPeople(p, sh) {
+    const seen = new Set()
+    const own = sh.character && sh.character !== 'none' ? this.character(sh.character)?.name : null
+    const keep = [sh.speaker, ...(sh.characters || []), own].filter((n) => n && String(n).trim() && !seen.has(first(n)) && seen.add(first(n))).map((n) => nameCase(String(n).trim()))
+    const presetName = (c) => (c.characterId ? this.character(c.characterId)?.name : null)
+    // a cast entry in the shot by its role or its preset's name: both are the same person
+    const inShot = (n) => seen.has(first(n)) || (p.cast || []).some((c) => [c.as, presetName(c)].some((x) => x && seen.has(first(x))) && [c.as, presetName(c)].some((x) => x && first(x) === first(n)))
+    const all = [...(p.cast || []).flatMap((c) => [c.as, presetName(c)]), ...p.scenes.flatMap((sc) => sc.shots.flatMap((s) => [s.speaker, ...(s.characters || [])])), ...(p.leftOut || [])]
+    const others = [...new Map(all.filter((n) => n && String(n).trim() && !inShot(n)).map((n) => [String(n).trim().toLowerCase(), String(n).trim()])).values()]
+    const aka = (p.cast || []).filter((c) => [c.as, presetName(c)].some((x) => x && seen.has(first(x)))).flatMap((c) => [c.as, presetName(c)]).filter(Boolean)
+    return { keep, others, aka: [...keep, ...aka] }
   }
   // A film shot's preview settings: the film's speed preset (Create's presets), else the app's default (the saved
   // first-render size, else 0.4 MP).
@@ -1092,7 +1337,8 @@ export class Productions {
     const presets = this.studio().characters()
     const played = (n) => p.cast.some((c) => c.characterId && (first(c.as) === first(n) || first(this.character(c.characterId)?.name) === first(n))) || presets.some((c) => first(c.name) === first(n))
     const roles = new Map()
-    for (const sh of shots) for (const n of [sh.speaker, ...(sh.characters || [])]) if (n && first(n).length > 1 && !played(n) && !roles.has(first(n))) roles.set(first(n), n)
+    const out = (n) => (p.leftOut || []).some((x) => first(x) === first(n))
+    for (const sh of shots) for (const n of [sh.speaker, ...(sh.characters || [])]) if (n && first(n).length > 1 && !played(n) && !out(n) && !roles.has(first(n))) roles.set(first(n), n)
     return [...roles.values()]
   }
   // A character's face picture: its own, else the ready-made catalogue's.
@@ -1167,7 +1413,7 @@ export class Productions {
       const said = await this.seedWriter({
         engine,
         model: engine === 'local' ? this.model() : w.model,
-        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', target === 'magi2' ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : '') + (product.length ? ` The product's photo shows ${product[0].name}: keep it exactly as it is.` : '') + ' No background music: the music is laid over the cut in the edit.',
+        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', ['magi2', 'happywan', 'kling45', 'muse2'].includes(target) ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : '') + (product.length ? ` The product's photo shows ${product[0].name}: keep it exactly as it is.` : '') + ' No background music: the music is laid over the cut in the edit.',
         mode,
         seconds: Math.max(4, sh.seconds),
         character: ch,
@@ -1197,8 +1443,8 @@ export class Productions {
     }
     const written =
       isHarness(w.engine)
-        ? await writeHarness({ engine: w.engine, model: w.model, idea, mode: 'text', seconds: sh.seconds, character: ch })
-        : await writeLocal({ idea, mode: 'text', seconds: sh.seconds, character: ch, model: this.model(), cpu: cpu ?? (await this.studio().gpuBusy().catch(() => false)) })
+        ? await writeHarness({ engine: w.engine, model: w.model, idea, mode: 'text', seconds: fitSeconds(sh), character: ch, speech: !!sh.line })
+        : await writeLocal({ idea, mode: 'text', seconds: fitSeconds(sh), character: ch, model: this.model(), cpu: cpu ?? (await this.studio().gpuBusy().catch(() => false)), speech: !!sh.line })
     const prompt = noMusic(oneTake(withLine(written, ch && first(ch.name) === first(sh.speaker) ? '{char}' : sh.speaker, sh.line)))
     this.patch(id, (q) => {
       const t = q.scenes.find((s) => s.id === sceneId)?.shots.find((s) => s.id === shotId)
@@ -1315,10 +1561,19 @@ export class Productions {
       const sh = sc.shots[i]
       // a sketch drawn before the action, staging or camera changed would start the shot from the old picture
       // (a seated pair stood up mid-take when the board had them standing), so it's set aside until redrawn
-      const looks = ['action', 'staging', 'camera', 'stage'].some((k) => patch[k] !== undefined && JSON.stringify(patch[k]) !== JSON.stringify(sh[k] ?? null))
+      const looks = ['action', 'staging', 'camera', 'stage', 'propsIn', 'propsOut'].some((k) => patch[k] !== undefined && JSON.stringify(patch[k]) !== JSON.stringify(sh[k] ?? null))
       if (looks && (sh.sketch || sh.sketchSet)) sh.sketchStale = true
       if (patch.prompt !== undefined && patch.prompt !== sh.prompt) remember(sh, patch.why || 'edited')
+      // a length the person (or their agent) sets is theirs: Film it keeps it instead of fitting it to the line (#120)
+      if (patch.seconds !== undefined && Number(patch.seconds) !== Number(sh.seconds)) sh.secondsBy = 'person'
       for (const k of ['action', 'staging', 'camera', 'ends', 'characters', 'speaker', 'line', 'seconds', 'prompt', 'character', 'stage', 'continues']) if (patch[k] !== undefined) sh[k] = patch[k]
+      // props the person added to this shot or took off it, by name (GitHub #119), on top of the ones its words name
+      for (const k of ['propsIn', 'propsOut']) if (patch[k] !== undefined) sh[k] = [...new Set((Array.isArray(patch[k]) ? patch[k] : []).map((n) => String(n || '').trim()).filter(Boolean))]
+      // how this shot's line is used (#121): 'locked' recording, 'sample' as reference, null for the film's choice
+      if (patch.lineMode !== undefined) {
+        if (LINE_MODES.includes(patch.lineMode)) sh.lineMode = patch.lineMode
+        else delete sh.lineMode
+      }
       // a commercial's shot: which of the ad's five parts it is (adbrief.js AD_BEATS); null goes back to where it falls
       if (patch.beat !== undefined) {
         if (BEAT_IDS.includes(patch.beat)) sh.beat = patch.beat
@@ -1329,6 +1584,16 @@ export class Productions {
         const setups = (Array.isArray(patch.setups) ? patch.setups : []).filter((x) => x && x.id && x.snippet).map((x) => ({ id: String(x.id), label: String(x.label || x.id), snippet: String(x.snippet) }))
         if (setups.length) sh.setups = setups
         else delete sh.setups
+      }
+      // the shot's own picture LoRAs for its sketch (GitHub #128): a list replaces the film's, [] draws it with none,
+      // null goes back to the film's; a change sets the sketch aside until it's redrawn
+      if (patch.sketchLoras !== undefined) {
+        const own = Array.isArray(patch.sketchLoras) ? pictureLoraList(patch.sketchLoras) : null
+        const was = Array.isArray(sh.sketchLoras) ? sh.sketchLoras : null
+        if (own) sh.sketchLoras = own
+        else delete sh.sketchLoras
+        const diff = (own === null) !== (was === null) || (own && !sameLoras(own, was))
+        if (diff && (sh.sketch || sh.sketchSet)) sh.sketchStale = true
       }
       // a seed of the shot's own: every Film it starts from it (null: a new one each time)
       if (patch.seed !== undefined) sh.seed = patch.seed === null || patch.seed === '' ? null : Math.max(0, Math.floor(Number(patch.seed)) || 0)
@@ -1381,8 +1646,8 @@ export class Productions {
     const p = this.get(id)
     const { sh } = this.find(p, shotId)
     if (!sh.line) throw new Error('This shot has no line to say.')
-    const voiceId = this.character(sh.character)?.voiceId
-    if (!voiceId) throw new Error('Give this character a voice on the Characters page first.')
+    const voiceId = this.voiceIdFor(p, sh)
+    if (!voiceId) throw new Error('Give this character a voice on the Characters page first, or pick one from your voices on their card in Cast.')
     const v = this.voices()
     if (!v) throw new Error('Voices need IV Studio on this PC.')
     // the voice can drop a word from a short line, so each take is read back and said again (up to 3 seeds)
@@ -1432,17 +1697,38 @@ export class Productions {
   // ---------- storyboard sketches ----------
   // A still per shot (all shots without one, or shotIds, or every shot with redo), so the board shows the film
   // before any video renders. With a face for the shot's character or a picture of the place, an editing model
-  // (Flux.2 Klein, else Flux 3 Klein) keeps them in the film's frame; otherwise a generating model draws it.
+  // (Flux.2 Klein, else Flux 3 Klein, or the film's own pick) keeps them in the film's frame; otherwise a generating
+  // model draws it. redo with no shotIds redraws every sketch and keeps the plan, prompts and edits (GitHub #117).
   async sketch(id, { shotIds = null, redo = false } = {}) {
     let p = this.get(id)
     const { images, editor, drawer } = await this.pictureModels('Sketches', p)
     const todo = (sc) => sc.shots.filter((sh) => (shotIds ? shotIds.includes(sh.id) : redo || !(sh.sketch || sh.sketchSet)))
+    const placeOf = (sc) => p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
+    // the words the sketches use, in English (GitHub #118): one writer call for what isn't English and isn't kept yet
+    const items = []
+    for (const sc of p.scenes)
+      for (const sh of todo(sc)) {
+        // the first moment and staging with only the people in the shot (GitHub #125), and the camera, in English
+        const who = this.shotPeople(p, sh)
+        items.push({ kind: 'shot', id: sh.id, src: [sketchMoment(sh.action, who), sketchStaging(sh.staging, who), sc.time, sh.camera] })
+        const loc = placeOf(sc)
+        if (loc) items.push({ kind: 'location', id: loc.id, src: [loc.name, loc.description] })
+        for (const x of shotProps(p.props, sh)) items.push({ kind: 'prop', id: x.id, src: [x.name, x.description] })
+        // a made-up role's description and everyone's outfit (kept on the cast entry, by its role)
+        for (const c of this.castIn(p, sh)) items.push({ kind: 'cast', id: c.as, src: [c.characterId ? '' : c.description, c.outfit] })
+      }
+    const en = await this.sketchEnglish(id, items)
+    p = this.get(id)
+    const enPlace = (loc) => {
+      const t = loc && en.get(`location:${loc.id}`)
+      return loc && t ? { ...loc, name: t.texts[0] || loc.name, description: t.texts[1] } : loc
+    }
     // a place with no photo gets one drawn first (it shows on Cast and places), or each sketch makes up its own room
     if (editor)
       for (const sc of p.scenes) {
-        const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
+        const loc = placeOf(sc)
         if (!loc || !todo(sc).length || loc.pictures.some((f) => fs.existsSync(f))) continue
-        const file = await this.drawPlace(images, drawer, p, loc, sc).catch(() => null)
+        const file = await this.drawPlace(images, drawer, p, enPlace(loc), sc).catch(() => null)
         if (file) p = this.patch(id, (q) => (q.locations.find((l) => l.id === loc.id).pictures = [file]))
       }
     // so does everyone no character preset plays: one drawn face, kept in every sketch and shot of them
@@ -1454,22 +1740,170 @@ export class Productions {
         p = this.get(id)
       }
     const made = []
+    const failed = []
+    // the film's picture LoRAs, or the shot's own, in the family that draws it (GitHub #128), after the LoRA of a
+    // character in the shot for that family (characterLoras)
+    const lorasFor = await this.pictureLoras(p)
+    const haveLoras = await Promise.resolve()
+      .then(() => this.studio().loraNames?.() ?? null)
+      .catch(() => null)
     for (const sc of p.scenes)
       for (const [i, sh] of sc.shots.entries()) {
         if (!todo(sc).includes(sh)) continue
-        const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
-        const people = editor ? this.onScreen(p, sh) : []
-        const place = placePicture(loc, sh)
-        const refs = editor ? [...people.map((x) => x.face), place].filter(Boolean) : []
-        const prompt =
-          sketchPrompt({ action: sh.action, camera: sh.camera, place: loc?.name || sc.location, time: sc.time, description: loc?.description, look: p.look?.notes, faces: people.map((x) => x.ch.name), staging: sh.staging, outfits: this.outfitsFor(p, [...people.map((x) => x.ch.name), sh.speaker, ...(sh.characters || [])]) }) +
-          (place && refs.length ? ` The place looks like picture ${refs.length}.` : '')
-        const fam = refs.length ? editor : drawer
-        const rec = await images.create({ mode: refs.length ? 'edit' : 'generate', model: fam.models[0], prompt, aspect: p.aspect, megapixels: 0.5, count: 1, refs, keepAspect: true, name: `${p.name} · ${sc.location || 'scene'} · ${i + 1}`, tag: `film:${p.id}` })
-        this.patch(id, (q) => Object.assign(this.find(q, sh.id).sh, { sketchSet: rec.id, sketch: null, sketchStale: false }))
-        made.push({ shot: sh.id, set: rec.id })
+        const loc = placeOf(sc)
+        // the shot's own words, its place's and its props' in English where they were translated
+        const st = en.get(`shot:${sh.id}`)
+        const props = new Map()
+        for (const x of shotProps(p.props, sh)) {
+          const t = en.get(`prop:${x.id}`)
+          if (t) props.set(x.name.toLowerCase(), { name: t.texts[0] || x.name, description: t.texts[1] })
+        }
+        const cast = new Map()
+        for (const c of this.castIn(p, sh)) {
+          const t = en.get(`cast:${c.as}`)
+          if (t) cast.set(c.as, { description: t.texts[0], outfit: t.texts[1] })
+        }
+        const words = { moment: st?.texts[0], staging: st?.texts[1], time: st?.texts[2], camera: st?.texts[3], place: enPlace(loc), props, cast }
+        const why = [st, en.get(`location:${loc?.id}`), ...shotProps(p.props, sh).map((x) => en.get(`prop:${x.id}`)), ...this.castIn(p, sh).map((c) => en.get(`cast:${c.as}`))].find((t) => t?.error)?.error
+        const sketchEnNote = why ? `Drawn from the original words: they couldn’t be put into English (${why.replace(/[.\s]+$/, '')}).` : null
+        const plan = this.sketchPlan(p, sc, sh, { editor, drawer, loc, words })
+        // one shot that can't be drawn is marked and skipped; the others are still drawn (GitHub #116)
+        try {
+          const own = this.characterLoras(p, sh, plan.fam, haveLoras)
+          const loras = [...own.loras, ...lorasFor(plan.fam, sh).filter((l) => !own.loras.some((x) => x.name === l.name))]
+          const prompt = own.trigger && !plan.prompt.toLowerCase().includes(own.trigger.toLowerCase()) ? `${own.trigger}, ${plan.prompt}` : plan.prompt
+          const rec = await images.create({ mode: plan.refs.length ? 'edit' : 'generate', model: plan.fam.models[0], prompt, loras, aspect: p.aspect, megapixels: sketchMegapixels(plan.fam), count: 1, refs: plan.refs, keepAspect: true, name: `${p.name} · ${sc.location || 'scene'} · ${i + 1}`, tag: `film:${p.id}` })
+          this.patch(id, (q) => Object.assign(this.find(q, sh.id).sh, { sketchSet: rec.id, sketch: null, sketchStale: false, sketchError: null, sketchEnNote, sketchLeftOut: plan.leftOut.length ? { names: plan.leftOut, family: plan.fam.label, max: plan.max } : null }))
+          made.push({ shot: sh.id, set: rec.id })
+        } catch (err) {
+          this.patch(id, (q) => Object.assign(this.find(q, sh.id).sh, { sketchError: err.message, sketchEnNote }))
+          failed.push(err.message)
+        }
       }
+    // nothing could be drawn: say why (each shot also keeps its own reason)
+    if (!made.length && failed.length) throw new Error(failed[0])
     return made
+  }
+  // What one shot's sketch is drawn with and from: the family, the pictures within its limit (the place, the faces
+  // that matter most with the speaker first, then the props and product kept exactly), and the prompt, which names
+  // the pictures the family's way and the rest in words. -> { fam, refs, prompt, leftOut: names, max }
+  // words: the shot's, its place's and its props' words in English (sketchEnglish); without them, its own words.
+  sketchPlan(p, sc, sh, { editor, drawer, loc = null, words = null }) {
+    const people = editor ? this.onScreen(p, sh, Infinity) : []
+    const place = editor ? placePicture(loc, sh) : null
+    const inEnglish = (t) => {
+      const e = words?.props?.get(String(t.name || '').toLowerCase())
+      return e ? { ...t, name: e.name, description: e.description ?? t.description } : t
+    }
+    const things = editor ? this.thingsIn(p, sh).map(inEnglish) : []
+    const spot = words?.place || loc
+    const max = editor ? editor.maxRefs || (editor.id === 'krea2' ? 1 : editor.id === 'qwen21' ? 3 : 6) : 0
+    const pick = editor ? sketchRefs({ max, people: people.map((x) => ({ name: x.ch.name, face: x.face })), things, place, speaker: sh.speaker }) : { faces: [], things: [], place: null, leftOut: [], thingsLeftOut: [] }
+    const refs = [...pick.faces.map((x) => x.face), ...pick.things.map((x) => x.file), ...(pick.place ? [pick.place] : [])]
+    const fam = refs.length ? editor : drawer
+    // a made-up role's description and outfits in English where they were translated (sketchEnglish)
+    const castEn = (n) => words?.cast?.get((p.cast || []).find((x) => first(x.as) === first(n) || (x.characterId && first(this.character(x.characterId)?.name) === first(n)))?.as)
+    const describe = (name) => (this.madeUp(p, name) ? castEn(name)?.description ?? this.madeUp(p, name).description ?? '' : '')
+    const named = [...pick.faces, ...pick.leftOut].map((x) => x.name)
+    // only the people in the shot, at its first moment (GitHub #125): cut again after the English, which keeps names
+    const who = this.shotPeople(p, sh)
+    const roleOf = (n) => (p.cast || []).find((x) => first(x.as) === first(n) || (x.characterId && first(this.character(x.characterId)?.name) === first(n)))
+    const prompt = sketchPrompt({
+      action: sketchMoment(words?.moment ?? sh.action, who),
+      camera: words?.camera || sh.camera,
+      place: spot?.name || sc.location,
+      time: words?.time ?? sc.time,
+      description: spot?.description,
+      look: p.look?.notes,
+      faces: pick.faces.map((x) => x.name),
+      things: pick.things,
+      placeRef: !!pick.place && refs.length > 0,
+      others: pick.leftOut.map((x) => ({ name: x.name, description: describe(x.name) })),
+      // a prop with no picture in this sketch (none drawn yet, or no room) is described in words
+      thingWords: [...pick.thingsLeftOut, ...(editor ? [] : this.thingsIn(p, sh)), ...this.propsNamed(p, sh).filter((x) => !x.file)].map(inEnglish),
+      staging: sketchStaging(words?.staging ?? sh.staging, who),
+      outfits: this.outfitsFor(p, [...named, sh.speaker, ...(sh.characters || [])]).map(([n, o]) => [n, castEn(n)?.outfit || o]),
+      family: refs.length ? fam.id : null,
+      // everyone in the shot, for the closing "only people" line; the role and preset names a face goes by
+      present: who.keep,
+      animals: who.keep.filter((n) => looksAnimal(n, describe(n), castEn(n)?.description, roleOf(n)?.description)),
+      aliases: Object.fromEntries(pick.faces.map((x) => [x.name, [roleOf(x.name)?.as, roleOf(x.name)?.characterId && this.character(roleOf(x.name).characterId)?.name].filter(Boolean)]))
+    })
+    return { fam, refs, prompt, leftOut: pick.leftOut.map((x) => x.name), max }
+  }
+  // A sketch's words in English (GitHub #118): picture models follow English best, and a Dutch film's words drew
+  // Dutch text on screens. items: [{ kind: 'shot' | 'location' | 'prop' | 'cast', id, src: [texts] }] (a cast entry's id is its role). Words that already look
+  // English cost nothing; the rest go to the film's writer in one call (a few at a time) and are kept on the shot,
+  // place or prop as sketchEn { key, texts } until their words change, so Redraw every sketch asks again only for
+  // what changed. Sketches use them, and a shot's video prompt uses its place's and props' (videoWords, GitHub #126);
+  // the film's own words and its shots' saved H3 prompts stay as they are.
+  // -> Map 'kind:id' -> { texts, error } (error: why they couldn't be put into English; texts are then the originals)
+  async sketchEnglish(id, items) {
+    const p = this.get(id)
+    const holder = (q, it) => (it.kind === 'shot' ? this.find(q, it.id)?.sh : it.kind === 'cast' ? (q.cast || []).find((c) => c.as === it.id) : (it.kind === 'location' ? q.locations : q.props || []).find((x) => x.id === it.id))
+    const out = new Map()
+    const ask = []
+    for (const it of items) {
+      const k = `${it.kind}:${it.id}`
+      if (out.has(k) || ask.some((a) => a.k === k)) continue
+      const src = it.src.map((s) => String(s || '').trim())
+      if (!src.some(Boolean) || looksEnglish(src.join('\n'))) {
+        out.set(k, { texts: src, error: null })
+        continue
+      }
+      const key = createHash('sha1').update(JSON.stringify(src)).digest('hex').slice(0, 16)
+      const kept = holder(p, it)?.sketchEn
+      if (kept?.key === key && kept.texts?.length === src.length) out.set(k, { texts: kept.texts, error: null })
+      else ask.push({ it, k, src, key })
+    }
+    // a small local writer stays reliable with a few texts per call
+    for (let i = 0; i < ask.length; ) {
+      const batch = []
+      for (let n = 0; i < ask.length && (!batch.length || n + ask[i].src.length <= 24); i++) (batch.push(ask[i]), (n += ask[i].src.length))
+      try {
+        const english = await this.toEnglish(batch.flatMap((a) => a.src))
+        let j = 0
+        const done = batch.map((a) => ({ ...a, texts: a.src.map((s) => ((t) => (s ? t || s : ''))(String(english[j++] || '').trim())) }))
+        this.patch(id, (q) => {
+          for (const a of done) {
+            const h = holder(q, a.it)
+            if (h) h.sketchEn = { key: a.key, texts: a.texts }
+          }
+        })
+        for (const a of done) out.set(a.k, { texts: a.texts, error: null })
+      } catch (err) {
+        for (const a of batch) out.set(a.k, { texts: a.src, error: err?.message || String(err) })
+      }
+    }
+    return out
+  }
+  // A shot's place and props in English for its video prompt (GitHub #126): a Dutch place description in the
+  // subject definitions was read aloud as dialogue in a voice-sample shot, while everything else was English. The
+  // same words as the sketches' (sketchEnglish: kept from the sketches, else asked once and kept; a writer that fails
+  // leaves the original words). -> { place: { name, description } | null, propName(name), pairs: [[original, English]] }
+  async videoWords(p, loc, sh) {
+    const props = shotProps(p.props || [], sh).filter((x) => x.id)
+    const items = [...(loc?.id ? [{ kind: 'location', id: loc.id, src: [loc.name, loc.description] }] : []), ...props.map((x) => ({ kind: 'prop', id: x.id, src: [x.name, x.description] }))]
+    const en = items.length ? await this.sketchEnglish(p.id, items).catch(() => new Map()) : new Map()
+    const said = (k) => en.get(k)?.texts
+    const pl = loc?.id ? said(`location:${loc.id}`) : null
+    const place = loc ? { name: pl?.[0] || loc.name, description: pl ? pl[1] || loc.description : loc.description } : null
+    const names = new Map(props.map((x) => [String(x.name || '').toLowerCase(), said(`prop:${x.id}`)?.[0] || x.name]))
+    return {
+      place,
+      propName: (n) => names.get(String(n || '').toLowerCase()) || n,
+      pairs: [...(loc ? [[loc.name, place.name]] : []), ...props.map((x) => [x.name, names.get(String(x.name || '').toLowerCase())])]
+    }
+  }
+  // Texts into English by the film's writer (the one its other writing steps use; never the paid Context IR, which
+  // only rewrites H3 prompts: the local writer stands in). -> the texts in English, in the same order
+  async toEnglish(texts) {
+    const w = this.writer() || { engine: 'local' }
+    const writer = w.engine === 'contextir' ? { engine: 'local' } : w
+    const schema = { type: 'object', properties: { english: { type: 'array', items: { type: 'string' } } }, required: ['english'] }
+    const out = await this.askWriter(writer, { system: ENGLISH_RULES, user: JSON.stringify({ texts }), schema, cpu: await this.studio().gpuBusy().catch(() => false), temperature: 0.1, timeoutMs: 180000 })
+    if (!Array.isArray(out?.english) || out.english.length !== texts.length) throw new Error('The writer gave back a different number of texts')
+    return out.english
   }
   // This PC's picture models: editor (Flux.2 or Flux 3 Klein, which keep a face, a place and the film's frame) and
   // drawer (any model that draws from words).
@@ -1480,18 +1914,44 @@ export class Productions {
     if (!images) throw new Error(`${what} need IV Studio on this PC.`)
     const st = await images.status()
     if (st.error) throw new Error(st.error)
-    const ready = (ids, edit) => ids.map((f) => st.families.find((x) => x.id === f && x.ready && x.models.length && (!edit || x.edit))).find(Boolean)
     const pick = p?.settings?.picture && p.settings.picture !== 'auto' ? p.settings.picture : null
     if (pick) {
       const fam = st.families.find((x) => x.id === pick)
       if (!fam) throw new Error(`The film's picture model "${pick}" isn't one IV Studio knows. Pick another in the film's settings.`)
       if (!fam.ready || !fam.models.length) throw new Error(`${fam.label || pick} isn't set up on this PC, and this film draws with it. Set it up in Settings → Setup, or pick another picture model in the film's settings.`)
-      return { images, editor: fam.edit ? fam : null, drawer: fam, st, picked: fam }
+      // the film's own checkpoint in that family (settings.pictureModel, GitHub #128) goes first, so every picture drawn
+      // for the film (sketches, faces, places, the look book) uses it; one no longer on this PC falls back to the first
+      const want = p.settings.pictureModel
+      const chosen = want && fam.models.includes(want) ? { ...fam, models: [want, ...fam.models.filter((m) => m !== want)] } : fam
+      return { images, editor: chosen.edit ? chosen : null, drawer: chosen, st, picked: chosen, modelMissing: want && !fam.models.includes(want) ? want : null }
     }
-    const editor = ready(['flux2', 'flux3'], true)
-    const drawer = ready(['flux2', 'zimage', 'flux3', 'krea2', 'qwen21', 'moss'], false)
+    const { editor, drawer } = autoPictureModels(st.families)
     if (!drawer) throw new Error(`${what} need a picture model. Set one up in Settings → Setup (Flux.2 Klein or Z-Image Turbo).`)
     return { images, editor, drawer, st }
+  }
+  // The film's picture LoRAs (GitHub #128) as a picker: (fam, shot?) -> the [{ name, strength }] to draw with in that
+  // family. A shot with its own list (sh.sketchLoras; [] is none) uses it instead of the film's. A LoRA is made for
+  // one picture model, so one of another family (the film's model changed after it was picked) stays on the list
+  // but isn't sent, and nor is one ComfyUI no longer has. With a picked model, only pictures drawn with it get them:
+  // the angles, drawn with Qwen Image 2.1 whatever the pick, get none for an H3 Image film, as the film's settings say.
+  // The family is the one My LoRAs shows (the person's own choice, else Civitai's, else the file name); without that
+  // list, the family it was picked as, else its name.
+  async pictureLoras(p) {
+    const lists = [p.settings?.pictureLoras, ...(p.scenes || []).flatMap((sc) => sc.shots.map((sh) => sh.sketchLoras))]
+    const known = lists.some((l) => l?.length) ? await this.loraFamilies() : null
+    const familyOfLora = (l) => (known ? known.get(l.name) : l.family || familyOf({ name: l.name }))
+    const picked = p.settings?.picture && p.settings.picture !== 'auto' ? p.settings.picture : null
+    return (fam, sh = null) => {
+      if (!fam || (picked && fam.id !== picked)) return []
+      const list = Array.isArray(sh?.sketchLoras) ? sh.sketchLoras : p.settings?.pictureLoras || []
+      return list.filter((l) => l?.name && familyOfLora(l) === fam.id).map((l) => ({ name: l.name, strength: Number(l.strength ?? 1) }))
+    }
+  }
+  // name -> family for every LoRA ComfyUI can load, as My LoRAs lists them; null when that list can't be read.
+  async loraFamilies() {
+    const lib = this.loras?.()
+    const items = lib?.yours ? await lib.yours().catch(() => null) : null
+    return items ? new Map(items.map((x) => [x.name, x.family])) : null
   }
   // Waits for a picture set (about 20 s) and returns its first file.
   async picture(images, rec, what) {
@@ -1504,7 +1964,8 @@ export class Productions {
   }
   // Draws the empty place in the film's frame and waits for it. Returns the picture file.
   async drawPlace(images, fam, p, loc, sc) {
-    const rec = await images.create({ mode: 'generate', model: fam.models[0], prompt: placePrompt({ place: loc.name, time: sc.time, description: loc.description, look: p.look?.notes }), aspect: p.aspect, megapixels: 0.5, count: 1, name: `${p.name} · ${loc.name}`, tag: `film:${p.id}` })
+    const loras = (await this.pictureLoras(p))(fam)
+    const rec = await images.create({ mode: 'generate', model: fam.models[0], prompt: placePrompt({ place: loc.name, time: sc.time, description: loc.description, look: p.look?.notes }), loras, aspect: p.aspect, megapixels: sketchMegapixels(fam), count: 1, name: `${p.name} · ${loc.name}`, tag: `film:${p.id}` })
     return this.picture(images, rec, 'place picture')
   }
   // Draws a face for someone no character preset plays (from their description, if the person gave one) and keeps
@@ -1514,7 +1975,13 @@ export class Productions {
     const { images, drawer } = await this.pictureModels('Faces', p)
     const entry = this.madeUp(p, role) || { as: role, characterId: null, description: '', face: null }
     if (entry.face && fs.existsSync(entry.face) && !again) return entry
-    const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: facePrompt({ role: entry.as, description: entry.description, look: p.look?.notes, outfit: entry.outfit }), aspect: '3:4', megapixels: 0.5, count: 1, seed: again ? Math.floor(Math.random() * 1e9) : null, name: `${p.name} · ${entry.as}`, tag: `film:${p.id}` })
+    // their description and outfit in English when the sketches put them into English (sketchEnglish keeps them on
+    // the cast entry until the words change): a Dutch description went into the face's prompt as it was
+    const src = [entry.description, entry.outfit].map((s) => String(s || '').trim())
+    const kept = entry.sketchEn
+    const en = kept?.key === createHash('sha1').update(JSON.stringify(src)).digest('hex').slice(0, 16) && kept.texts?.length === 2 ? kept.texts : src
+    const loras = (await this.pictureLoras(p))(drawer)
+    const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: facePrompt({ role: entry.as, description: en[0] || src[0], look: p.look?.notes, outfit: en[1] || src[1] }), loras, aspect: '3:4', megapixels: sketchMegapixels(drawer), count: 1, seed: again ? Math.floor(Math.random() * 1e9) : null, name: `${p.name} · ${entry.as}`, tag: `film:${p.id}` })
     const face = await this.picture(images, rec, 'face')
     const q = this.patch(id, (x) => {
       const old = this.madeUp(x, role)
@@ -1545,6 +2012,26 @@ export class Productions {
     })
     return this.madeUp(q, role)
   }
+  // Takes someone who doesn't speak out of the film (GitHub #116: the planner made up roles for a rover and soldiers
+  // seen only on a screen, and a made-up role had no way out): their cast entry and drawn face go, they leave every
+  // shot's on-screen list (so no face is drawn for them again), and those shots' sketches are marked to redraw.
+  leaveOut(id, role) {
+    const name = String(role || '').trim()
+    if (!name) throw new Error('Say who to take out.')
+    const p = this.get(id)
+    const speaks = p.scenes.some((sc) => sc.elements?.some((e) => e.type === 'dialogue' && first(e.who) === first(name)) || sc.shots.some((sh) => first(sh.speaker) === first(name)))
+    if (speaks) throw new Error(`${name} speaks in the film, so they stay in it. Pick who plays them instead.`)
+    return this.patch(id, (q) => {
+      q.cast = q.cast.filter((c) => first(c.as) !== first(name))
+      q.leftOut = [...new Set([...(q.leftOut || []).filter((n) => first(n) !== first(name)), name])]
+      for (const sc of q.scenes)
+        for (const sh of sc.shots) {
+          if (!(sh.characters || []).some((n) => first(n) === first(name))) continue
+          sh.characters = sh.characters.filter((n) => first(n) !== first(name))
+          if (sh.sketch || sh.sketchSet) sh.sketchStale = true
+        }
+    })
+  }
   // More views of a place, drawn from its photo with the QMA camera angles LoRA (see ANGLES): quarter, side and wide.
   // Sketches and shots then take the view that suits their camera (placePicture).
   async drawAngles(id, locationId, { views = Object.keys(ANGLES) } = {}) {
@@ -1561,9 +2048,12 @@ export class Productions {
     const photo = loc.pictures.find((f) => fs.existsSync(f))
     if (!photo) throw new Error('Add or draw a photo of the place first; the angles are drawn from it.')
     const angles = []
+    // the camera LoRA first, then the film's picture LoRAs when the film draws with Qwen Image 2.1 (GitHub #128): the
+    // angles draw with Qwen whatever the film's picture model is, so another model's LoRAs aren't sent
+    const loras = [{ name: lora, strength: 1 }, ...(await this.pictureLoras(p))(qwen).filter((l) => l.name !== lora)]
     // the LoRA card's settings: strength 1, 30 steps, CFG 3, about 1 MP (about 50 s a view on the 4090)
     for (const view of views.filter((v) => ANGLES[v])) {
-      const rec = await images.create({ mode: 'edit', model, prompt: ANGLES[view], loras: [{ name: lora, strength: 1 }], refs: [photo], megapixels: 1, steps: 30, cfg: 3, count: 1, seed: 42, name: `${p.name} · ${loc.name} · ${view}`, tag: `film:${p.id}` })
+      const rec = await images.create({ mode: 'edit', model, prompt: ANGLES[view], loras, refs: [photo], megapixels: 1, steps: 30, cfg: 3, count: 1, seed: 42, name: `${p.name} · ${loc.name} · ${view}`, tag: `film:${p.id}` })
       angles.push({ view, file: await this.picture(images, rec, `${view} view`), from: photo })
     }
     const q = this.patch(id, (x) => {
@@ -1581,8 +2071,11 @@ export class Productions {
         if (!sh.sketchSet || sh.sketch) continue
         const rec = await images.get(sh.sketchSet).catch(() => null)
         if (!rec || ['error', 'cancelled'].includes(rec.status)) {
-          this.patch(p.id, (q) => (this.find(q, sh.id).sh.sketchSet = null))
+          // the picture model's own error stays on the shot, so the board can say why it has no sketch
+          const why = rec?.status === 'error' ? rec.error || 'The picture model stopped with an error.' : null
+          this.patch(p.id, (q) => Object.assign(this.find(q, sh.id).sh, { sketchSet: null, ...(why ? { sketchError: why } : {}) }))
           sh.sketchSet = null
+          if (why) sh.sketchError = why
         } else if (rec.files?.length) {
           this.patch(p.id, (q) => (this.find(q, sh.id).sh.sketch = rec.files[0]))
           sh.sketch = rec.files[0]
@@ -1603,8 +2096,100 @@ export class Productions {
     return (await this.filmShots(id, [shotId], opts))[0]
   }
   // A line its character has a voice for is said first (voice), while the shot shows "Saying the line".
-  needsLine(sh, voice = true) {
-    return voice && !!sh.line && !sh.voiceLine && !!this.character(sh.character)?.voiceId && !!this.voices()
+  // A shot whose line goes in as a voice sample (#121) locks nothing, so nothing is said first.
+  needsLine(sh, voice = true, p = null) {
+    if (p && lineModeOf(p, sh) === 'sample' && this.voiceSampleFor(p, sh)) return false
+    return voice && !!sh.line && !sh.voiceLine && !!(p ? this.voiceIdFor(p, sh) : this.character(sh.character)?.voiceId) && !!this.voices()
+  }
+  // The Voices library voice that says a shot's line: its character's, else its made-up speaker's (#121).
+  voiceIdFor(p, sh) {
+    const own = this.character(sh.character)?.voiceId
+    if (own) return own
+    const v = sh.speaker ? this.madeUp(p, sh.speaker)?.voice : null
+    return v?.voiceId || null
+  }
+  // The speaker's voice sample for the sample route (#121): a made-up role's own sample or picked voice, else their
+  // character's voice. { file, language, name } or null.
+  voiceSampleFor(p, sh) {
+    if (!sh?.line) return null
+    const role = sh.speaker ? this.madeUp(p, sh.speaker) : null
+    if (role?.voice?.sample && fs.existsSync(role.voice.sample)) return { file: role.voice.sample, language: role.voice.language || null, name: role.voice.name || 'their sample' }
+    const voiceId = role?.voice?.voiceId || this.character(sh.character)?.voiceId
+    if (!voiceId) return null
+    try {
+      const v = this.voices()?.get(voiceId)
+      if (v?.reference && fs.existsSync(v.reference)) return { file: v.reference, language: (role?.voice?.voiceId === voiceId && role.voice.language) || v.language || null, name: v.name }
+    } catch {}
+    return null
+  }
+  // What the board says about a shot's line (#120, #121): the seconds it films at, how the line is used, the voice
+  // sample, and warnings (spare time with nothing to see; a sample in another language than the line).
+  speechOf(p, sh) {
+    if (!sh.line) return null
+    const seconds = fitSeconds(sh)
+    const mode = lineModeOf(p, sh)
+    const sample = this.voiceSampleFor(p, sh)
+    const warnings = [lineFitWarning(sh, seconds), mode === 'sample' && sample ? languageWarning(lineLanguage(sh.prompt), sample.language) : null].filter(Boolean)
+    return { seconds, spoken: spokenLength(sh), mode, sample: sample ? { name: sample.name, language: sample.language } : null, ...(mode === 'sample' && !sample ? { noSample: true } : {}), warnings }
+  }
+  // A locked recording padded with quiet room tone to near the end of the shot (#121: a short line was said again in
+  // the empty seconds after it). The padded copy sits beside the recording; the recording itself is untouched.
+  // Without ffmpeg, or when it already nearly fills the shot, the recording as it is.
+  async paddedLine(voiceLine, seconds) {
+    const file = voiceLine?.file
+    const target = padTarget(voiceLine?.duration, seconds)
+    if (!file || !target || !this.edits?.ffmpeg || !fs.existsSync(file)) return file || null
+    const out = file.replace(/\.wav$/i, '') + `_pad${String(target).replace('.', '_')}.wav`
+    if (fs.existsSync(out)) return out
+    try {
+      await this.edits.run(padArgs(file, out, target))
+      return fs.existsSync(out) ? out : file
+    } catch {
+      return file
+    }
+  }
+  // A voice for a made-up role (#121), no LoRA or RefMod: a 5 to 15 s sample of how they sound (longer ones are cut
+  // to 15 s). Whisper notes its language when the voice engine is set up, for the language check.
+  async useVoiceSample(id, role, file) {
+    const p = this.get(id)
+    if (!this.madeUp(p, role)) throw new Error('Only a made-up role takes a voice sample here. A character from the Characters page uses its own voice.')
+    if (!file || !fs.existsSync(file)) throw new Error('Pick a sound file.')
+    if (!this.edits?.ffmpeg) throw new Error('Voice samples need IV Studio on this PC.')
+    const dir = path.join(this.dir, 'voices')
+    fs.mkdirSync(dir, { recursive: true })
+    const out = path.join(dir, `${id}_${first(role).replace(/[^\p{L}\p{N}]+/gu, '') || 'role'}_${Date.now()}.wav`)
+    await this.edits.run(['-y', '-i', file, '-vn', '-t', String(SAMPLE_SECONDS.max), '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', out])
+    const { duration } = await probe(this.edits.ffprobe, out)
+    if (!duration || duration < SAMPLE_SECONDS.min - 0.5) {
+      fs.rmSync(out, { force: true })
+      throw new Error(duration ? `The sample is ${duration.toFixed(1)} s. A voice sample needs ${SAMPLE_SECONDS.min} to ${SAMPLE_SECONDS.max} s of them talking.` : 'That file has no sound.')
+    }
+    const timed = this.voices() ? await this.voices().transcribeTimed(out).catch(() => null) : null
+    const voice = { sample: out, name: path.basename(file), language: timed?.language || null, seconds: +duration.toFixed(2) }
+    this.patch(id, (q) => {
+      const c = this.madeUp(q, role)
+      if (c) c.voice = voice
+    })
+    return voice
+  }
+  // A voice from the Voices library for a made-up role (#121): it says their lines (Say the line) and is their
+  // sample for "Voice sample as reference". voiceId null takes the role's voice off.
+  pickVoice(id, role, voiceId) {
+    const p = this.get(id)
+    if (!this.madeUp(p, role)) throw new Error('Only a made-up role takes a voice here. A character from the Characters page uses its own voice.')
+    let voice = null
+    if (voiceId) {
+      const v = this.voices()?.get(voiceId)
+      if (!v) throw new Error('That voice is not in your voices.')
+      voice = { voiceId: v.id || voiceId, name: v.name || 'Voice', language: v.language || null }
+    }
+    this.patch(id, (q) => {
+      const c = this.madeUp(q, role)
+      if (!c) return
+      if (voice) c.voice = voice
+      else delete c.voice
+    })
+    return voice
   }
   // Every line is said before any shot renders: a render stops the voice engine to free the GPU, so saying
   // and rendering in turn would load the voice models again for every shot. Until then the shots show as
@@ -1618,7 +2203,7 @@ export class Productions {
         // LTX 2.5 speaks the words in its prompt itself, so nothing is said first
         const q = this.get(id)
         const { sh: one } = this.find(q, shotId)
-        if (shotVideo(q, one).engine === LTX || !this.needsLine(one, voice)) continue
+        if (shotVideo(q, one).engine === LTX || !this.needsLine(one, voice, q)) continue
         run.speaking = shotId
         this.onChange(id)
         await this.speak(id, shotId).catch(() => {}) // without the voice engine, H3 voices the line itself
@@ -1635,9 +2220,31 @@ export class Productions {
       this.onChange(id)
     }
   }
-  // A shot's previews, as Film it sends them.
+  // Whether Film it's shots go to ComfyUI one at a time (GitHub #94): with the AMD crash guard on (Settings → Your PC,
+  // this PC's ComfyUI on Windows with an AMD card). Sent together they all wait in ComfyUI's own queue, where the guard
+  // can't free its memory between them, and ComfyUI crashed on the second (duder3d's log: the text encoder loaded again
+  // straight after the last render, no unload between). The Shots page, one run at a time, didn't crash.
+  async oneByOne() {
+    try {
+      return !!(await this.studio().comfy?.amdHolds?.())
+    } catch {
+      return false
+    }
+  }
+  // A shot's previews, as Film it sends them. With the AMD crash guard on, the shot goes into the queue instead
+  // (oneByOne): the queue sends one run to ComfyUI at a time, and the guard frees ComfyUI's memory before each.
+  // Returns the job, or { queued, projectId, status: 'queued' } for a shot waiting in the queue.
   async queueShot(id, shotId, opts = {}) {
     const { input, filmed } = await this.shotRequest(id, shotId, opts)
+    const queue = this.queue()
+    if (queue && (await this.oneByOne())) {
+      const p = this.get(id)
+      const { sc, sh } = this.find(p, shotId)
+      const item = queue.add(input, { label: this.storyLabel(p, sc, sh) })
+      this.patch(id, (q) => Object.assign(this.find(q, shotId).sh, filmed, { queued: item.id }))
+      Promise.resolve(queue.tick?.()).catch(() => {})
+      return { queued: item.id, projectId: input.projectId, status: 'queued' }
+    }
     const job = await this.studio().generatePreviews(input)
     this.patch(id, (q) => Object.assign(this.find(q, shotId).sh, filmed))
     return job
@@ -1671,13 +2278,18 @@ export class Productions {
         filmed: { filmedFrom: sketch ? 'sketch' : 'prompt', previs: null }
       }
     }
-    const said = noMusic(oneTake(sh.line ? sh.prompt : withSilence(sh.prompt)))
+    // the place's and props' names in English outside the spoken lines, as in its subject definitions (GitHub #126)
+    const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
+    const words = await this.videoWords(p, loc, sh)
+    const said = namesInEnglish(noMusic(oneTake(sh.line ? sh.prompt : withSilence(sh.prompt))), words.pairs)
     previews = previews ?? (this.speedFor(p).speed ? undefined : 3)
     if (sh.continues) return this.continuedRequest(p, sc, sh, { projectId, said, previews, seed })
-    const seconds = sh.voiceLine ? Math.min(15, Math.max(sh.seconds, Math.ceil(sh.voiceLine.duration + 0.5))) : sh.seconds
+    // fitted toward its recorded line instead of only growing (#120: spare seconds get filled with extra words)
+    const seconds = fitSeconds(sh)
+    // the line as a voice sample (#121): the speaker's sample as <Audio 1>, nothing locked
+    const sample = lineModeOf(p, sh) === 'sample' ? this.voiceSampleFor(p, sh) : null
     const sketch = fromSketch && sh.sketch && !sh.sketchStale && fs.existsSync(sh.sketch) ? sh.sketch : null
     // with a picture of the place too, reference to video keeps the room the same however the camera moves
-    const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
     // with a look book the place's picture goes into every shot, sketch or not, so the place stays the same
     const room = useRoom && (sketch || p.lookbook?.at) ? placePicture(loc, sh) : null
     // a staged shot whose camera arcs films from its previs: H3 follows a previs's arc and barely arcs from words
@@ -1689,14 +2301,18 @@ export class Productions {
     const faces = this.onScreen(p, sh).filter((x) => x.ch.id !== sh.character)
     // a commercial's product, when the shot shows it: its photo, kept exactly (productIn)
     const product = this.thingsIn(p, sh)
-    const reference = room || clip || faces.some((x) => x.made) || product.length > 0
+    const reference = room || clip || faces.some((x) => x.made) || product.length > 0 || !!sample
     const others = reference ? faces : []
+    const roomed = reference ? withRoom(said, { place: words.place?.name, description: words.place?.description, people: others.map((x) => x.ch.name.split(/\s+/)[0]), outfits: Object.fromEntries(others.map((x) => [first(x.ch.name), this.outfitOf(p, x.ch.name)])), sketch: !!sketch, room: !!room, previs: clip ? sh.stage : null, outside: isOutside(sc), things: product.map((x) => ({ name: x.kind === 'prop' ? words.propName(x.name) : x.name, kind: x.kind })) }) : null
+    // who speaks, as the prompt names them: a face's subject, else the shot's own character
+    const spk = sample ? others.findIndex((x) => first(x.ch.name) === first(sh.speaker)) : -1
+    const who = spk >= 0 ? `<Subject ${spk + 1 + (room ? 1 : 0)}>` : this.character(sh.character) && (!sh.speaker || first(this.character(sh.character).name) === first(sh.speaker)) ? '{char}' : nameCase(sh.speaker) || 'the speaker'
     const input = {
       projectId,
       mode: reference ? 'reference' : sketch ? 'frames' : 'text',
-      prompt: reference ? withRoom(said, { place: loc?.name, description: loc?.description, people: others.map((x) => x.ch.name.split(/\s+/)[0]), outfits: Object.fromEntries(others.map((x) => [first(x.ch.name), this.outfitOf(p, x.ch.name)])), sketch: !!sketch, room: !!room, previs: clip ? sh.stage : null, outside: isOutside(sc), things: product.map((x) => ({ name: x.name, kind: x.kind })) }) : sketch ? asFirstFrame(said) : said,
+      prompt: reference ? (sample ? withVoiceSample(roomed, { who }) : roomed) : sketch ? asFirstFrame(said) : said,
       media: reference
-        ? [...(sketch ? [{ kind: 'picture', file: sketch }] : []), ...(room ? [{ kind: 'picture', file: room }] : []), ...others.map((x) => ({ kind: 'picture', file: x.face })), ...product.map((x) => ({ kind: 'picture', file: x.file })), ...(clip ? [{ kind: 'video', file: clip.file, hasAudio: false }] : [])]
+        ? [...(sketch ? [{ kind: 'picture', file: sketch }] : []), ...(room ? [{ kind: 'picture', file: room }] : []), ...others.map((x) => ({ kind: 'picture', file: x.face })), ...product.map((x) => ({ kind: 'picture', file: x.file })), ...(clip ? [{ kind: 'video', file: clip.file, hasAudio: false }] : []), ...(sample ? [{ kind: 'audio', file: sample.file }] : [])]
         : sketch
           ? [{ kind: 'picture', file: sketch }]
           : [],
@@ -1706,10 +2322,11 @@ export class Productions {
       ...this.speedFor(p),
       previews,
       extraLoras: p.look?.loras || [],
-      voiceLine: sh.voiceLine?.file || null,
+      // a locked recording, padded with quiet room tone to near the end of the shot (#121); none with a sample
+      voiceLine: sample ? null : sh.voiceLine?.file ? await this.paddedLine(sh.voiceLine, seconds) : null,
       seed: seed ?? shotSeed(sh)
     }
-    return { input, filmed: { filmedFrom: sketch ? 'sketch' : 'prompt', previs: clip?.file || null } }
+    return { input, filmed: { filmedFrom: sketch ? 'sketch' : 'prompt', previs: clip?.file || null, lineMode: sample ? 'sample' : sh.voiceLine?.file ? 'locked' : null } }
   }
   // A continuous shot carries straight on from the previous shot's take (its finished take, else the picked or first
   // preview) as one unbroken take: Continue mode from that take's last 4 seconds. Its takes open with a replay of
@@ -1754,7 +2371,7 @@ export class Productions {
   async createRequest(id, shotId, { voice = true, ...opts } = {}) {
     const { sh } = this.find(this.get(id), shotId)
     if (!String(sh.prompt || '').trim()) throw new Error('This shot has no prompt yet: write it first.')
-    if (this.needsLine(sh, voice)) await this.speak(id, shotId).catch(() => {})
+    if (this.needsLine(sh, voice, this.get(id))) await this.speak(id, shotId).catch(() => {})
     const { input, filmed } = await this.shotRequest(id, shotId, opts)
     const p = this.get(id)
     const { sc, sh: cur } = this.find(p, shotId)
@@ -1780,7 +2397,7 @@ export class Productions {
     const v = shotVideo(p, sh)
     const ok = canUse(p, sc, sh, v.engine, v.payer)
     if (!ok.ok) throw new Error(ok.why)
-    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (Comfy credits or your Higgsfield plan).`)
+    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (${{ happywan: 'your Higgsfield plan, fal.ai or Comfy credits', kling45: 'your Higgsfield plan', muse2: 'your Higgsfield plan or fal.ai' }[v.engine] || 'Comfy credits or your Higgsfield plan'}).`)
     if (sh.continues && sc.shots.indexOf(sh) > 0) throw new Error(`Carrying a take on with ${NAMES[v.engine]} isn’t built yet: film this shot with MiniMax H3.`)
     if (!String(sh.prompt || '').trim()) throw new Error('This shot has no prompt yet. Write it first.')
     if (this.writtenForOther(p, sh)) throw new Error(`Its prompt was written for ${NAMES[sh.promptFor || 'h3']}: write it again for ${NAMES[v.engine]} first.`)
@@ -1803,11 +2420,14 @@ export class Productions {
       prompt: sh.prompt,
       media,
       character: sh.character || 'none',
-      seconds: Math.min(30, Math.max(4, Math.ceil(Number(sh.seconds) || 5))),
+      seconds: Math.min(LENGTH[v.engine]?.[1] || 30, Math.max(LENGTH[v.engine]?.[0] || 4, Math.ceil(Number(sh.seconds) || 5))),
       aspect: p.aspect,
       previews: 1,
       // Seedance at 720p: a final as it is (its 480p Draft needs a paid finish, and the plan makes 720p or 1080p)
-      ...(v.engine === 'seedance' ? { tier: '720p' } : {}),
+      // HappyWan at 720p too (its middle quality; filmmodels.js prices it so)
+      ...(v.engine === 'seedance' || v.engine === 'happywan' ? { tier: '720p' } : {}),
+      // Kling 4.5 at 1080p: its 480p draft needs a paid finish, so a film shot takes the final straight away
+      ...(v.engine === 'kling45' ? { tier: '1080p' } : {}),
       seed: shotSeed(sh),
       ...(voiceLine ? { voiceLine } : {})
     }
@@ -1924,25 +2544,173 @@ export class Productions {
     if (this.filming.has(id)) throw new Error('This film is already being filmed. Wait for its lines to be said.')
     // a continuous shot waits until the shot before it has a take to carry on from
     const hasTake = (sh) => !!sh?.projectId && ['pick', 'finished', 'finishing'].includes(this.shotState(sh).status)
-    // a shot picked for a paid model waits for the queue (phase F3): Film it leaves it for now
-    const ids = scenes.flatMap((sc) => sc.shots.filter((sh, i) => sh.prompt.trim() && !sh.projectId && !paidPick(p, sh) && (!sh.continues || hasTake(sc.shots[i - 1]))).map((sh) => sh.id))
+    // a shot picked for a paid model waits for the queue (phase F3): Film it leaves it for now; a shot already waiting
+    // in the queue (oneByOne, GitHub #94) isn't sent twice
+    this.settleQueued(id)
+    const q = this.get(id)
+    let ids = q.scenes.filter((sc) => scenes.some((s) => s.id === sc.id)).flatMap((sc) => sc.shots.filter((sh, i) => sh.prompt.trim() && this.neverSent(sh) && this.queuedState(sh)?.status !== 'queued' && !paidPick(q, sh) && (!sh.continues || hasTake(sc.shots[i - 1]))).map((sh) => sh.id))
+    // with no queue (IV Studio's MCP server) and the AMD crash guard on, one shot now and the rest on the next call
+    this.heldBack = 0
+    if (ids.length > 1 && !this.queue() && (await this.oneByOne())) (this.heldBack = ids.length - 1), (ids = ids.slice(0, 1))
     return ids.length ? this.filmShots(id, ids, opts) : []
+  }
+  // A shot nothing was ever sent for: no project in Shots yet, or a project with no hunt in it (GitHub #86: ComfyUI
+  // went down as Film it was sending it, or it was only opened in Create, so it has its project and nothing else; Film
+  // it used to pass it over for good). A shot whose render failed or was stopped has a hunt, so it isn't one of these.
+  neverSent(sh) {
+    if (!sh.projectId) return true
+    try {
+      return !this.studio().listJobs(sh.projectId).some((j) => j.kind === 'previews')
+    } catch {
+      return true
+    }
+  }
+
+  // ---------- Retry failed shots (GitHub #86) ----------
+  // After a crash (the PC, or ComfyUI) every shot that was waiting or rendering fails at once, and Film it only films
+  // shots never sent, so each one had to be opened and filmed again by hand. What Retry failed shots would do with a
+  // shot: { kind: 'previews' | 'finish', jobId } when its newest hunt, or the finish of that hunt, failed and can be
+  // sent again as it was (studio.retryBlock: known to have failed, on this PC, a free model); { held: why } when it
+  // failed but is never sent again from here (a paid model, whose run may have been charged; a cloud GPU); null when
+  // nothing failed: takes to pick with no failed finish, a finished shot, a render under way, a shot never sent, one
+  // the person stopped. st: the shot's state when the caller has it (view).
+  retryOf(p, sh, st = null) {
+    const queued = this.queuedState(sh)
+    // a free shot the queue couldn't send (oneByOne, GitHub #94) was never sent: Film it sends it again
+    if (queued?.status === 'error' && !this.queuedItem(sh)?.paid) return null
+    if (queued) return queued.status === 'error' ? { held: queued.queue === 'unsure' ? 'Its paid run may have gone through, so it isn’t sent again for you: check the account, then film it again from the shot.' : 'It is a paid shot, so it isn’t sent again for you: film it again from the shot, which shows its price first.' } : null
+    if (!sh.projectId) return null
+    st = st || this.shotState(sh)
+    if (['rendering', 'finishing', 'finished'].includes(st.status)) return null
+    const kind = st.finishStatus === 'error' && st.previewsStatus === 'success' ? 'finish' : st.previewsStatus === 'error' ? 'previews' : null
+    if (!kind) return null
+    const studio = this.studio()
+    let job = null
+    try {
+      job = studio.getJob(kind === 'finish' ? st.finishJob : st.previewsJob, { refresh: false })
+    } catch {
+      return null
+    }
+    // a failed finish counts only for the hunt whose takes are showing
+    if (kind === 'finish' && job.parent !== st.previewsJob) return null
+    // a render Finals sent is Finals' to send again: it sends a lost free final again once by itself, and keeps Try
+    // again in the render tray after that, so it is never sent twice from two places
+    const final = this.finalOf(job.id)
+    if (final) return ['failed', 'unsure'].includes(final.status) ? { held: 'It is on Finals, which has its own Try again in the render tray.' } : null
+    if (paidPick(p, sh) && !PAID.includes(job.plan?.engine)) return { held: `It is picked for ${NAMES[shotVideo(p, sh).engine]} now, a paid model: film it again from the shot, which shows its price first.` }
+    const why = typeof studio.retryBlock === 'function' ? studio.retryBlock(job) : 'This IV Studio can’t send a render again.'
+    return why ? { held: why } : { kind, jobId: job.id }
+  }
+  // The Finals item (the overnight list, queue.js) that sent this render, or sent it before sending it again; null
+  // when the render wasn't a final.
+  finalOf(jobId) {
+    try {
+      return (this.queue()?.list() || []).find((it) => it.list === 'finals' && (it.jobId === jobId || it.resent?.jobId === jobId)) || null
+    } catch {
+      return null
+    }
+  }
+  // Sends every failed shot of the scene (or, with no sceneId, the film) again as it was: the same prompt, pictures,
+  // takes and seed for a hunt, the same take and settings for a finish. Shots with good takes, a render under way or
+  // nothing sent yet are left alone, and a paid shot is never sent again from here. One shot's problem (a picture that
+  // is gone) doesn't stop the others, but the same problem twice in a row does (ComfyUI isn't answering).
+  // Returns { jobs, held: [{ shotId, label, why }] }.
+  async retryFailed(id, sceneId = null) {
+    if (this.filming.has(id)) throw new Error('This film is already being filmed. Wait for its lines to be said.')
+    if (this.retrying.has(id)) throw new Error('Its failed shots are already being sent again.')
+    this.settleQueued(id)
+    const p = this.get(id)
+    const scenes = sceneId ? p.scenes.filter((s) => s.id === sceneId) : p.scenes
+    if (!scenes.length) throw new Error('No such scene.')
+    const studio = this.studio()
+    const out = { jobs: [], held: [] }
+    this.retrying.add(id)
+    this.onChange(id)
+    try {
+      let last = null
+      let stopped = null
+      for (const sc of scenes)
+        for (const sh of sc.shots) {
+          // ask ComfyUI about anything still open first: a render it lost is only known to have failed once it says so
+          if (sh.projectId) for (const j of studio.listJobs(sh.projectId)) if (!DONE.includes(j.status)) await studio.refreshJob(j.id).catch(() => {})
+          const r = this.retryOf(p, sh)
+          if (!r) continue
+          const label = this.storyLabel(p, sc, sh)
+          if (r.held || stopped) {
+            out.held.push({ shotId: sh.id, label, why: r.held || stopped })
+            continue
+          }
+          try {
+            // with the AMD crash guard on, into the queue so ComfyUI gets one at a time (oneByOne, GitHub #94)
+            const queue = this.queue()
+            if (queue && typeof studio.retryInput === 'function' && (await this.oneByOne())) {
+              const { kind, input } = studio.retryInput(r.jobId)
+              const item = queue.add(input, { kind, label })
+              this.patch(id, (q) => (this.find(q, sh.id).sh.queued = item.id))
+              out.jobs.push({ queued: item.id, projectId: sh.projectId, status: 'queued' })
+              Promise.resolve(queue.tick?.()).catch(() => {})
+            } else out.jobs.push(await studio.retryJob(r.jobId))
+            last = null
+          } catch (err) {
+            out.held.push({ shotId: sh.id, label, why: err.message })
+            if (last === err.message) stopped = err.message
+            last = err.message
+          }
+        }
+    } finally {
+      this.retrying.delete(id)
+      this.onChange(id)
+    }
+    return out
   }
   // Finishes preview n of the shot's latest hunt (2 MP; with the voice line as its sound when it has one).
   // Finishes at the film's speed preset when it has one (Balanced: 1 MP + RTX 2x), else 2 MP; megapixels and
   // upscale2x given win.
-  async finish(id, shotId, candidate = 1, { megapixels, upscale2x } = {}) {
+  async finish(id, shotId, candidate = 1, opts = {}) {
     const p = this.get(id)
-    const f = isSpeed(p.settings?.speed) ? finishFor(p.settings.speed) : { megapixels: 2, upscale2x: false }
-    megapixels = megapixels ?? f.megapixels
-    upscale2x = upscale2x ?? f.upscale2x
     const { sh } = this.find(p, shotId)
     const st = this.shotState(sh)
     if (!st.previewsJob || st.previewsStatus !== 'success') throw new Error('Render its previews first.')
     // a MAGI-2 or Seedance take is final as it is: picking it records it, free and at once
-    const job = PAID.includes(st.engine) ? await this.studio().finishCandidate({ jobId: st.previewsJob, candidate: Number(candidate), way: 'take' }) : await this.studio().finishCandidate({ jobId: st.previewsJob, candidate: Number(candidate), megapixels, upscale2x, fps: 0, audio: sh.voiceLine ? 'voice' : 'pass' })
+    const job = await this.studio().finishCandidate(PAID.includes(st.engine) ? { jobId: st.previewsJob, candidate: Number(candidate), way: 'take' } : this.finishInput(p, sh, st, candidate, opts))
     this.onChange(id)
     return job
+  }
+  // What Finish sends for a free take of a shot: the film's speed preset's size (Balanced: 1 MP + RTX 2x), else 2 MP,
+  // with the voice line as its sound when it has one. megapixels and upscale2x given win.
+  finishInput(p, sh, st, candidate, { megapixels, upscale2x } = {}) {
+    const f = isSpeed(p.settings?.speed) ? finishFor(p.settings.speed) : { megapixels: 2, upscale2x: false }
+    // the recording is locked in again only when the take was made with it: a voice sample take keeps its own sound
+    let locked = !!sh.voiceLine
+    try {
+      const req = this.studio().getJob(st.previewsJob, { refresh: false })?.plan?.request
+      if (req) locked = !!req.voiceLine
+    } catch {}
+    return { jobId: st.previewsJob, candidate: Number(candidate), megapixels: megapixels ?? f.megapixels, upscale2x: upscale2x ?? f.upscale2x, fps: 0, audio: locked ? 'voice' : 'pass' }
+  }
+  // Film it's "Finish the picked takes tonight" (GitHub #86): for each shot whose takes wait for a pick (the whole
+  // film, one scene, or one shot), exactly what Finish would send for its picked take (the take given, else the
+  // reviewer's pick, else take 1), for Finals to run later. Nothing is sent here. Shots on a paid model are left out
+  // (their take is final as it lands, at once and free), and so are shots still filming or already finished.
+  finishTonight(id, { sceneId = null, shotId = null, candidate = null } = {}) {
+    const p = this.get(id)
+    const items = []
+    const skipped = []
+    p.scenes.forEach((sc, i) => {
+      if (sceneId && sc.id !== sceneId) return
+      sc.shots.forEach((sh, j) => {
+        if (shotId && sh.id !== shotId) return
+        const name = `${p.name} · scene ${i + 1} shot ${j + 1}`
+        if (!sh.projectId) return shotId && skipped.push({ label: name, why: 'It hasn’t been filmed yet.' })
+        const st = this.shotState(sh)
+        if (st.status !== 'pick') return shotId && skipped.push({ label: name, why: st.status === 'finished' ? 'It is finished already.' : 'Its takes aren’t ready to pick.' })
+        if (PAID.includes(st.engine)) return skipped.push({ label: name, why: `A ${NAMES[st.engine] || 'paid'} take is final as it lands: pick it in Film it.` })
+        const n = Number(candidate || st.picked || st.suggested || 1)
+        if (!st.candidates.some((c) => c.n === n)) return skipped.push({ label: name, why: `It has no take ${n}.` })
+        items.push({ shotId: sh.id, take: n, label: `${name} · take ${n}`, input: this.finishInput(p, sh, st, n) })
+      })
+    })
+    return { items, skipped }
   }
 
   // Where a shot is: its newest hunt and newest finish, read from the shot's jobs.
@@ -1995,8 +2763,17 @@ export class Productions {
     this.crewTick(this.get(id))
     this.directorTick(this.get(id))
     const run = this.filming.get(id)
-    const stateOf = (sh) => (run?.speaking === sh.id ? { status: 'speaking' } : run?.waiting.has(sh.id) && !sh.projectId ? { status: 'queued' } : this.queuedState(sh) || this.shotState(sh))
-    const scenes = p.scenes.map((sc) => ({ ...sc, shots: sc.shots.map((sh) => ({ ...sh, state: stateOf(sh) })) }))
+    // retry / retryHeld: what Retry failed shots would do with it (retryOf); unsent: nothing was ever sent for it, so
+    // Film it still has it to film (neverSent)
+    const stateOf = (sh) => {
+      if (run?.speaking === sh.id) return { status: 'speaking' }
+      if (run?.waiting.has(sh.id) && !sh.projectId) return { status: 'queued' }
+      const queued = this.queuedState(sh)
+      const st = queued || this.shotState(sh)
+      const r = this.retryOf(p, sh, queued ? null : st)
+      return { ...st, ...(r?.jobId ? { retry: r.kind } : r?.held ? { retryHeld: r.held } : {}), ...(!queued && st.status === 'ready' && !st.previewsJob ? { unsent: true } : {}) }
+    }
+    const scenes = p.scenes.map((sc) => ({ ...sc, shots: sc.shots.map((sh) => ({ ...sh, state: stateOf(sh), speech: this.speechOf(p, sh) })) }))
     const all = scenes.flatMap((s) => s.shots)
     const count = (st) => all.filter((s) => s.state.status === st).length
     return {
@@ -2007,8 +2784,9 @@ export class Productions {
       reviewing: p.scenes.flatMap((sc) => sc.shots).filter((sh) => this.reviewing.has(sh.id)).map((sh) => sh.id),
       editing: this.editing.get(id) || null,
       filming: run ? { speaking: run.speaking, waiting: run.waiting.size } : null,
+      retrying: this.retrying.has(id),
       scenes,
-      totals: { shots: all.length, seconds: all.reduce((n, s) => n + s.seconds, 0), finished: count('finished'), pick: count('pick'), rendering: count('rendering') + count('finishing') + count('speaking') + count('queued'), speaking: count('speaking') + count('queued'), ready: count('ready'), draft: count('draft'), sketched: all.filter((s) => s.sketch).length, sketching: all.filter((s) => s.sketchSet && !s.sketch).length }
+      totals: { shots: all.length, seconds: all.reduce((n, s) => n + s.seconds, 0), finished: count('finished'), pick: count('pick'), rendering: count('rendering') + count('finishing') + count('speaking') + count('queued'), speaking: count('speaking') + count('queued'), ready: count('ready'), draft: count('draft'), failed: all.filter((s) => s.state.retry).length, failedHeld: all.filter((s) => s.state.retryHeld).length, sketched: all.filter((s) => s.sketch).length, sketching: all.filter((s) => s.sketchSet && !s.sketch).length }
     }
   }
 
@@ -2035,7 +2813,7 @@ export class Productions {
         const shots = p.scenes.flatMap((sc) => sc.shots.map((sh) => sh.action)).filter(Boolean)
         const user = `${note ? `The director's note (follow it): ${note}\n\n` : ''}The script:\n${String(p.script?.text || '').slice(0, 12000)}${shots.length ? `\n\nThe shots:\n${shots.map((a) => `- ${a}`).join('\n')}` : ''}${used.length ? `\n\nThe places:\n${used.map((l) => `- ${l.name}${l.description ? ` (already: ${l.description})` : ''}`).join('\n')}` : ''}`
         const out = await this.askWriter(this.writer(), { system: PROPS_RULES, user, schema: PROPS_SCHEMA, cpu, temperature: 0.3 })
-        const named = (out?.props || []).map((x) => ({ name: String(x.name || '').trim().slice(0, 60), description: String(x.description || '').trim().slice(0, 240) })).filter((x) => x.name).slice(0, 4)
+        const named = (out?.props || []).map((x) => ({ name: String(x.name || '').trim().slice(0, 60), description: String(x.description || '').trim().slice(0, 240), aliases: aliasList(x).map((a) => a.slice(0, 40)) })).filter((x) => x.name).slice(0, 4)
         const old = new Map((p.props || []).map((x) => [x.name.toLowerCase(), x]))
         const looks = new Map((out?.places || []).map((x) => [String(x.name || '').trim().toLowerCase(), sentences(String(x.description || '').trim(), 700)]))
         const newLook = (l) => (redo || !l.description) && looks.get(l.name.toLowerCase())
@@ -2052,10 +2830,11 @@ export class Productions {
         made[`place:${loc.id}`] = true
         made.places++
       }
-      // each prop on its own, as a product photo
+      // each prop on its own, as a product photo, with the film's picture LoRAs (GitHub #128)
+      const lorasFor = await this.pictureLoras(p)
       for (const prop of p.props || []) {
         if (prop.pictures.some((f) => fs.existsSync(f))) continue
-        const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: propPrompt({ name: prop.name, description: prop.description, look: p.look?.notes }), aspect: p.aspect, megapixels: 0.5, count: 1, name: `${p.name} · ${prop.name}`, tag: `film:${p.id}` })
+        const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: propPrompt({ name: prop.name, description: prop.description, look: p.look?.notes }), loras: lorasFor(drawer), aspect: p.aspect, megapixels: 0.5, count: 1, name: `${p.name} · ${prop.name}`, tag: `film:${p.id}` })
         const file = await this.picture(images, rec, 'prop picture')
         p = this.patch(id, (q) => (q.props.find((x) => x.id === prop.id).pictures = [file]))
         made.props++
@@ -2479,6 +3258,116 @@ export class Productions {
     return p
   }
 
+  // ---------- the project's own files ----------
+  // Pictures, videos and sounds the person adds to a project from this PC or the Library (Projects → Files). Only
+  // the path is kept, as Edit's media list does: nothing is copied or moved (Save as one file packs them). Each file
+  // says where it came from and what it's used for; using one writes it into the film where that step reads it.
+  // { id, path, kind: picture | video | sound, source: pc | library | render, label, addedAt, uses: [{ as, ... }] }
+  files(id) {
+    const p = this.get(id)
+    return (p.files || []).map((f) => ({ ...f, missing: !fs.existsSync(f.path) }))
+  }
+  // items: paths, or { path, source, label }. A file already in the project is left as it is.
+  addFiles(id, items = []) {
+    const list = (Array.isArray(items) ? items : [items]).map((x) => (typeof x === 'string' ? { path: x } : x || {}))
+    if (!list.length) throw new Error('Pick at least one file.')
+    const added = []
+    const q = this.patch(id, (p) => {
+      p.files = p.files || []
+      for (const x of list) {
+        const file = String(x.path || '').trim()
+        if (!file || !path.isAbsolute(file) || !fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`No file at ${file || '(none)'}.`)
+        const kind = fileKind(file)
+        if (!kind) throw new Error(`${path.basename(file)} isn't a picture, video or sound file.`)
+        if (p.files.some((f) => samePath(f.path, file))) continue
+        const f = { id: id6(), path: file, kind, source: ['pc', 'library', 'render'].includes(x.source) ? x.source : 'pc', label: String(x.label || path.basename(file)).slice(0, 120), addedAt: now(), uses: [] }
+        p.files.push(f)
+        added.push(f)
+      }
+    })
+    return { added, files: q.files }
+  }
+  // Takes a file out of the project. The file stays where it is, and whatever it was used for keeps it.
+  removeFile(id, fileId) {
+    let gone = null
+    this.patch(id, (p) => {
+      gone = (p.files || []).find((f) => f.id === fileId)
+      if (!gone) throw new Error('That file isn’t in this project.')
+      p.files = p.files.filter((f) => f.id !== fileId)
+    })
+    return gone
+  }
+  // What a file is used for (FILE_USES). as: cover | face (role) | place (placeId or name) | prop (propId or name) |
+  // product (a commercial's) | music | cut (into the cut's media, ready to drag onto the timeline).
+  async useFile(id, fileId, { as, role, placeId, name, propId } = {}) {
+    const p0 = this.get(id)
+    const f = (p0.files || []).find((x) => x.id === fileId)
+    if (!f) throw new Error('That file isn’t in this project.')
+    if (!fs.existsSync(f.path)) throw new Error(`${path.basename(f.path)} is missing: it was moved or deleted.`)
+    const fit = FILE_USES[as]
+    if (!fit) throw new Error(`as must be ${Object.keys(FILE_USES).join(', ')}.`)
+    if (!fit.kinds.includes(f.kind)) throw new Error(`A ${f.kind} can't be used as ${fit.label.toLowerCase()}.`)
+    if (fit.kindOf && !fit.kindOf.includes(p0.kind || 'short')) throw new Error(`${fit.label} is only for ${fit.kindOf.includes('short') ? 'a film or a commercial: pick a kind first' : 'a commercial'}.`)
+    let use = { as }
+    if (as === 'cover') this.setCover(id, f.path)
+    else if (as === 'face') {
+      if (!String(role || '').trim()) throw new Error('Say whose face it is.')
+      const c = (p0.cast || []).find((x) => first(x.as) === first(role))
+      if (c?.characterId) throw new Error(`${first(role)} is one of your characters, who has a face already.`)
+      this.useFace(id, role, f.path)
+      use = { as, role: String(role).trim().split(/\s+/)[0] }
+    } else if (as === 'place' || as === 'prop') {
+      const key = as === 'place' ? 'locations' : 'props'
+      const wanted = as === 'place' ? placeId : propId
+      let target = null
+      this.patch(id, (p) => {
+        p[key] = p[key] || []
+        target = p[key].find((x) => x.id === wanted) || (name && p[key].find((x) => x.name.toLowerCase() === String(name).trim().toLowerCase()))
+        if (!target) {
+          if (!String(name || '').trim()) throw new Error(`Pick a ${as} or give a new one a name.`)
+          target = { id: id6(), name: String(name).trim().slice(0, 80), description: '', pictures: [] }
+          p[key].push(target)
+        }
+        target.pictures = [...(target.pictures || []).filter((x) => !samePath(x, f.path)), f.path]
+        for (const sc of p.scenes || []) for (const sh of sc.shots || []) if ((sh.sketch || sh.sketchSet) && (as === 'prop' || sc.location?.toLowerCase() === target.name.toLowerCase())) sh.sketchStale = true
+      })
+      use = { as, id: target.id, name: target.name }
+    } else if (as === 'product') {
+      this.patch(id, (p) => {
+        const a = adBrief(p.ad)
+        if (a.product.pictures.length >= 8 && !a.product.pictures.some((x) => samePath(x, f.path))) throw new Error('A product takes up to 8 pictures.')
+        p.ad = adBrief({ ...a, product: { ...a.product, pictures: [...a.product.pictures.filter((x) => !samePath(x, f.path)), f.path] } })
+      })
+    } else if (as === 'music') {
+      this.patch(id, (p) => (p.music = { file: f.path, name: f.label || path.basename(f.path), volume: p.music?.volume ?? 0.4 }))
+    } else if (as === 'cut') {
+      let e = null
+      try {
+        e = p0.editId ? this.edits.get(p0.editId) : null
+      } catch {
+        e = null
+      }
+      if (!e) e = this.edits.create(`${p0.name} · cut`)
+      if (!Object.values(e.media || {}).some((m) => samePath(m.path, f.path))) {
+        const m = await this.edits.addMedia(f.path, { type: 'file', label: f.label, production: id })
+        e = this.edits.get(e.id)
+        e.media = { ...(e.media || {}), [m.id]: m }
+        this.edits.write(e)
+      }
+      this.patch(id, (p) => (p.editId = e.id))
+      use = { as, editId: e.id }
+    }
+    const q = this.patch(id, (p) => {
+      const x = (p.files || []).find((y) => y.id === fileId)
+      if (!x) return
+      const same = (u) => u.as === use.as && (use.as === 'face' ? first(u.role) === first(use.role) : use.as === 'place' || use.as === 'prop' ? u.id === use.id : true)
+      // one cover, one song: the file that was it before stops being it
+      if (FILE_USES[as].one) for (const y of p.files) y.uses = (y.uses || []).filter((u) => u.as !== as)
+      x.uses = [...(x.uses || []).filter((u) => !same(u)), { ...use, at: now() }]
+    })
+    return (q.files || []).find((x) => x.id === fileId)
+  }
+
   // ---------- the cut ----------
   // Each shot's part of the cut, in script order: { shotId, label, line, file, in, out, duration, n, final,
   // continued }. The finished take, else the picked, the reviewer's or the first preview (takes: shot id -> a
@@ -2544,7 +3433,7 @@ export class Productions {
       }
       return m
     }
-    for (const s of plan?.parts || (await this.cutParts(v, missing))) {
+    for (const s of plan?.parts || (await this.toLines(await this.cutParts(v, missing)))) {
       const m = await addMedia(s.file, { type: 'iv', label: s.label, production: v.id })
       const from = s.in || 0
       const out = Math.min(s.out ?? m.duration, m.duration || Infinity)
@@ -2591,7 +3480,71 @@ export class Productions {
     Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers, cutTitles: r.results.filter((x) => x.op === 'add_title').map((x) => x.clip), cutMusic: music, cutBy: plan ? 'editor' : 'rough' })
     this.edits.write(e)
     this.patch(id, (q) => (q.editId = e.id))
-    return { editId: e.id, placed, missing, seconds: +at.toFixed(2) }
+    // each shot's clip on V1, in cut order (Cut after the line finds its shot by it)
+    const clips = r.results.filter((x) => x.op === 'add_clip' && x.track === 'V1').slice(0, placed).map((x) => x.clip)
+    return { editId: e.id, placed, missing, seconds: +at.toFixed(2), clips }
+  }
+  // Where a spoken part's line is said in its take (#120), from Whisper's timed transcript (transcribeTimed), kept
+  // per file so a take is read once. null without the voice engine, a line, or when too little of it was heard.
+  async lineSpanOf(p) {
+    if (!p?.line || !p.file || !this.voices() || !fs.existsSync(p.file)) return null
+    this.lineTimes ||= new Map()
+    const key = `${p.file}|${fs.statSync(p.file).mtimeMs}`
+    if (!this.lineTimes.has(key)) this.lineTimes.set(key, await this.voices().transcribeTimed(p.file).catch(() => null))
+    const timed = this.lineTimes.get(key)
+    return timed?.segments?.length ? lineSpan(timed.segments, p.line) : null
+  }
+  // A spoken part cut a few tenths of a second after its last scripted word, and in before its first one after a
+  // long silent run-in (#120: H3 fills the end of a take with the line again or made-up words). A continued shot
+  // keeps its part as it is. ends: false keeps the start.
+  async toLine(p, { start = true } = {}) {
+    if (!p.line || p.continued || !(p.duration > 0)) return p
+    const t = trimToLine(await this.lineSpanOf(p), p.duration, { from: p.in, to: p.out, ...(start ? {} : { runIn: Infinity }) })
+    return t ? { ...p, in: t.in, out: t.out, why: [p.why, t.why].filter(Boolean).join('; '), toLine: true } : p
+  }
+  async toLines(parts) {
+    const out = []
+    for (const p of parts) out.push(await this.toLine(p))
+    return out
+  }
+  // "Cut after the line" on a shot of the editor's cut (#120): its clip ends a few tenths of a second after the
+  // line's last word, the shots after it move up, and the cut is exported again for Watch.
+  async cutAfterLine(id, shotId) {
+    const p = this.get(id)
+    const ed = p.editor
+    const i = (ed?.shots || []).findIndex((s) => s.shotId === shotId)
+    if (i < 0 || !ed.editId) throw new Error('Let the editor cut the film first.')
+    const { sh } = this.find(p, shotId)
+    if (!String(sh.line || '').trim()) throw new Error('This shot has no line.')
+    const e = this.edits.get(ed.editId)
+    const clip = e.clips.find((c) => c.id === ed.shots[i].clip) || e.clips.filter((c) => c.track === 'V1').sort((a, b) => a.start - b.start)[i]
+    const m = clip && e.media[clip.media]
+    if (!m) throw new Error('The shot is not on the cut any more. Cut it again.')
+    const span = await this.lineSpanOf({ file: m.path, line: String(sh.line).trim() })
+    if (!span) throw new Error(this.voices() ? 'The line could not be heard clearly in this take, so the cut stays as it is.' : 'Hearing the line needs the voice engine (Voices page).')
+    const t = trimToLine(span, m.duration || clip.out, { from: clip.in, to: clip.out, runIn: Infinity })
+    if (!t) throw new Error('The shot already ends just after its line.')
+    const cut = +(clip.out - t.out).toFixed(3)
+    const end = clip.start + (clip.out - clip.in)
+    const ours = new Set(e.cutTitles || [])
+    const ops = [{ op: 'update_clip', clip: clip.id, out: t.out }]
+    // the shots after it (and the cut's own titles) move up; the cut's music ends with the shots
+    for (const c of e.clips) if (c.id !== clip.id && (c.track === 'V1' || ours.has(c.id)) && c.start >= end - 0.001) ops.push({ op: 'update_clip', clip: c.id, start: +Math.max(0, c.start - cut).toFixed(3) })
+    const length = Math.max(...e.clips.filter((c) => c.track === 'V1').map((c) => c.start + c.out - c.in)) - cut
+    for (const c of e.clips) if ([].concat(e.cutMusic || []).includes(c.id) && c.start + c.out - c.in > length + 0.001) ops.push({ op: 'update_clip', clip: c.id, out: +Math.max(c.in + 0.5, c.out - (c.start + c.out - c.in - length)).toFixed(3) })
+    const r = applyOps(e, ops)
+    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers })
+    this.edits.write(e)
+    const dir = path.join(this.dir, 'cuts', id, `line-${Date.now()}`)
+    const file = await this.edits.export(e.id, dir).catch(() => null)
+    this.patch(id, (q) => {
+      const s = q.editor?.shots?.[i]
+      if (!s) return
+      Object.assign(s, { out: t.out, why: [s.why, t.why].filter(Boolean).join('; '), toLine: true })
+      q.editor.seconds = +(q.editor.seconds - cut).toFixed(2)
+      if (file) q.editor.file = file
+    })
+    return { cut, out: t.out, file }
   }
 
   // ---------- the editor (agentic co-creating, phase 2, Matthew 2026-12-01) ----------
@@ -2723,7 +3676,8 @@ export class Productions {
       const b = t.out > a + 0.5 ? t.out : p.out
       return { ...p, in: a, out: b, why: t.why }
     }
-    let parts = (await this.cutParts(v, missing)).map(partOf)
+    // spoken parts then end just after their line (#120), from the trimmed part
+    let parts = await this.toLines((await this.cutParts(v, missing)).map(partOf))
     for (const p of parts) tried[p.shotId] = new Set([p.n])
     // whether a shot has a take the cut hasn't used (a finished or paid take is the only one)
     const others = (ps) => ps.map((p) => ({ ...p, others: !p.final && (shotOf[p.shotId].state.candidates || []).some((c) => !tried[p.shotId].has(c.n)) }))
@@ -2750,6 +3704,7 @@ export class Productions {
       step('cutting', round)
       const music = song ? fitMusic(song, total(parts)) : null
       cut = await this.roughCut(id, { parts, music })
+      parts = parts.map((p, k) => ({ ...p, clip: cut.clips?.[k] || null }))
       step('exporting', round)
       const file = await this.edits.export(cut.editId, dir)
       step('checking', round)
@@ -2778,7 +3733,7 @@ export class Productions {
           tried[p.shotId].add(order[0].n)
           const fresh = (await this.cutParts(v, [], takes)).find((x) => x.shotId === p.shotId)
           if (!fresh) continue
-          parts[i] = partOf(fresh)
+          parts[i] = await this.toLine(partOf(fresh))
           swapped = true
           r.applied.push(`Shot ${f.shot}: take ${order[0].n} instead of take ${p.n}`)
         } else {
@@ -2804,7 +3759,7 @@ export class Productions {
       rounds,
       missing,
       music: song ? { name: v.music.name || path.basename(v.music.file), bpm: song.bpm, clearBeat: song.clear, looped: fitMusic(song, total(parts)).looped, songSeconds: song.duration } : null,
-      shots: parts.map((p) => ({ shotId: p.shotId, n: p.n, final: p.final, in: p.in, out: p.out, take: p.duration, why: p.why, onBeat: !!p.onBeat, grade: p.grade || null }))
+      shots: parts.map((p) => ({ shotId: p.shotId, n: p.n, final: p.final, in: p.in, out: p.out, take: p.duration, why: p.why, onBeat: !!p.onBeat, grade: p.grade || null, clip: p.clip || null, ...(p.line ? { spoken: true } : {}), ...(p.toLine ? { toLine: true } : {}) }))
     }
     this.patch(id, (q) => (q.editor = editor))
     return editor
@@ -2817,7 +3772,7 @@ export class Productions {
   // productions\animatics and kept on the production as animatic { file, seconds, shots, at }.
   async animatic(id, { voice = false } = {}) {
     if (!this.edits?.ffmpeg) throw new Error('The animatic needs IV Studio on this PC.')
-    if (voice) for (const sc of this.get(id).scenes) for (const sh of sc.shots) if (this.needsLine(sh)) await this.speak(id, sh.id).catch(() => {})
+    if (voice) for (const sc of this.get(id).scenes) for (const sh of sc.shots) if (this.needsLine(sh, true, this.get(id))) await this.speak(id, sh.id).catch(() => {})
     const p = this.get(id)
     const plan = animaticPlan(p.scenes)
     if (!plan.length) throw new Error('Plan the storyboard first.')

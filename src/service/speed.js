@@ -88,11 +88,12 @@ export function finishFor(id, { upscale2x = true } = {}) {
 
 // Which preset a form's own values match, or null when the person changed them by hand ("Custom")
 // previews undefined: ignore the takes (Continue always renders one)
-export function speedOf({ megapixels, steps, previews }) {
+// continue: a Continue form, whose preset steps are continueSteps' (6 for an 8-step preset)
+export function speedOf({ megapixels, steps, previews, continue: cont = false }) {
   return (
     SPEED_IDS.find((id) => {
       const p = previewFor(id)
-      return p.megapixels === megapixels && p.steps === steps && (previews === undefined || p.previews === previews)
+      return p.megapixels === megapixels && (cont ? continueSteps(p.steps) : p.steps) === steps && (previews === undefined || p.previews === previews)
     }) || null
   )
 }
@@ -129,12 +130,19 @@ export function withEnhancer(finish, saved, { hosted = false, resolution = null 
 
 // A render request with a preset's preview values filled in where the request leaves them out (an agent can send
 // speed alone). speed: the request's own, else fallback (the saved one). Values given always win.
+// Continue's own steps (Seed Hunter v3.6 takes about a quarter off a continuation): 6 where a preset or the default
+// would give 8, the same look in a same-seed A/B on a 4090 (2026-12-17) and about 29% quicker sampling; 4-step
+// presets stay at 4. Steps someone sets by hand are never changed.
+export const CONTINUE_STEPS = 6
+export const continueSteps = (steps) => (steps > CONTINUE_STEPS ? CONTINUE_STEPS : steps)
+
 export function applySpeed(req, fallback = null) {
   const out = Object.fromEntries(Object.entries(req || {}).filter(([, v]) => v !== undefined && v !== null))
   const id = isSpeed(out.speed) ? out.speed : isSpeed(fallback) ? fallback : null
   if (out.speed !== undefined && !isSpeed(out.speed)) throw new Error(`Unknown speed "${out.speed}". Use ${SPEED_IDS.join(', ')}.`)
   if (!id) return out
-  return { ...previewFor(id), ...out, speed: id }
+  const p = previewFor(id)
+  return { ...p, ...(out.mode === 'continue' ? { steps: continueSteps(p.steps) } : {}), ...out, speed: id }
 }
 
 // A finish request with the preset's finish filled in where it leaves the size or the 2x upscale out.

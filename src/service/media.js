@@ -13,7 +13,7 @@ const even = (v) => Math.max(2, Math.floor(v / 2) * 2)
 // What a file is: kind, duration, size and whether it has sound, from ffprobe.
 export function probe(ffprobe, file) {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate:stream_tags=alpha_mode', '-of', 'json', file], { windowsHide: true })
+    const p = spawn(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=alpha_mode', '-of', 'json', file], { windowsHide: true })
     let out = ''
     p.stdout.on('data', (d) => (out += d))
     p.on('error', reject)
@@ -21,6 +21,7 @@ export function probe(ffprobe, file) {
       if (code !== 0) return reject(new Error(`Can't read ${path.basename(file)}.`))
       const info = JSON.parse(out)
       const video = info.streams?.find((s) => s.codec_type === 'video')
+      const audio = info.streams?.find((s) => s.codec_type === 'audio')
       const kind = IMAGE.test(file) ? 'image' : video && !AUDIO.test(file) ? 'video' : 'audio'
       const [n, d] = String(video?.r_frame_rate || '0/1').split('/').map(Number)
       resolve({
@@ -30,6 +31,7 @@ export function probe(ffprobe, file) {
         height: video?.height || null,
         fps: kind === 'video' && d ? +(n / d).toFixed(3) : null,
         hasAudio: info.streams?.some((s) => s.codec_type === 'audio') || false,
+        ...(audio ? { audioChannels: Number(audio.channels) || null, audioRate: Number(audio.sample_rate) || null } : {}),
         // a WebM with a see-through background (a cut-out): ffmpeg keeps it only through the libvpx decoder
         ...(kind === 'video' && video?.tags?.alpha_mode === '1' ? { alpha: true, codec: video.codec_name } : {})
       })

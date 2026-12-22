@@ -10,6 +10,9 @@ import { highContrast, setContrast } from '../a11y'
 import { applyAccent } from '../accent'
 import AccentPicker from './AccentPicker'
 import { READY_FX } from '../renders'
+import artNew from '../assets/welcome/level-new.webp'
+import artSome from '../assets/welcome/level-some.webp'
+import artLots from '../assets/welcome/level-lots.webp'
 import { UsageAsk } from './Privacy'
 import NewsletterBox from './NewsletterBox'
 import { openStarter } from './Starters'
@@ -381,11 +384,11 @@ export default function Welcome({ onClose, go, notify, first }) {
   )
 }
 
-// [id, title, what they'd say, what IV Studio does, icon (WizIcons)]
+// [id, title, what they'd say, what IV Studio does, icon (WizIcons), the tall card's picture (Codex art, no words)]
 const LEVELS = [
-  ['new', 'New to it', 'I haven’t made AI video or pictures before.', 'Everyday words, fewer choices, and IV Studio picks the settings.', 'idea'],
-  ['some', 'Tried a little', 'I’ve used an app or two.', 'The usual choices, with what IV Studio suggests already picked.', 'spark'],
-  ['lots', 'Know it well', 'LoRAs, seeds and samplers are old friends.', 'Every setting, from the first step.', 'tune']
+  ['new', 'New to it', 'I haven’t made AI video or pictures before.', 'Everyday words, fewer choices, and IV Studio picks the settings.', 'idea', artNew],
+  ['some', 'Tried a little', 'I’ve used an app or two.', 'The usual choices, with what IV Studio suggests already picked.', 'spark', artSome],
+  ['lots', 'Know it well', 'LoRAs, seeds and samplers are old friends.', 'Every setting, from the first step.', 'tune', artLots]
 ]
 
 function Hello({ level, knows }) {
@@ -393,20 +396,26 @@ function Hello({ level, knows }) {
     <section className="block create-step wel-first">
       <h2 className="wel-first-q">How much do you know about making AI video and pictures?</h2>
       <p className="wel-first-sub dim">There’s no wrong answer. IV Studio sets itself up to match, and you can change it later.</p>
-      <div className="wel-ways wel-levels wel-levels-big">
-        {LEVELS.map(([id, title, desc, more, icon], i) => (
-          <button key={id} className={`wel-way wel-level ${level === id ? 'on' : ''}`} style={{ '--i': i }} onClick={() => knows(id)} aria-pressed={level === id}>
+      {/* tall 9:16 cards with their own picture; on hover, focus or once picked, what IV Studio does slides in over what they'd say */}
+      <div className="wel-ways wel-levels wel-levels-big wel-level-cards">
+        {LEVELS.map(([id, title, desc, more, icon, art], i) => (
+          <button key={id} className={`wel-way wel-level wel-level-card ${level === id ? 'on' : ''}`} style={{ '--i': i }} onClick={() => knows(id)} aria-pressed={level === id}>
+            <img className="wel-level-art" src={art} alt="" aria-hidden="true" draggable="false" />
             <span className="wel-level-icon" aria-hidden="true">
-              <WizIcon name={icon} size={26} />
+              <WizIcon name={icon} size={24} />
             </span>
             {level === id && (
               <span className="wel-level-check" aria-hidden="true">
                 <WizIcon name="check" size={15} />
               </span>
             )}
-            <h3>{title}</h3>
-            <p className="words-exact">{desc}</p>
-            <p className="dim small words-exact">{more}</p>
+            <span className="wel-level-body">
+              <h3>{title}</h3>
+              <span className="wel-level-lines">
+                <p className="wel-level-say words-exact">{desc}</p>
+                <p className="wel-level-more words-exact">{more}</p>
+              </span>
+            </span>
           </button>
         ))}
       </div>

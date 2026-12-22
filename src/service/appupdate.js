@@ -10,16 +10,20 @@ import { readRecord, writeRecord } from './comfyupdate.js'
 //   kind: 'updates' (something to update), 'current' (nothing new) or 'unavailable' (can't update from here: reason)
 // What Update all adds of IV Studio's own node packs (Studio.ivPacksNeeded), as a sentence; null when nothing.
 export function ivPacksText(ivPacks = [], { also = false } = {}) {
-  const add = ivPacks.filter((p) => p.why !== 'older').length
+  const add = ivPacks.filter((p) => !['older', 'untracked'].includes(p.why)).length
   const newer = ivPacks.some((p) => p.why === 'older')
+  // packs ComfyUI-Manager lists as invalid installations (GitHub #130): Manager's record is added
+  const fix = ivPacks.filter((p) => p.why === 'untracked').length
   const bits = []
   if (add) bits.push(`adds ${add} node pack${add > 1 ? 's' : ''} it needs`)
   if (newer) bits.push('brings its own nodes up to date')
+  if (fix) bits.push(`fixes ${fix} node pack${fix > 1 ? 's' : ''} ComfyUI-Manager lists as invalid`)
   return bits.length ? `IV Studio ${also ? 'also ' : ''}${bits.join(' and ')}.` : null
 }
 
 export function summarize(info) {
   const ivPacks = info?.ivPacks || []
+  if (info?.manager?.v4) return { kind: 'unavailable', reason: 'manager4', ivPacks, ivText: ivPacksText(ivPacks), text: `This ComfyUI has ComfyUI-Manager ${info.manager.version || '4'} built in. IV Studio can’t update through Manager 4 yet, so update ComfyUI and your node packs from the Manager button in ComfyUI itself.` }
   if (!info?.manager?.present) return { kind: 'unavailable', reason: 'manager', ivPacks, ivText: ivPacksText(ivPacks), text: 'ComfyUI-Manager isn’t in this ComfyUI, so IV Studio can’t update it yet. Install ComfyUI-Manager to turn updates on.' }
   const packs = (info.packs?.withUpdates || []).map((p) => p.title)
   const core = info.comfyui || {}
@@ -228,7 +232,10 @@ export class AppUpdate {
   // Checks ComfyUI for the pop-up (once per IV Studio version; again when asked, or when the last check is over an
   // hour old). Never throws: a ComfyUI that can't be checked is 'unavailable' with the reason.
   check({ version = null, force = false } = {}) {
-    const fresh = this.state.at && Date.now() - Date.parse(this.state.at) < 60 * 60 * 1000
+    // "ComfyUI isn't running" is never kept: the first check runs as the update finishes downloading, often while
+    // ComfyUI is still starting with IV Studio, and the pop-up kept saying so for an hour once it was ready (#101)
+    const down = this.state.status === 'unavailable' && this.state.summary?.reason === 'down'
+    const fresh = !down && this.state.at && Date.now() - Date.parse(this.state.at) < 60 * 60 * 1000
     if (this.checking) return this.checking
     if (!force && fresh && this.state.forVersion === version && ['done', 'unavailable'].includes(this.state.status)) return Promise.resolve(this.state)
     this.set({ status: 'checking', forVersion: version, error: null })

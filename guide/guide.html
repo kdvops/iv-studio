@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IV Studio Guide</title>
+<meta name="author" content="Infinite Variance">
+<meta name="description" content="The IV Studio Guide, edition for IV Studio 1.2.7, December 2026">
+<link rel="stylesheet" href="guide.css">
+<!--MARKERS-->
+</head>
+<body>
+<div id="book"></div>
+<main id="src">
+
+<!-- ===================================================================== COVER -->
+<section class="single cover" data-page="cover">
+  <div class="cover-art"></div>
+  <div class="cover-text">
+    <div class="brand"><img src="art/iv-mark.png" alt=""> Infinite Variance</div>
+    <h1>IV Studio<br><span>Guide</span></h1>
+    <div class="sub">Step by step, with the buttons named as they are on screen.</div>
+    <div class="edition">Edition for IV Studio 1.2.7 · December 2026 · infinitevariance.ai/studio</div>
+  </div>
+</section>
+
+<!-- ===================================================================== CONTENTS -->
+<section class="single toc" data-title="Contents" id="contents">
+  <div class="toc-title">Contents</div>
+  <div class="toc-list">
+    <a data-toc="start"><span class="toc-num">00</span><span class="toc-name">Before you start<span class="toc-about">What IV Studio is, what you need, how to read this</span></span><span class="toc-n"></span></a>
+    <a data-toc="quick"><span class="toc-num">01</span><span class="toc-name">Quick start<span class="toc-about">Install, first launch, Setup, your first video</span></span><span class="toc-n"></span></a>
+    <a data-toc="around"><span class="toc-num">02</span><span class="toc-name">Getting around<span class="toc-about">Title bar, sidebar, Dashboard, How it works</span></span><span class="toc-n"></span></a>
+    <a data-toc="create"><span class="toc-num">03</span><span class="toc-name">Create a shot<span class="toc-about">Models, modes, references, the writer, shape and speed</span></span><span class="toc-n"></span></a>
+    <a data-toc="image"><span class="toc-num">04</span><span class="toc-name">Pictures<span class="toc-about">Generate, Edit / Reference, Tools, your pictures</span></span><span class="toc-n"></span></a>
+    <a data-toc="shots"><span class="toc-num">05</span><span class="toc-name">Shots<span class="toc-about">Takes, Pick, Finish, versions, Compare</span></span><span class="toc-n"></span></a>
+    <a data-toc="finals"><span class="toc-num">06</span><span class="toc-name">Finals<span class="toc-about">The overnight list in the renders tray</span></span><span class="toc-n"></span></a>
+    <a data-toc="projects"><span class="toc-num">07</span><span class="toc-name">Projects and Film it<span class="toc-about">A film in six steps, storyboard sketches</span></span><span class="toc-n"></span></a>
+    <a data-toc="edit"><span class="toc-num">08</span><span class="toc-name">Edit<span class="toc-about">The timeline editor, new footage, export</span></span><span class="toc-n"></span></a>
+    <a data-toc="workflows"><span class="toc-num">09</span><span class="toc-name">Workflows<span class="toc-about">Sequences, Effects, Replace, Reel and more</span></span><span class="toc-n"></span></a>
+    <a data-toc="library"><span class="toc-num">10</span><span class="toc-name">Library<span class="toc-about">Everything you made, select several, delete</span></span><span class="toc-n"></span></a>
+    <a data-toc="characters"><span class="toc-num">11</span><span class="toc-name">Characters<span class="toc-about">Your cast, Train your own, style LoRAs, the queue</span></span><span class="toc-n"></span></a>
+    <a data-toc="loras"><span class="toc-num">12</span><span class="toc-name">LoRAs<span class="toc-about">Discover, yours, recommended, the tray, Find with AI</span></span><span class="toc-n"></span></a>
+    <a data-toc="sound"><span class="toc-num">13</span><span class="toc-name">Sound<span class="toc-about">Voices, Lines, Music and Sounds</span></span><span class="toc-n"></span></a>
+    <a data-toc="cloud"><span class="toc-num">14</span><span class="toc-name">Cloud<span class="toc-about">Render on your own RunPod, Modal or Comfy Cloud</span></span><span class="toc-n"></span></a>
+    <a data-toc="incognito"><span class="toc-num">15</span><span class="toc-name">Incognito<span class="toc-about">The intro, lock, panic key, Local only, Shred</span></span><span class="toc-n"></span></a>
+    <a data-toc="voice"><span class="toc-num">16</span><span class="toc-name">Voice typing<span class="toc-about">Talk instead of typing, in any box</span></span><span class="toc-n"></span></a>
+    <a data-toc="settings"><span class="toc-num">17</span><span class="toc-name">Settings<span class="toc-about">Your PC, interface size, writers, providers</span></span><span class="toc-n"></span></a>
+    <a data-toc="agents"><span class="toc-num">18</span><span class="toc-name">Agents and chat<span class="toc-about">Claude, ChatGPT and other MCP agents</span></span><span class="toc-n"></span></a>
+    <a data-toc="trouble"><span class="toc-num">A</span><span class="toc-name">Troubleshooting<span class="toc-about">ComfyUI, memory, AMD, voice typing</span></span><span class="toc-n"></span></a>
+    <a data-toc="keys"><span class="toc-num">B</span><span class="toc-name">Keys<span class="toc-about">The editor and the rest of the app</span></span><span class="toc-n"></span></a>
+    <a data-toc="help"><span class="toc-num">C</span><span class="toc-name">Getting help<span class="toc-about">Where to ask, report and read more</span></span><span class="toc-n"></span></a>
+  </div>
+</section>
+
+<!-- ===================================================================== 00 BEFORE YOU START -->
+<section class="chapter" id="start" data-title="Before you start">
+  <header class="opener" style="background-image:url('art/learn.jpg')"><div><div class="ch-num">Chapter 00</div><h2>Before you start</h2><div class="ch-kicker">What it is, what you need, how to read this</div></div></header>
+  <p class="lede">IV Studio is a free desktop app for making video shots with sound, pictures, voices, songs and short films with AI models that run on your own PC. You say what you want in plain words; IV Studio builds the workflow, renders it in ComfyUI and keeps everything in one place.</p>
+  <div class="note paid"><span class="label">Costs money</span><p>Most of it runs free on your own graphics card with MiniMax H3, the video model behind every shot. Some models and services are paid and run on your own accounts with their makers; this guide marks them with a yellow box like this one. IV Studio shows the price and asks before anything paid runs.</p></div>
+  <h3>What you need</h3>
+  <table>
+    <tr><th>Item</th><th>Details</th></tr>
+    <tr><td>Computer</td><td>Windows 10 or 11 (64-bit), 64-bit Linux (AppImage) or macOS 12 or newer. A Mac renders in the cloud.</td></tr>
+    <tr><td>Graphics card</td><td>An NVIDIA card, or a cloud GPU. Tested on 24 GB (RTX 4090); 16 GB works. 64 GB of memory is recommended.</td></tr>
+    <tr><td>ComfyUI</td><td>ComfyUI 0.33 or newer, normally at http://127.0.0.1:8188. No ComfyUI yet? Setup can get it for you on Windows with an NVIDIA card.</td></tr>
+    <tr><td>Disk space</td><td>About 60 GB for H3. Music adds about 14 GB (MiniMax Music 3) or 10 GB (ACE-Step); voices add about 12 GB.</td></tr>
+  </table>
+  <h3>How to read this guide</h3>
+  <p>Each task has a picture of the real app with red numbered markers on the buttons and fields you use. The numbered steps under the picture match the markers: step 3 is the control with marker 3. A hollow number is a control further down the page, just out of the picture. Button names are in <span class="ui">bold</span>, exactly as the app shows them (the app shows some in capitals).</p>
+  <div class="note"><span class="label">About the pictures</span><p>The screenshots come from a test copy of IV Studio on a 1440 × 900 window, with ComfyUI switched off. The shots, pictures and sketches in them are test patterns standing in for your work, not real renders. The small badge in the title bar marks the test copy; your copy doesn't show it.</p></div>
+</section>
+
+<!-- ===================================================================== 01 QUICK START -->
+<section class="chapter" id="quick" data-title="Quick start">
+  <header class="opener" style="background-image:url('art/pc-scan.jpg')"><div><div class="ch-num">Chapter 01</div><h2>Quick start</h2><div class="ch-kicker">Install, first launch, Setup, your first video</div></div></header>
+  <p class="lede">From the download to your first finished shot. If IV Studio is already set up, skip to "Your first video" at the end of this chapter.</p>
+  <h3>How to install</h3>
+  <h4>Windows</h4>
+  <ol class="plain">
+    <li>Download <b>IV-Studio-Setup.exe</b> from infinitevariance.ai/downloads or the GitHub releases page (about 180 MB).</li>
+    <li>Run it. The installer is signed by Hollis Organization Inc. If Windows asks first, choose <span class="ui">More info</span>, check the publisher, then <span class="ui">Run anyway</span>. It installs for your user only; no admin rights needed.</li>
+  </ol>
+  <h4>Mac and Linux</h4>
+  <p>On a Mac, open the .dmg for your Mac (Apple Silicon or Intel). It isn't Developer-ID signed, so the first time use System Settings, Privacy &amp; Security, <span class="ui">Open Anyway</span>. On Linux, make <b>IV-Studio.AppImage</b> executable (chmod +x); it needs FUSE (libfuse2), and saving keys needs a keyring.</p>
+  <p class="small dim">Your projects, voices and songs are kept in %APPDATA%\IV Studio on Windows, ~/Library/Application Support/IV Studio on a Mac and ~/.config/IV Studio on Linux. Renders are saved in ComfyUI's output folder.</p>
+  <h3>How to get through the first launch</h3>
+  <p>The first time IV Studio opens, a short welcome sets it up for you in six steps: Welcome, Make it yours, Your PC, Your way, Downloads and Ready.</p>
+  <figure class="shot" data-shot="welcome" data-marks="1,2,3"><div class="frame"><img src="shots/welcome.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>The six steps. <span class="ui">Next →</span> and <span class="ui">← Back</span> at the bottom move between them.</li>
+    <li>Say how much you know on one of three tall cards: <span class="ui">New to it</span>, <span class="ui">Tried a little</span> or <span class="ui">Know it well</span>. Each says who it's for; point at one and it says what it changes. Click one: it's ticked and the welcome moves on to Make it yours by itself. New to it means everyday words (Simple words, on), fewer choices, and IV Studio picks the settings.</li>
+    <li><span class="ui">Skip for now ×</span> (or <span class="key">Esc</span>) closes the welcome. You can run its PC check again from Settings, Your PC.</li>
+  </ol>
+  <p>Make it yours sets your name, your agent's name and the colour. <span class="ui">Check my PC →</span> reads your graphics card, memory and drives (nothing leaves your PC) and sets previews, finals, the prompt writer and the downloads to suit. The last step offers <span class="ui">Make your first shot</span>, <span class="ui">Set up the cloud</span>, and a two-minute tour of the app.</p>
+  <h3>How to check ComfyUI and download models</h3>
+  <p>Setup checks everything IV Studio needs and fixes what it can. Open Settings and press the <span class="ui">Setup</span> tab at the top.</p>
+  <figure class="shot" data-shot="setup" data-marks="1,2,3"><div class="frame"><img src="shots/setup.jpg" alt=""></div><figcaption>Setup with ComfyUI switched off.</figcaption></figure>
+  <ol class="steps">
+    <li><span class="ui">Settings</span> and <span class="ui">Setup</span>. The Setup tab says how many things need you.</li>
+    <li>The answer first: whether this PC can make shots, with the one or two buttons that fix it. Here ComfyUI isn't running, so it offers <span class="ui">Start ComfyUI</span> and <span class="ui">Check again</span>. Other buttons you may see: <span class="ui">Download N models</span>, <span class="ui">Install N node packs</span> and <span class="ui">Restart ComfyUI</span>.</li>
+    <li><span class="ui">Needs you</span> lists only what to fix; <span class="ui">Everything</span> lists every model, node pack and character. Below are cards for ComfyUI, Models for shots, Node packs, Optional tools and Characters.</li>
+  </ol>
+  <p>No ComfyUI yet? Setup shows <b>No ComfyUI on this PC yet</b> with <span class="ui">Get ComfyUI for me</span>: it downloads ComfyUI's official portable build for your graphics card into a folder you choose, checks it, unpacks it and starts it (Windows with an NVIDIA card). Already have one? Choose <span class="ui">I already have ComfyUI: choose its folder</span>. The H3 models come next, about 60 GB. After installing node packs, press <span class="ui">Restart ComfyUI</span>.</p>
+  <h3>Your first video</h3>
+  <ol class="plain">
+    <li>Open <span class="ui">Create</span> in the sidebar. <span class="ui">Video</span> and <span class="ui">Text</span> are already picked.</li>
+    <li>Under What happens, type your idea in plain words and press <span class="ui">Write my prompt</span>. Or press <span class="ui">✦ Start from an example</span> and pick a ready-made shot.</li>
+    <li>Press <span class="ui">Hunt 3 previews</span> (the number follows your speed preset). Before your very first H3 render, IV Studio shows the rules for MiniMax H3: tick the box and press <span class="ui">Agree and continue</span>. You agree once.</li>
+    <li>The previews render on your PC. When they're done, open the shot (Shots in the sidebar), watch the takes and press <span class="ui">Pick</span> under the one you like.</li>
+    <li>The Finish panel opens. Keep the settings and press <span class="ui">Finish</span>. The finished version appears under Finished versions, with <span class="ui">Show in folder</span>.</li>
+  </ol>
+</section>
+
+<!-- ===================================================================== 02 GETTING AROUND -->
+<section class="chapter" id="around" data-title="Getting around">
+  <header class="opener" style="background-image:url('art/workflows.jpg')"><div><div class="ch-num">Chapter 02</div><h2>Getting around</h2><div class="ch-kicker">The window, the sidebar and where to start</div></div></header>
+  <h3>The main window</h3>
+  <figure class="shot" data-shot="dashboard" data-marks="1,2,3,4,5,6,8"><div class="frame"><img src="shots/dashboard.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>The sidebar. Every page, numbered: Dashboard, Create, Projects, Shots, Edit, Workflows, Characters, LoRAs, Cloud and Settings. A red dot on Settings means Setup has something to fix. At the bottom: the Queue, <span class="ui">Library</span>, and <span class="ui">Visual</span> | <span class="ui">Audio</span>, which switches the sidebar to the sound pages (chapter 13).</li>
+    <li><b>Start something.</b> Each poster opens the right page ready to go: Shot, Picture, Short film, Edit, Song, Voice line, Website film and Character.</li>
+    <li><b>Recent</b>: your newest work. Videos play when you point at them.</li>
+    <li><b>Your cast</b>: your characters, one click from a new shot.</li>
+    <li>ComfyUI and your GPU: whether ComfyUI is ready, how much of your graphics card and memory is in use, and <span class="ui">Free memory</span>, which unloads models when you need room. Nothing is deleted.</li>
+    <li><span class="ui">Chat</span> opens the chat with your agent (chapter 18).</li>
+    <li class="nomark">The round <span class="ui">?</span> is on every page: How it works.</li>
+    <li><span class="ui">Incognito</span>: a separate private space (chapter 15).</li>
+  </ol>
+  <p>The quick bar under the title, <b>What do you want to make?</b>, takes an idea in plain words: <span class="ui">Make it</span> sends it to the right page, and <span class="ui">Let Claude make it</span> (your agent's name) hands it to your agent. The arrows at the top left go back and forward (<span class="key">Alt</span> + <span class="key">←</span> / <span class="key">→</span>). What the title bar shows can be changed in Settings, Top bar.</p>
+  <h3>How to take a page's tour</h3>
+  <figure class="shot" data-shot="tour" data-marks="1,2"><div class="frame"><img src="shots/tour.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Press the plain round <span class="ui">?</span> by the page's title (How it works). It blinks once when the page opens, then stays still. The tour lights up one part of the page at a time and dims the rest.</li>
+    <li>The tour card: the page's name and which step you're on ("2 of 6"), a row of dots (click one to jump to that step), what this part does, then <span class="ui">Skip</span>, <span class="ui">Back</span> and <span class="ui">Next</span>. <span class="key">→</span> or <span class="key">Enter</span> goes on, <span class="key">←</span> goes back, <span class="key">Esc</span> or × closes it. The last card has <span class="ui">Done</span> and a link to this guide, <span class="ui">The full guide (PDF) ↗</span>.</li>
+  </ol>
+  <p>Every page has one, and so do a few places that aren't pages: the Library viewer, the render tray, the chat and Incognito's window. The full two-minute tour of the whole app is in Settings, About, <span class="ui">Take the full tour</span>.</p>
+</section>
+
+<!-- ===================================================================== 03 CREATE -->
+<section class="chapter" id="create" data-title="Create a shot">
+  <header class="opener" style="background-image:url('art/create.jpg')"><div><div class="ch-num">Chapter 03</div><h2>Create a shot</h2><div class="ch-kicker">Create → Video</div></div></header>
+  <p class="lede">A shot is a short video clip with sound. You set it up on the Create page from top to bottom, then hunt a few quick previews and pick the best (chapter 05).</p>
+  <h3>Step 1 · What kind of shot</h3>
+  <figure class="shot" data-shot="create-top" data-marks="1,2,3,4,6"><div class="frame"><img src="shots/create-top.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Video</span> makes a shot with sound; <span class="ui">Image</span> makes pictures (chapter 04).</li>
+    <li>Create opens set up like your last run. <span class="ui">Save as template</span> keeps a setup under a name (the prompt and files only if you tick them); <span class="ui">Templates ▾</span> fills the form from one; <span class="ui">+ New</span> starts over.</li>
+    <li>The model. <span class="ui">MiniMax H3</span> runs on this PC, free, and is the default. <span class="ui">More models</span> has the others (next page).</li>
+    <li>How the shot starts. <span class="ui">Text</span>: just the prompt. <span class="ui">References</span>: pictures, videos or audio guide the shot. <span class="ui">First / last frame</span>: the clip opens on picture 1 and can end on picture 2. <span class="ui">Continue a video</span>: carries a clip on from its last frames.</li>
+    <li class="nomark">Who's in it: your characters (step 2 below).</li>
+    <li>Your shot: a summary of what you set up, with the button that renders it.</li>
+  </ol>
+  <p>The chips above the steps jump to each step; <span class="ui">Fold all</span> folds them. If ComfyUI isn't running, a line at the top says <b>ComfyUI isn't ready yet.</b> with <span class="ui">Open Setup</span>.</p>
+  <h3>How to use another model</h3>
+  <figure class="shot" data-shot="create-modelmenu" data-marks="1"><div class="frame"><img src="shots/create-modelmenu.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Press <span class="ui">More models</span>. MAGI-2 (1080p with sound, 4 to 30 s), Seedance 2.5 (up to 30 pictures, clips and sounds, 4 to 30 s), HappyWan (up to 45 s, 480p to 1080p, with sound) and LTX 2.5 (quick takes with sound, good for cartoons).</li>
+    <li class="nomark"><span class="ui">Manage providers</span> opens Settings, Providers, where you add the accounts the paid models run on.</li>
+  </ol>
+  <div class="note paid"><span class="label">Costs money</span><p>MAGI-2, Seedance 2.5 and HappyWan are paid and run on your own provider account: your Comfy account, your Higgsfield plan, a Higgsfield API key or fal.ai, depending on the model. Create shows the price, and you confirm before anything runs. MiniMax H3 and LTX 2.5 run on this PC and need none.</p></div>
+  <h3>Step 2 · Who's in it</h3>
+  <p>Pick a character so they look and sound the same in every shot, or <span class="ui">Nobody</span>. Click more than one character to put them in the shot together: the first leads. With H3 you can add <span class="ui">+ Add LoRA</span> for a look or a style, or press <span class="ui">Find with AI</span> beside it to have your prompt writer find LoRAs for the shot you're making, and <span class="ui">+ Add RefMod</span> (chapter 12).</p>
+  <h3>Step 3 · What it builds on</h3>
+  <figure class="shot" data-shot="create-refs" data-marks="1,2,3"><div class="frame"><img src="shots/create-refs.jpg" alt=""></div><figcaption>References mode.</figcaption></figure>
+  <ol class="steps">
+    <li>In References, First / last frame and Continue, drop pictures, clips or sound here, or press <span class="ui">+ Picture</span>, <span class="ui">+ Video</span> or <span class="ui">+ Audio</span>. Each file becomes a card named &lt;Picture 1&gt;, &lt;Video 1&gt; and so on; click a card to say who it is and what they do. Add references before writing the prompt: the writer looks at them.</li>
+    <li><span class="ui">✦ Start from an example</span> opens ready-made shots; one fills in the prompt, length and shape. It shows with H3 while the prompt is empty.</li>
+    <li>What happens, the next step.</li>
+  </ol>
+  <h3>Step 4 · What happens</h3>
+  <figure class="shot" data-shot="create-prompt" data-marks="1,2,3,4,5,6"><div class="frame"><img src="shots/create-prompt.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">✦ Write it for me</span>: type your idea in plain words. Type <span class="key">@</span> in the prompt to bring in a character or a saved place.</li>
+    <li>Press <span class="ui">Write my prompt</span>. The full H3 prompt fills the box below. The prompt checker under it flags problems, and its <span class="ui">Fix</span> button mends most of them.</li>
+    <li><span class="ui">✦ Stage it on a board</span> opens a floor plan for placing people and the camera.</li>
+    <li><span class="ui">Cinematography</span> shows a picture of each film stock, lens, light, camera move and mood; pick any to add it.</li>
+    <li>A director's note, then <span class="ui">Apply note</span>, reworks the prompt. Earlier versions are kept.</li>
+    <li><span class="ui">Tighten</span>, <span class="ui">Enrich</span>, <span class="ui">Distill</span>, <span class="ui">Stronger shot</span>, <span class="ui">New angle</span> and <span class="ui">3 variants</span> reshape it in one press.</li>
+  </ol>
+  <p>Under the prompt, Voice line: <span class="ui">Speak it</span> or <span class="ui">+ Recording to lip-sync</span> for a line the character says.</p>
+  <h3>Step 5 · Shape and size</h3>
+  <figure class="shot" data-shot="create-shape" data-marks="1,2,3,4"><div class="frame"><img src="shots/create-shape.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>The frame shape: 16:9, 9:16, 1:1, 4:3, 3:4 or 21:9. Then the length: H3 takes 1 to 15 seconds.</li>
+    <li>Speed: <span class="ui">Quality</span>, <span class="ui">Balanced</span>, <span class="ui">Fast</span> or <span class="ui">Low memory</span>. Changing the size, steps or takes by hand shows Custom.</li>
+    <li>The button that starts it: <span class="ui">Hunt N previews</span> for H3. With errors in the prompt it reads <span class="ui">Fix N errors first</span>.</li>
+    <li><span class="ui">Add to queue</span> lines the run up behind what's rendering.</li>
+  </ol>
+  <table>
+    <tr><th>Speed</th><th>Previews</th><th>Steps</th><th>Takes</th><th>Hunt / finish on an RTX 4090</th></tr>
+    <tr><td>Quality</td><td>0.4 MP</td><td>8</td><td>3</td><td>about 3 min / 3 min</td></tr>
+    <tr><td>Balanced</td><td>0.4 MP</td><td>8</td><td>2</td><td>about 2 min / 2 min</td></tr>
+    <tr><td>Fast</td><td>0.3 MP</td><td>4</td><td>2</td><td>about 1 min / 2 min</td></tr>
+    <tr><td>Low memory</td><td>0.3 MP</td><td>4</td><td>1</td><td>under 1 min / 2 min (for 10 to 16 GB cards)</td></tr>
+  </table>
+  <p>With H3, How sets what happens: <span class="ui">Hunt previews</span> (the usual way), <span class="ui">One final</span>, or <span class="ui">No upscale</span>. <span class="ui">+ Advanced</span> has the rest. Smaller cards take longer than the times above.</p>
+</section>
+
+<!-- ===================================================================== 04 PICTURES -->
+<section class="chapter" id="image" data-title="Pictures">
+  <header class="opener" style="background-image:url('art/pc-card.jpg')"><div><div class="ch-num">Chapter 04</div><h2>Pictures</h2><div class="ch-kicker">Create → Image</div></div></header>
+  <p class="lede">Make pictures from words, change a picture, make a new one from your pictures, or fix one in a step. Open Create and press <span class="ui">Image</span>.</p>
+  <h3>How to make a picture</h3>
+  <figure class="shot" data-shot="image-generate" data-marks="1,2,3,4,5"><div class="frame"><img src="shots/image-generate.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Generate</span>: make pictures from a prompt.</li>
+    <li><span class="ui">Edit / Reference</span>: change a picture, or make a new one from your pictures.</li>
+    <li><span class="ui">Tools</span>: inpaint, relight, remove the background, upscale, depth map.</li>
+    <li>The model. Each family has its own look and speed; "makes" means it creates pictures and "makes · edits" means it can also change one. A family that says <span class="ui">not set up ▸</span> opens what it needs.</li>
+    <li>Your picture: the summary and the button, <span class="ui">Make N pictures</span>.</li>
+  </ol>
+  <p>Below the model, write what it shows, then Shape and how many: the shape, the size (0.5 to 2 MP) and how many to make (1 to 4). <span class="ui">+ More</span> has the negative prompt, steps, CFG, sampler and VAE.</p>
+  <table>
+    <tr><th>Where it runs</th><th>Families</th></tr>
+    <tr><td>On this PC, free</td><td>Flux.2 Klein 9B, Flux 3 Klein, Krea 2, Moss, Qwen Image 2.1, Z-Image Turbo, SDXL, MiniMax H3 Image and MiniMax H3 (a still).</td></tr>
+    <tr><td>Your ChatGPT plan</td><td>ChatGPT Images: made by ChatGPT on your own plan, with no ComfyUI needed.</td></tr>
+    <tr><td>Your fal.ai key (paid)</td><td>Nano Banana 2.1, Nano Banana 3, Seedream 5.5, FLUX 3, GPT Image 2.6 and Ideogram 4.6. They show only once fal.ai is added in Settings, Providers, with the price on the button.</td></tr>
+  </table>
+  <h3>How to edit a picture, or make one from yours</h3>
+  <figure class="shot" data-shot="image-reference" data-marks="1,2"><div class="frame"><img src="shots/image-reference.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Choose the way: <span class="ui">Edit picture 1</span> changes the first picture, and the others bring things into it. <span class="ui">Make a new picture from these</span> makes a new picture from all of them.</li>
+    <li>Press <span class="ui">+ Picture</span> or drop pictures here. Each is tagged Picture N, with quick roles: Person, Object, Place, Style. Use those names in the prompt, for example "put the jacket from picture 2 on her".</li>
+  </ol>
+  <p>The model cards say how many references each takes ("references · up to N"): for example Flux.2 Klein 9B takes 6, Qwen Image 2.1 takes 3 and MiniMax H3 Image takes 16. Moss, Z-Image Turbo, SDXL and Ideogram take none.</p>
+  <h3>How to fix a picture with a tool</h3>
+  <figure class="shot" data-shot="image-tools" data-marks="1"><div class="frame"><img src="shots/image-tools.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Pick the tool: <span class="ui">Inpaint</span>, <span class="ui">Relight</span>, <span class="ui">Remove background</span>, <span class="ui">Upscale</span> or <span class="ui">Depth map</span>. A tool that still needs its model says <span class="ui">Not set up</span> and offers its download here.</li>
+  </ol>
+  <p>Then drop in the picture (or open one of yours and press <span class="ui">Fix this…</span>). For Inpaint, paint over the part to change with the brush and say what it becomes; Relight asks for the light, Upscale for 2× or 4×.</p>
+  <h3>Your pictures</h3>
+  <figure class="shot" data-shot="image-viewer" data-marks="1,2,3,4"><div class="frame"><img src="shots/image-viewer.jpg" alt=""></div><figcaption>The picture is a test stand-in.</figcaption></figure>
+  <p>Everything you made sits under Your pictures, fixes included. Click one to open it:</p>
+  <ol class="steps">
+    <li><span class="ui">Use in a shot</span>: opens Create, Video with it as the first frame.</li>
+    <li><span class="ui">Edit this</span>: opens it in Edit / Reference.</li>
+    <li><span class="ui">Use as a reference</span>: adds it as a reference.</li>
+    <li><span class="ui">Fix this…</span>: opens it in Tools.</li>
+  </ol>
+  <p>Also there: <span class="ui">Add to edit</span>, <span class="ui">Make more like this</span> and <span class="ui">Show file</span>. <span class="ui">Select</span> above the pictures picks several to delete at once (chapter 10).</p>
+</section>
+
+<!-- ===================================================================== 05 SHOTS -->
+<section class="chapter" id="shots" data-title="Shots">
+  <header class="opener" style="background-image:url('art/shots.jpg')"><div><div class="ch-num">Chapter 05</div><h2>Shots</h2><div class="ch-kicker">Pick the best take and finish it</div></div></header>
+  <h3>How to find a shot</h3>
+  <figure class="shot" data-shot="shots" data-marks="1,2"><div class="frame"><img src="shots/shots.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Search your shots by name, or press <span class="ui">+ New shot</span>.</li>
+    <li><b>Start new</b>: From words, From a picture, With references, Continue a video, Keyframes and A sequence. <b>Continue</b> below it holds your latest shots.</li>
+    <li class="nomark"><span class="ui">All</span>, <span class="ui">Finished</span> or <span class="ui">To pick or rendering</span>, with the sort order and <span class="ui">Select</span>. Filters narrow it by when, kind, who and shape.</li>
+  </ol>
+  <p>Shots sit under the day you last worked on them. Point at a tile to play its latest take; click it to open the shot.</p>
+  <h3>A shot's page</h3>
+  <figure class="shot" data-shot="shot-page" data-marks="1,3,4"><div class="frame"><img src="shots/shot-page.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">↻ Edit the latest and run again</span> opens this shot's settings in Create to try again into the same shot. <span class="ui">Select runs</span> picks runs to delete.</li>
+    <li class="nomark"><b>★ Finished versions</b>: every final of this shot (see the end of this chapter).</li>
+    <li>A run: its mode, size, length and seed. <span class="ui">Edit and run again</span> is on older runs; <span class="ui">Run again tonight</span> adds the run to Finals (chapter 06).</li>
+    <li><span class="ui">★ Rank these takes</span> scores the takes, and <span class="ui">Ask Claude to pick the best take</span> (your agent's name) asks your agent.</li>
+  </ol>
+  <h3>How to choose a take</h3>
+  <figure class="shot" data-shot="shot-takes" data-marks="1,2,3"><div class="frame"><img src="shots/shot-takes.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Pick</span>: the Finish settings open. Picking also teaches the scoring your taste.</li>
+    <li><span class="ui">Review</span>: your prompt writer lists what works and each problem, and suggests one fix.</li>
+    <li><span class="ui">Mark</span>: mark up to four takes, then press <span class="ui">Compare N</span> to play them in step.</li>
+  </ol>
+  <p>A score marks the strongest take with <b>★ Best take</b>. A take that cuts away mid-shot can still be used: <span class="ui">Use X to Y s</span> keeps the part before or after the cut, and <span class="ui">Carry on from it</span> continues from it.</p>
+  <h3>How to finish a take in full quality</h3>
+  <figure class="shot" data-shot="shot-finish" data-marks="1,2,3"><div class="frame"><img src="shots/shot-finish.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>The H3 finish settings: Second pass (MiniMax upscale or keep the take), Final size (1, 1.5 or 2 MP; 2 MP is about 1080p), Enhancer (DLSS 5, SeedVR2 or None), RTX upscale, Frame rate and Sound (New sound, The take's sound or My recording).</li>
+    <li><span class="ui">Finish tonight</span> puts it in Finals to run later (chapter 06).</li>
+    <li><span class="ui">Finish</span> renders it now.</li>
+  </ol>
+  <p>A take from a paid model has its own finish: for Seedance, <span class="ui">Seedance 1080p</span> (paid, with the price shown), <span class="ui">On this PC · free</span>, or <span class="ui">As it is</span>.</p>
+  <h3>Finished versions</h3>
+  <p>Each finished version has <span class="ui">Show in folder</span>, <span class="ui">Mark</span>, <span class="ui">Review</span> and three more:</p>
+  <ul>
+    <li><span class="ui">Enhance ▾</span>: a sharper copy with DLSS 5 (<span class="ui">Make 1×</span>, <span class="ui">Make 2×</span>) or SeedVR2 (<span class="ui">Make 1080p</span>, <span class="ui">Make 1440p</span>). Each copy is kept as its own version.</li>
+    <li><span class="ui">Continue from this</span>: a new Continue shot from this version, keeping the character, LoRAs and shape.</li>
+    <li><span class="ui">Use the last frame ▾</span>: <span class="ui">Start a shot from it</span>, <span class="ui">Edit it as a picture</span> or <span class="ui">Just save it</span>.</li>
+  </ul>
+</section>
+
+<!-- ===================================================================== 06 FINALS -->
+<section class="chapter" id="finals" data-title="Finals">
+  <header class="opener" style="background-image:url('art/pc-path.jpg')"><div><div class="ch-num">Chapter 06</div><h2>Finals</h2><div class="ch-kicker">The overnight list</div></div></header>
+  <p class="lede">Finishing takes GPU time. Finals is a list of finishes and runs that wait for a time you set, often overnight, and then run one at a time while IV Studio is open.</p>
+  <h3>How to add to Finals</h3>
+  <ul>
+    <li>On a shot: <span class="ui">Finish tonight</span> in the Finish panel, or <span class="ui">Run again tonight</span> on a run (it hunts again at Quality: 0.4 MP, 8 steps, 3 takes).</li>
+    <li>In a film's Film it step: <span class="ui">Finish the N picked takes tonight</span>, <span class="ui">Finish picks tonight</span> per scene, or <span class="ui">Finish tonight</span> in a shot's takes.</li>
+  </ul>
+  <p>IV Studio confirms with "Added to Finals". A paid final (a Seedance 1080p finish) asks for its own OK on the price.</p>
+  <h3>How to run them</h3>
+  <figure class="shot" data-shot="finals" data-marks="1,2,3,4"><div class="frame"><img src="shots/finals.jpg" alt=""></div><figcaption>The renders tray, opened from its pill at the bottom of the window.</figcaption></figure>
+  <ol class="steps">
+    <li>The pill at the bottom of the window opens <b>Queue and renders</b>. The Finals line says what's waiting, for example "2 waiting: set a time or press Start now".</li>
+    <li>Tick <span class="ui">Run at</span> and set the time (01:00 to start with). It stays off until you tick it.</li>
+    <li><span class="ui">Start now</span> runs them straight away; <span class="ui">Pause</span> stops after the current one.</li>
+    <li>Each final, with ↑ ↓ to change the order and × to take it off. A paid one shows <span class="ui">OK for tonight</span>; a failed one shows <span class="ui">Try again</span>.</li>
+  </ol>
+  <div class="note"><span class="label">Good to know</span><p>Finals run only while IV Studio is open, one at a time, and your drafts go first. In the morning IV Studio says how many finished and how many didn't.</p></div>
+</section>
+
+<!-- ===================================================================== 07 PROJECTS -->
+<section class="chapter" id="projects" data-title="Projects and Film it">
+  <header class="opener" style="background-image:url('art/projects.jpg')"><div><div class="ch-num">Chapter 07</div><h2>Projects and Film it</h2><div class="ch-kicker">A film in six steps</div></div></header>
+  <p class="lede">Projects turns an idea or a script into a finished short film, a commercial or a music video: story, cast, storyboard, filming and the cut.</p>
+  <h3>How to start a film</h3>
+  <figure class="shot" data-shot="projects-new"><div class="frame"><img src="shots/projects-new.jpg" alt=""></div></figure>
+  <p>Open <span class="ui">Projects</span> and press <span class="ui">+ New</span>. Choose <span class="ui">Short film</span>, <span class="ui">Commercial</span> or <span class="ui">Music video</span>. Have a website? <span class="ui">Make a promo from it ›</span> opens Sizzle (chapter 09). Your films are listed under All, Writing, Planning, Filming and Watching.</p>
+  <h3>The six steps</h3>
+  <table>
+    <tr><th>Step</th><th>What you do</th></tr>
+    <tr><td>Idea</td><td>What's your film about? Where will people watch it (Widescreen, Vertical or Square)? How long (30 seconds to 5 minutes)?</td></tr>
+    <tr><td>Story</td><td><span class="ui">Write it for me</span>, <span class="ui">I'll write it</span>, or <span class="ui">I have a script</span> (.txt or .fountain). Put a speaker's name in capitals with their line under it; start a new place with INT. or EXT.</td></tr>
+    <tr><td>Cast and places</td><td>Who's in it, what they wear, where it happens, and what it should look like (Cinematography, Lookbook).</td></tr>
+    <tr><td>Storyboard</td><td>Every shot as a panel with a sketch, to check before filming.</td></tr>
+    <tr><td>Film it</td><td>Each shot is filmed, you pick a take, and it's finished in full quality.</td></tr>
+    <tr><td>Watch</td><td>The film in order, saved as a video or fine-tuned in the editor.</td></tr>
+  </table>
+  <p>Writing it for you uses your own prompt writer or agent. The step bar at the top goes back to any step at any time; <span class="ui">Show me everything</span> shows every step's controls on one page.</p>
+  <h3>Cast and places</h3>
+  <figure class="shot" data-shot="film-cast"><div class="frame"><img src="shots/film-cast.jpg" alt=""></div><figcaption>The faces are test stand-ins.</figcaption></figure>
+  <p>Each part is one of your characters or <span class="ui">Made up for this film</span>. For a made-up part, describe them, then <span class="ui">Draw a new face</span> or <span class="ui">Use a picture</span>; they keep that face in every shot. <span class="ui">Voice</span> picks how they sound, and <span class="ui">♪ Add a voice sample</span> takes a recording of 5 to 15 seconds. Someone who doesn't speak (a dog, a bird): type a name and press <span class="ui">Add</span>.</p>
+  <h3>The storyboard</h3>
+  <figure class="shot" data-shot="film-board" data-marks="1,2,3"><div class="frame"><img src="shots/film-board.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>The six steps, with what each holds.</li>
+    <li><span class="ui">▶ Play the animatic</span>: the sketches play as a film with the lines, to check the pacing before filming. Beside it: <span class="ui">Redraw every sketch</span>, <span class="ui">Shot list</span> (also as <span class="ui">CSV</span>) and <span class="ui">Plan it all again</span>.</li>
+    <li><span class="ui">More settings</span>: Draw with (the picture model that draws the sketches and faces), Speed, First takes, Video (MiniMax H3, or LTX 2.5 for animation), Spoken lines, and Paid suggestions up to (a limit for each paid provider).</li>
+  </ol>
+  <p>No shots yet? The page offers <span class="ui">✦ Plan my storyboard</span>, which turns the script into shots. <span class="ui">Sketch every panel</span> draws the panels that have no sketch yet.</p>
+  <figure class="shot" data-shot="film-panels" data-marks="1,2"><div class="frame"><img src="shots/film-panels.jpg" alt=""></div><figcaption>The sketches are test stand-ins.</figcaption></figure>
+  <ol class="steps">
+    <li>Each scene: <span class="ui">Coverage</span> covers it the way a director would, and <span class="ui">Check continuity</span> reads every shot and sketch like a script supervisor (wardrobe, props, light, screen sides).</li>
+    <li>The panels: the sketch, what happens and the spoken line. Click one to change it. <span class="ui">Add a shot</span> adds one.</li>
+  </ol>
+  <p>A panel can carry a note about its sketch: <b>Couldn't sketch it</b>, <b>Not sketched</b> (someone left out because the picture model takes fewer references), or <b>Drawn from words</b>.</p>
+  <h3>How to change one shot</h3>
+  <figure class="shot" data-shot="film-drawer"><div class="frame"><img src="shots/film-drawer.jpg" alt=""></div></figure>
+  <p>The drawer has five steps: What happens, Who's in it, Camera, Filmed with and Fine-tune. Its buttons: <span class="ui">Redraw the sketch</span>, <span class="ui">Rewrite the prompt</span>, <span class="ui">Film this shot</span>, <span class="ui">See the takes</span>, and <span class="ui">Open in Create</span>, which opens every one of Create's controls for this shot; takes hunted there come back to the storyboard.</p>
+  <h3>Film it</h3>
+  <figure class="shot" data-shot="film-it"><div class="frame"><img src="shots/film-it.jpg" alt=""></div></figure>
+  <ol class="plain">
+    <li>Choose <span class="ui">2 takes</span> or <span class="ui">3 takes</span>, and whether to <span class="ui">Start each shot from its sketch</span>.</li>
+    <li>Press <span class="ui">Film every shot</span>. It says about how long it takes, and how many shots are paid.</li>
+    <li>When a shot's takes are in, open it and press <span class="ui">Use take N</span>. Or <span class="ui">Finish tonight</span> to finish it later.</li>
+    <li>Shots that failed show <span class="ui">Retry the N failed shots</span>; each scene also has <span class="ui">Film this scene</span> and <span class="ui">Retry failed</span>.</li>
+  </ol>
+  <div class="note paid"><span class="label">Costs money</span><p>Only shots you (or the suggestions) put on a paid model cost money, and only within the limits in Paid suggestions up to. Film it here films the free shots; a paid shot shows its price and waits for your OK.</p></div>
+  <h3>Watch</h3>
+  <p>The film plays in order: <span class="ui">The editor's cut</span> or <span class="ui">The takes in order</span>. <span class="ui">Save the film as a video</span> exports it; <span class="ui">Fine-tune in the editor</span> opens it in Edit. Vertical films can show <span class="ui">Safe zones</span>.</p>
+</section>
+
+<!-- ===================================================================== 08 EDIT -->
+<section class="chapter" id="edit" data-title="Edit">
+  <header class="opener" style="background-image:url('art/edit.jpg')"><div><div class="ch-num">Chapter 08</div><h2>Edit</h2><div class="ch-kicker">IV Studio's own timeline editor</div></div></header>
+  <h3>How to start an edit</h3>
+  <figure class="shot" data-shot="edits" data-marks="1,2"><div class="frame"><img src="shots/edits.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Search your edits, or press <span class="ui">+ New edit</span>.</li>
+    <li><b>Start new</b>: <span class="ui">A blank timeline</span>, <span class="ui">From a film's cut</span>, <span class="ui">From your shots</span>, or <span class="ui">A promo from your website</span> (Sizzle). Your edits are below; click one to open it.</li>
+  </ol>
+  <h3>The editor</h3>
+  <figure class="shot" data-shot="editor" data-marks="1,3,4,5,6,7,8"><div class="frame"><img src="shots/editor.jpg" alt=""></div><figcaption>The clips are test stand-ins.</figcaption></figure>
+  <ol class="steps">
+    <li>The bin: <span class="ui">Project</span> holds what's in this edit, <span class="ui">Library</span> everything you made. <span class="ui">+ Files</span> and <span class="ui">+ Title</span> add more.</li>
+    <li style="counter-set: s 3">Program: the edit, with play and frame steps. Click something in the bin and the Source monitor beside it shows it: mark <span class="key">I</span> and <span class="key">O</span>, then press <span class="key">,</span> to insert or <span class="key">.</span> to overwrite at the playhead.</li>
+    <li>The selected clip's settings. With nothing selected, the edit's own: format, frame rate and loudness.</li>
+    <li>Tools: Select (<span class="key">V</span>), Razor (<span class="key">C</span>), Ripple (<span class="key">B</span>) and Roll (<span class="key">N</span>), then split, delete, marker, undo and redo, <span class="ui">Track</span>, snapping and zoom.</li>
+    <li>The timeline: titles on T1, video on V1 and up, sound on A1 and up. Drag clips to move and trim them.</li>
+    <li><span class="ui">Premiere / Resolve</span> writes the timeline for Premiere Pro, DaVinci Resolve and Final Cut (XML, FCPXML and an EDL), copies every clip beside it and zips it. Fades and title styling don't come over.</li>
+    <li><span class="ui">Export MP4</span> makes the finished video. <span class="ui">Full screen</span> gives you more room (<span class="key">F11</span>, <span class="key">Esc</span> to come back).</li>
+  </ol>
+  <h3>How to make new footage inside the edit</h3>
+  <p>Right-click a clip on a video track for:</p>
+  <table>
+    <tr><th>Menu item</th><th>What it does</th></tr>
+    <tr><td>Extend…</td><td>Carries the clip on, 5 to 15 seconds more.</td></tr>
+    <tr><td>Bridge to the next clip…</td><td>New footage that joins this clip to the next.</td></tr>
+    <tr><td>Retake this stretch…</td><td>Renders part of the clip again.</td></tr>
+    <tr><td>Sound for this stretch…</td><td>Makes sound to fit the picture.</td></tr>
+    <tr><td>Cut out…</td><td>Cuts a person or thing out of the clip.</td></tr>
+    <tr><td>Remake this clip…</td><td>Makes the clip again (clips up to 14.3 s).</td></tr>
+    <tr><td>Reframe to 9:16…</td><td>Reframes the clip to another shape.</td></tr>
+    <tr><td>Effects…</td><td>Adds an effect.</td></tr>
+  </table>
+  <p>Right-click a gap for <span class="ui">Fill this gap…</span> (gaps up to 15 s). New footage renders with H3 on your PC. <span class="ui">Ask Claude</span> (your agent's name) at the top asks your agent to help with the edit. The editor's keys are in appendix B.</p>
+</section>
+
+<!-- ===================================================================== 09 WORKFLOWS -->
+<section class="chapter" id="workflows" data-title="Workflows">
+  <header class="opener" style="background-image:url('art/sequences.jpg')"><div><div class="ch-num">Chapter 09</div><h2>Workflows</h2><div class="ch-kicker">Take a video further</div></div></header>
+  <p class="lede">Tools for what comes after a render. Open <span class="ui">Workflows</span> in the sidebar; each card says what it needs, and <span class="ui">▶ Example</span> plays an example where there is one.</p>
+  <figure class="shot" data-shot="workflows"><div class="frame"><img src="shots/workflows.jpg" alt=""></div></figure>
+  <table>
+    <tr><th>Card</th><th>What it does</th><th>Needs</th></tr>
+    <tr><td>Replace</td><td>Swap who is in the shot, or change the scene</td><td>H3 on this PC and its node packs and models (the page lists them)</td></tr>
+    <tr><td>Sequences</td><td>Several shots, one continuous take</td><td>H3 on this PC</td></tr>
+    <tr><td>Sizzle</td><td>A website, made into a film</td><td>Claude or ChatGPT, Shinobi, and H3, a picture model and a music model on this PC</td></tr>
+    <tr><td>Effects</td><td>A photo, made into a moment</td><td>Its models on this PC (Setup)</td></tr>
+    <tr><td>Reel</td><td>Pictures and a song, cut to the beat</td><td>Your pictures and a song</td></tr>
+    <tr><td>Music video</td><td>A song, cut into scenes that sing along</td><td>H3 on this PC and a song (make one on Audio, Music)</td></tr>
+    <tr><td>Keyframes</td><td>Pictures, brought to life in one moving video</td><td>H3 on this PC and your pictures</td></tr>
+    <tr><td>Animal Cam</td><td>Animal videos that look filmed on a phone</td><td>H3 and a picture model (or your own sheet)</td></tr>
+    <tr><td>Shinobi</td><td>Edits your agent cuts</td><td>Shinobi's engine (one click, about 440 MB), and Claude or ChatGPT, or a one-click style</td></tr>
+    <tr><td>Rebuild</td><td>A video, taken apart and rebuilt</td><td>Claude or ChatGPT, and H3 on this PC</td></tr>
+  </table>
+  <h3>Sequences</h3>
+  <figure class="shot" data-shot="sequences" data-marks="1,2"><div class="frame"><img src="shots/sequences.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Name a new sequence and press <span class="ui">New sequence</span>.</li>
+    <li>Your sequences. Open one to carry on.</li>
+  </ol>
+  <p>In a sequence: How it renders (<span class="ui">One take</span> renders every shot together, seamless but all or nothing; <span class="ui">Shot by shot</span> lets you pick each shot in turn), The shots (up to 8), Look and size, then Render (<span class="ui">Render take</span>, with a rough time). Versions has Retake for a stretch and Render out for the final.</p>
+  <h3>Effects</h3>
+  <figure class="shot" data-shot="effects" data-marks="1"><div class="frame"><img src="shots/effects.jpg" alt=""></div><figcaption>With ComfyUI off, the page says fetch failed.</figcaption></figure>
+  <ol class="steps">
+    <li>Drop a photo on the banner, or press <span class="ui">+ A photo</span>. One clear subject, well lit, works best.</li>
+    <li class="nomark">What happens: an <span class="ui">Effect</span> from the gallery (24 in all), a <span class="ui">Transformation</span> that keeps the face, or a <span class="ui">Transition</span> from one picture into another. Then Fine-tune and <span class="ui">Make the effect</span>.</li>
+  </ol>
+  <h3>Replace, Reel and the agent tools</h3>
+  <p><b>Replace</b> has three modes: <span class="ui">Swap people</span> puts your character in someone's place, <span class="ui">Change the scene</span> changes things, weather, light or style, and <span class="ui">Finish</span> fixes small faces or softens the look. Drop in the video (up to 14 s per run); it keeps its camera, motion and sound. IV Studio paints a frame per shot the way it should look: check them before it renders.</p>
+  <p><b>Reel</b>: drop pictures and a song; Calm, Normal and Fast hold each picture for about 3, 2 or 1 seconds on the beat. It lands in Edit as an ordinary edit.</p>
+  <p><b>Sizzle</b>, <b>Shinobi</b> and <b>Rebuild</b> work with your agent: IV Studio gives you a message to copy into Claude or ChatGPT (connected in Settings, Agents), and nothing renders until you approve the plan. Rebuild asks you to tick that the video is yours to rework.</p>
+</section>
+
+<!-- ===================================================================== 10 LIBRARY -->
+<section class="chapter" id="library" data-title="Library">
+  <header class="opener" style="background-image:url('art/library.jpg')"><div><div class="ch-num">Chapter 10</div><h2>Library</h2><div class="ch-kicker">Everything you've made</div></div></header>
+  <p class="lede">Every video, picture, song and voice line you've made, in one place. Open <span class="ui">Library</span> at the bottom of the sidebar.</p>
+  <figure class="shot" data-shot="library" data-marks="1,2,3,4"><div class="frame"><img src="shots/library.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Search everything, even the words of a prompt. With Search by what's in a file switched on (Settings, Prompt writer), your prompt writer looks at each video and picture while nothing renders, so "red car" finds one.</li>
+    <li><span class="ui">All</span>, <span class="ui">Videos</span>, <span class="ui">Images</span>, <span class="ui">Music</span> and <span class="ui">Voice lines</span>, each with a count, and the sort order (Newest, Oldest, Name, Most versions, Longest).</li>
+    <li><span class="ui">Select</span> picks several things at once (next page).</li>
+    <li><span class="ui">Filters</span>: when, where it came from, and for shots their kind, who is in them, their shape and the model. <span class="ui">Clear</span> puts everything back.</li>
+  </ol>
+  <h3>How to see how something was made</h3>
+  <figure class="shot" data-shot="library-viewer" data-marks="1,2,3"><div class="frame"><img src="shots/library-viewer.jpg" alt=""></div><figcaption>A test stand-in, not a render.</figcaption></figure>
+  <ol class="steps">
+    <li><b>How it was made</b>: model, size, length, speed, seed, cost and the prompt, with <span class="ui">Copy all</span>. Step through the versions with <span class="key">←</span> <span class="key">→</span>, and to the next item with <span class="key">↑</span> <span class="key">↓</span>.</li>
+    <li><span class="ui">Use these settings</span> puts the same setup, with the same seed, back into Create. <span class="ui">Re-roll</span> does the same with a new seed. They show for shots made in Create and for pictures.</li>
+    <li><span class="ui">Add to edit</span>, with the edit picked beside it. Also <span class="ui">Ask Claude about this</span> and <span class="ui">Show file</span>.</li>
+    <li class="nomark">The delete link, worded for what it is: <span class="ui">Delete shot</span>, <span class="ui">Delete picture</span>, <span class="ui">Delete song</span> and so on. A shot's video files stay in ComfyUI's output folder.</li>
+  </ol>
+  <h3>How to delete several things at once</h3>
+  <p class="keep">Press <span class="ui">Select</span> above the tiles (it becomes <span class="ui">Done</span>). Click tiles to tick them; <span class="key">Shift</span> + click picks a range, <span class="key">Ctrl</span> + <span class="key">A</span> picks all, <span class="key">Esc</span> leaves Select mode.</p>
+  <figure class="shot" data-shot="library-select" data-marks="2,3"><div class="frame"><img src="shots/library-select.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li style="counter-set: s 2">The bar at the bottom: how many are selected, <span class="ui">Select all</span> and <span class="ui">Clear</span>.</li>
+    <li><span class="ui">Delete N</span> opens the warning.</li>
+  </ol>
+  <figure class="shot half" data-shot="library-warning" data-marks="1"><div class="frame"><img src="shots/library-warning.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><b>Are you sure?</b> The warning shows the first pictures, then What goes, What stays, and Left out: things in use, such as a take waiting in Finals, aren't deleted. Press <span class="ui">Delete N</span> or <span class="ui">Cancel</span>.</li>
+  </ol>
+  <p>From 20 items, or when something picked is in use, you type the number (or DELETE) to confirm. Files go to the Recycle Bin, so you can get them back from there. The same Select is on Shots, on Create, Image's pictures, and as <span class="ui">Select runs</span> on a shot's page.</p>
+</section>
+
+<!-- ===================================================================== 11 CHARACTERS -->
+<section class="chapter" id="characters" data-title="Characters">
+  <header class="opener" style="background-image:url('art/characters.jpg')"><div><div class="ch-num">Chapter 11</div><h2>Characters</h2><div class="ch-kicker">Your recurring actors</div></div></header>
+  <p class="lede">Characters are the people H3 plays, the same face and voice in every shot. Tess Marlow comes with IV Studio; add your own, or train one.</p>
+  <figure class="shot" data-shot="characters" data-marks="1,2,3"><div class="frame"><img src="shots/characters.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Name a new character and press <span class="ui">Design them</span>.</li>
+    <li>Your characters. Each card says what it has: a LoRA, a RefMod, pictures, or words only ("LoRA missing" means the file isn't in ComfyUI). Click a card for its page; <span class="ui">New shot</span> starts a shot with them.</li>
+    <li><span class="ui">New character</span>: from photos, from a LoRA you have, from a RefMod, or from a description.</li>
+  </ol>
+  <p>Ready-made, further down, has IV Studio's own invented characters, each with <span class="ui">Download · 149 MB</span>.</p>
+  <h3>A character's page</h3>
+  <figure class="shot" data-shot="character-profile"><div class="frame"><img src="shots/character-profile.jpg" alt=""></div></figure>
+  <p>Four tabs. <b>Look</b>: their look in words, how they move and talk, and their <span class="ui">Voice</span> (one of your voices, chapter 13). <b>Pictures</b>: their pictures, and a turnaround sheet with five views of them turning around (<span class="ui">Make a turnaround sheet</span>, after the Turnaround LoRA, 63 MB). <b>Models</b>: the H3 LoRA with its trigger word and strength (0 to 1.5), more LoRAs with it, or a RefMod. <b>Shots</b>: shots they're in. <span class="ui">Delete character</span> is at the bottom.</p>
+  <h3>How to train your own</h3>
+  <figure class="shot" data-shot="characters-train" data-marks="1,2,3"><div class="frame"><img src="shots/characters-train.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Train a LoRA</span>: the best likeness, in four steps (Design, Clips, Train, Pick), about 30 minutes on a cloud GPU. "Free on your PC" shows when your graphics card can train.</li>
+    <li><span class="ui">Make a RefMod</span>: in seconds, from up to six pictures (and a voice clip).</li>
+    <li><span class="ui">Train a style</span>: a style LoRA from 15 to 30 of your pictures in one look, in three steps (Pictures, Train, Pick).</li>
+  </ol>
+  <p>Only invented people, or real people who agreed to it.</p>
+  <h4>The four steps of a character LoRA</h4>
+  <ol class="plain">
+    <li><b>Design</b>: <span class="ui">Make four faces</span> and pick one, then <span class="ui">Make the scene stills</span>, or <span class="ui">+ Add pictures</span> of your own (tick that you have consent).</li>
+    <li><b>Clips</b>: an optional voice, then <span class="ui">Render the talking clips</span> (eight 5-second clips with H3 on this PC), or your own clips. Each picture gets a caption: <span class="ui">Write N missing captions</span> writes them with your free local prompt writer, and <span class="ui">Write again</span> redoes one.</li>
+    <li><b>Train</b>: the set, the recipe (Quick, Standard, Thorough or Style), then where it trains: This PC (free; a few hours, don't render meanwhile), RunPod or Modal. Press <span class="ui">Start training</span> or <span class="ui">Add to the training queue</span>.</li>
+    <li><b>Pick</b>: <span class="ui">Test N checkpoints</span>, <span class="ui">Score them for likeness</span>, then <span class="ui">Use this one</span>.</li>
+  </ol>
+  <div class="note paid"><span class="label">Costs money</span><p>Training on RunPod or Modal is billed by your cloud account. IV Studio shows the hourly price, and you can set a <span class="ui">Spending cap</span> ($3, $5, $10 or your own). On RunPod the first run also stores about 42 GB in your cloud storage. Training on this PC, captions and RefMods on this PC are free.</p></div>
+  <h3>The training queue</h3>
+  <p>Trainings added to the queue run one at a time, listed under <b>Training queue</b> on the Characters page, with <span class="ui">Pause</span>, move up and move down. Paid ones run only with your OK: <span class="ui">OK this price</span>.</p>
+</section>
+
+<!-- ===================================================================== 12 LORAS -->
+<section class="chapter" id="loras" data-title="LoRAs">
+  <header class="opener" style="background-image:url('art/loras.jpg')"><div><div class="ch-num">Chapter 12</div><h2>LoRAs</h2><div class="ch-kicker">Looks, moves and styles, and finding them with AI</div></div></header>
+  <p class="lede">A LoRA adds a look, a style, a camera move or a person to a model. LoRAs only work with the model they were trained for.</p>
+  <figure class="shot" data-shot="loras" data-marks="1,2,3"><div class="frame"><img src="shots/loras.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Pick a model: MiniMax H3 for shots, or a picture model for Create, Image. The number is how many you already have.</li>
+    <li><span class="ui">Discover</span> finds that model's LoRAs on Civitai, with search, sort and kinds. <span class="ui">Yours</span> shows the ones already in ComfyUI. For MiniMax H3, <span class="ui">Recommended</span> holds eight we've tried, from Hugging Face, with how to use each.</li>
+    <li><span class="ui">Find with AI</span>: say what you're after and your prompt writer finds LoRAs for it (below).</li>
+  </ol>
+  <div class="note"><span class="label">Needs your account</span><p>Browsing Discover needs no key. Downloading from Civitai needs your own free Civitai API key, added in Settings, Civitai. Each download is checked. LoRAs of real people aren't shown.</p></div>
+  <h3>How to use LoRAs in a shot</h3>
+  <figure class="shot" data-shot="lora-tray" data-marks="1,2,3"><div class="frame"><img src="shots/lora-tray.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>In Create, Who's in it: your characters.</li>
+    <li><span class="ui">+ Add LoRA</span> adds one of yours, with a strength slider (0 to 1.5) and × to remove it.</li>
+    <li><span class="ui">Find with AI</span> opens Find LoRAs with AI for this model (below). Create, Image, has the same tray and button.</li>
+  </ol>
+  <p>With two or more, each shows its number: they're applied in that order, left to right. Drag a LoRA by its picture to move it, or press <span class="key">Alt</span> + <span class="key">←</span> / <span class="key">→</span> on its name. Click a LoRA for its info: where it's from, its trigger words, your strength, the file, and <span class="ui">Find it on Civitai</span>.</p>
+  <h3>Find LoRAs with AI</h3>
+  <p class="keep">Not sure what to search for? Say what you want in plain words and your own prompt writer (Settings, Prompt writer) finds LoRAs for it. Press <span class="ui">Find with AI</span> on the LoRAs page, or in the LoRA tray in Create or Create, Image.</p>
+  <figure class="shot" data-shot="lora-finder" data-marks="1,2,3,4"><div class="frame"><img src="shots/lora-finder.jpg" alt=""></div><figcaption>The writer, the LoRAs and the results are test stand-ins.</figcaption></figure>
+  <ol class="steps">
+    <li>Say what you're after ("80s anime look", "rainy neon city"), or talk with the mic, and press <span class="ui">Find LoRAs</span>. From a tray, <span class="ui">What I'm making</span> uses what's in Create already; <span class="ui">Something else</span> lets you type. <span class="ui">For</span> at the top is the model the LoRAs must fit (from a tray, the tray's model).</li>
+    <li><b>The plan</b>: your writer turns the request into the kind of LoRA, a few search words and a one-line look. IV Studio then searches the LoRAs on this PC first, then Civitai and Hugging Face (and, for H3, Recommended), keeping only LoRAs that fit the model.</li>
+    <li>Your writer puts the best ones first, each with one line on why it fits. A card also shows where it's from, its trigger words, the model it fits, its size and downloads.</li>
+    <li>What you can do with it: <span class="ui">Add to tray</span> (<span class="ui">Add to Create</span> from the LoRAs page) for one already on this PC, <span class="ui">Download</span> with its size on the button, <span class="ui">Open on Hugging Face ↗</span>, and <span class="ui">Info</span>.</li>
+  </ol>
+  <figure class="shot half" data-shot="lora-finder-download" data-marks="1"><div class="frame"><img src="shots/lora-finder-download.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Download</span> asks once more, with the size, before anything is saved into ComfyUI's loras folder: <span class="ui">Download</span> or <span class="ui">Not now</span>. Nothing downloads unless you click it.</li>
+  </ol>
+  <div class="note"><span class="label">Needs your account</span><p>Downloading from Civitai needs your own free Civitai API key; without one the card says <span class="ui">Add a Civitai key to download</span>. Hugging Face LoRAs open on their page. If your prompt writer is Context IR (paid per prompt, and it only writes H3 prompts), the finder never calls it: it asks first whether to use your free local writer instead (<span class="ui">Use the local writer</span>). In Incognito with Local only on, it searches only the LoRAs on this PC.</p></div>
+</section>
+
+<!-- ===================================================================== 13 SOUND -->
+<section class="chapter" id="sound" data-title="Sound">
+  <header class="opener" style="background-image:url('art/audio.jpg')"><div><div class="ch-num">Chapter 13</div><h2>Sound</h2><div class="ch-kicker">Voices, lines, songs and sounds</div></div></header>
+  <p class="lede">Press <span class="ui">Audio</span> at the bottom of the sidebar for the sound side: Voices, Lines, Music and Sounds. Everything here is free on this PC.</p>
+  <figure class="shot" data-shot="audio" data-marks="1,2"><div class="frame"><img src="shots/audio.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Visual</span> | <span class="ui">Audio</span> switches the sidebar.</li>
+    <li>The four tools, each with what it needs.</li>
+  </ol>
+  <h3>Voices</h3>
+  <figure class="shot" data-shot="voices" data-marks="1,2"><div class="frame"><img src="shots/voices.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Describe a voice and press <span class="ui">Make three takes</span>.</li>
+    <li>The voice engine, set up once: <span class="ui">Set up voices · 12 GB</span> (VoxCPM2 and Whisper, on this PC or your cloud storage).</li>
+    <li class="nomark">A new voice: <span class="ui">Describe one</span>, then name the one you keep, or <span class="ui">From a recording</span> of 10 to 20 seconds. Never a real person's voice without their consent.</li>
+  </ol>
+  <p>Give a voice to a character on their page (Look, Voice); their shots then speak in it.</p>
+  <h3>Lines</h3>
+  <p>Pick a voice, type the line and press <span class="ui">Speak</span> (<span class="key">Ctrl</span> + <span class="key">Enter</span>). The first line can take up to a minute. Spoken lines have <span class="ui">Use in a shot</span>, which sends the line to Create for the character to lip-sync. Lines needs a voice from Voices first.</p>
+  <h3>Music</h3>
+  <figure class="shot" data-shot="music" data-marks="1,2"><div class="frame"><img src="shots/music.jpg" alt=""></div><figcaption>With ComfyUI off, the page says fetch failed.</figcaption></figure>
+  <ol class="steps">
+    <li>Describe the music and press <span class="ui">Make it</span>, or <span class="ui">Remix a song</span> you already have.</li>
+    <li>The engine: <span class="ui">MiniMax Music 3</span> (sings words clearly, up to 5 minutes) or <span class="ui">ACE-Step 1.5 Turbo</span> (quick, for background music). A missing engine offers its download (13.3 GB or 9.3 GB).</li>
+    <li class="nomark">Style: genre, mood, instruments and the voice. Then Lyrics, marked [Verse] and [Chorus], or Instrumental, and the length.</li>
+    <li class="nomark">Make it. Songs land below: add one to an edit or use it in a shot.</li>
+  </ol>
+  <h3>Sounds</h3>
+  <figure class="shot" data-shot="sounds" data-marks="1"><div class="frame"><img src="shots/sounds.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>What kind: Sound effect (4 s), Ambience (15 s), One-shot (3 s) or Music loop (10 s). Describe it, or a few words and <span class="ui">Write it for me</span>.</li>
+    <li class="nomark">Up to four takes at once, then Make it. <span class="ui">Add to an edit (A2)</span> puts a take under the music. Sounds use Stable Audio 3 (9.7 GB).</li>
+  </ol>
+</section>
+
+<!-- ===================================================================== 14 CLOUD -->
+<section class="chapter" id="cloud" data-title="Cloud">
+  <header class="opener" style="background-image:url('art/cloud.jpg')"><div><div class="ch-num">Chapter 14</div><h2>Cloud</h2><div class="ch-kicker">Your own GPU, by the second</div></div></header>
+  <p class="lede">No strong graphics card, or want more? IV Studio can render on your own RunPod, Modal or Comfy Cloud account. On RunPod and Modal nearly everything works: shots, pictures, music, sounds, Replace, Effects and more.</p>
+  <figure class="shot" data-shot="cloud" data-marks="1,2,3"><div class="frame"><img src="shots/cloud.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">This PC</span> | <span class="ui">Cloud</span>: where it renders. Switch whenever you like, once a cloud is set up.</li>
+    <li><span class="ui">Guided setup →</span>: the easiest way in. Pick a service, connect it, choose a GPU and set it up; setup takes about 30 minutes once.</li>
+    <li>Render on, <span class="ui">Shut down GPU</span>, and the cloud service: RunPod, Modal or Comfy Cloud, each with its steps.</li>
+  </ol>
+  <figure class="shot" data-shot="cloud-wizard"><div class="frame"><img src="shots/cloud-wizard.jpg" alt=""></div></figure>
+  <table>
+    <tr><th>Service</th><th>What you set up</th><th>Prices IV Studio shows</th></tr>
+    <tr><td>RunPod</td><td>Your RunPod API key, a GPU and a shut-off time, then <span class="ui">Set up RunPod</span> (a 100 GB volume, about 60 GB of models).</td><td>From $0.89 an hour (RTX 4090) to $3.99 (H100), replaced by live prices once your key is saved; the volume about $7 a month.</td></tr>
+    <tr><td>Modal</td><td><span class="ui">Install the cloud tools</span>, sign in with Modal, a GPU and a shut-off, then <span class="ui">Set up the cloud</span> (about 60 GB once, 20 to 40 minutes).</td><td>L40S $1.95, A100 $2.50, H100 $3.95 an hour.</td></tr>
+    <tr><td>Comfy Cloud</td><td>Your Comfy account (a paid Comfy Cloud plan), then <span class="ui">Check what works</span>.</td><td>Billed per run by Comfy.</td></tr>
+  </table>
+  <div class="note paid"><span class="label">Costs money</span><p>Cloud GPUs bill your own account by the second. While you render in the cloud, the title bar shows GPU time and cost. <span class="ui">Shut down GPU</span> stops it at once, and it also stops by itself when idle. Waking it again takes 1 to 3 minutes on Modal and 2 to 5 on RunPod.</p></div>
+  <p>Setup brings H3. Everything else brings its own models the first time you use it in the cloud: IV Studio says how big they are and asks before downloading. A Hugging Face token (Models for everything else) unlocks the few behind a licence: Flux.2 Klein 9B, Flux 3 Klein and the LTX effects.</p>
+</section>
+
+<!-- ===================================================================== 15 INCOGNITO -->
+<section class="chapter" id="incognito" data-title="Incognito">
+  <header class="opener" style="background-image:url('art/cover.jpg'); background-position:center 45%"><div><div class="ch-num">Chapter 15</div><h2>Incognito</h2><div class="ch-kicker">A separate, private IV Studio</div></div></header>
+  <p class="lede">What you make in Incognito stays there, and nothing from your normal space shows up. Your characters, voices, settings and models come along.</p>
+  <h3>How to go incognito</h3>
+  <figure class="shot" data-shot="incognito-intro"><div class="frame"><img src="shots/incognito-intro.jpg" alt=""></div></figure>
+  <ol class="plain">
+    <li>Click <span class="ui">Incognito</span> in the title bar. The intro window explains it: Private, Comes along, Saved apart.</li>
+    <li>Under <b>AI model for your prompts</b>, pick the writer Incognito uses (the same choice as in Settings, Prompt writer).</li>
+    <li>Tick <span class="ui">Keep everything on this PC</span> to turn on Local only (below), if you want it.</li>
+    <li>Press <span class="ui">Go incognito</span>. IV Studio restarts into Incognito. <span class="ui">Not now</span> closes the window.</li>
+  </ol>
+  <p>To leave, click the switch again and press <span class="ui">Leave Incognito</span>. Closing IV Studio also turns Incognito off.</p>
+  <h3>Lock, panic key and leaving when idle</h3>
+  <figure class="shot" data-shot="settings-incognito"><div class="frame"><img src="shots/settings-incognito.jpg" alt=""></div><figcaption>Settings, Incognito lock.</figcaption></figure>
+  <table>
+    <tr><th>Setting</th><th>What it does</th></tr>
+    <tr><td>Screen sharing</td><td>Hides IV Studio from screen capture while in Incognito. On to start with.</td></tr>
+    <tr><td>Lock</td><td><span class="ui">Set a PIN…</span> (4 to 12 digits; only a salted hash is kept). Then <span class="ui">Unlock with Windows Hello</span> can unlock it too. After 5 wrong PINs it waits before the next try.</td></tr>
+    <tr><td>Panic key</td><td><span class="key">Ctrl</span> + <span class="key">Alt</span> + <span class="key">H</span> to start with (<span class="ui">Change…</span>). Panic key does: <span class="ui">Hide</span> or <span class="ui">Leave Incognito</span>.</td></tr>
+    <tr><td>Leave when idle</td><td>Off, 5 min, 15 min, 30 min or 1 hour. When idle: leave Incognito, or lock (with a PIN). A 30-second notice with <span class="ui">Stay</span> comes first.</td></tr>
+  </table>
+  <p>The lock covers IV Studio, not the files: anyone signed in to this Windows account can still open the Incognito folder in the data folder. While it's locked, agents can't use IV Studio either.</p>
+  <h3>Where Incognito keeps things</h3>
+  <figure class="shot" data-shot="settings-incogdata"><div class="frame"><img src="shots/settings-incogdata.jpg" alt=""></div><figcaption>Settings, Incognito. Folder paths are blurred.</figcaption></figure>
+  <ul>
+    <li><b>Keep renders out of ComfyUI</b>: moves Incognito renders into Incognito's own folder. On to start with.</li>
+    <li><b>Local only</b>: keeps everything on this PC. It stops cloud renders, paid models and online writers while you're in Incognito.</li>
+    <li><b>Clean exports</b>: files you save, download or export carry no prompt, workflow, seed or settings. On in Incognito; tick <span class="ui">In the normal space too</span> for everywhere.</li>
+    <li><b>Auto-delete</b>: Off, 1 day, 7 days or 30 days. Characters and voices stay.</li>
+    <li><b>Shred Incognito</b>: <span class="ui">Show what would be deleted…</span>, then type SHRED and press <span class="ui">Shred Incognito</span>. It permanently deletes everything made in Incognito and its folders in ComfyUI, and removes the lock. Your normal space isn't touched.</li>
+  </ul>
+</section>
+
+<!-- ===================================================================== 16 VOICE TYPING -->
+<section class="chapter" id="voice" data-title="Voice typing">
+  <header class="opener" style="background-image:url('art/voices.jpg')"><div><div class="ch-num">Chapter 16</div><h2>Voice typing</h2><div class="ch-kicker">Talk instead of typing</div></div></header>
+  <p class="lede">Talk into any box instead of typing. IV Studio writes it down on this PC with Whisper; nothing you say leaves your PC.</p>
+  <h3>How to talk in a box</h3>
+  <figure class="shot" data-shot="voice-mic" data-marks="1"><div class="frame"><img src="shots/voice-mic.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Press the small mic in a box (<b>Talk instead of typing</b>), say it, then click again or press <span class="key">Enter</span> to put the words in. <span class="key">Esc</span> drops them.</li>
+  </ol>
+  <p>Or click in any box and hold <span class="key">Ctrl</span> + <span class="key">Win</span> while you talk; let go to put the words in. A quick tap starts it; tap again to stop. With no box picked, IV Studio says "Click in a box first".</p>
+  <h3>How to set it up</h3>
+  <figure class="shot" data-shot="settings-voice"><div class="frame"><img src="shots/settings-voice.jpg" alt=""></div><figcaption>Settings, Voice typing, before the voices are set up.</figcaption></figure>
+  <ul>
+    <li><b>Speech engine</b>: Whisper comes with IV Studio's voices. Press <span class="ui">Set up voices</span> once (about 12 GB, free). Until then, the mic offers the same setup.</li>
+    <li><b>Talk in any box</b>: on to start with.</li>
+    <li><b>Keys</b>: <span class="ui">Ctrl+Win</span>, <span class="ui">Ctrl+Alt+Space</span> or <span class="ui">Ctrl+Shift+Space</span>. If Windows opens the Start menu when you let go of Ctrl+Win, pick one of the others.</li>
+    <li><b>Language</b>: Automatic, or one of 17 languages.</li>
+  </ul>
+  <div class="note"><span class="label">Good to know</span><p>The first time after a start takes a little longer while the engine loads (the mic says so); on the processor that can be over a minute. After that it's much quicker. It uses the graphics card when ComfyUI is idle and the processor while a render runs, and the engine stops after 10 idle minutes.</p></div>
+</section>
+
+<!-- ===================================================================== 17 SETTINGS -->
+<section class="chapter" id="settings" data-title="Settings">
+  <header class="opener" style="background-image:url('art/settings.jpg')"><div><div class="ch-num">Chapter 17</div><h2>Settings</h2><div class="ch-kicker">How IV Studio works for you</div></div></header>
+  <figure class="shot" data-shot="settings" data-marks="1,2,3"><div class="frame"><img src="shots/settings.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li><span class="ui">Settings</span> and <span class="ui">Setup</span> (chapter 01).</li>
+    <li>Every topic in one list. Click one to jump to it.</li>
+    <li>Your PC: <span class="ui">Check my PC</span> reads what this computer can do and sets the defaults that suit it.</li>
+  </ol>
+  <h3>Your PC, speed and the AMD crash guard</h3>
+  <figure class="shot" data-shot="settings-yourpc"><div class="frame"><img src="shots/settings-yourpc.jpg" alt=""></div></figure>
+  <p><b>Speed</b> sets how each new shot starts: Quality, Balanced, Fast or Low memory, with the one that suits this PC marked (times are from an RTX 4090). Also here: First renders, Enhancer (DLSS 5 or SeedVR2), Free memory after a render, One thing at a time, and <b>AMD crash guard</b>, shown on Windows unless the PC check found a card that isn't AMD. It's on to start with; renders take a little longer to start, and it may not stop every crash.</p>
+  <h3>The rest of Settings, in order</h3>
+  <table>
+    <tr><th>Card</th><th>What's there</th></tr>
+    <tr><td>You and your agent</td><td>Your name, your agent's name, and what it runs on: Claude, ChatGPT, Hermes or Local AI (Ollama, free on this PC).</td></tr>
+    <tr><td>Words</td><td><span class="ui">Simple words</span>: everyday words instead of AI terms. Only the words change.</td></tr>
+    <tr><td>Accessibility</td><td>Colour (Red, Blue, Purple, Orange or Dark), Text size, <b>Interface size</b> (Automatic, 100% or Compact; Automatic grows with a bigger window, up to 150%), higher contrast, reduce motion, focus outlines, underlined links, the render pop-up and quiet hours.</td></tr>
+    <tr><td>Voice typing</td><td>Chapter 16.</td></tr>
+    <tr><td>Top bar</td><td>What the title bar shows: <span class="ui">Customize top bar</span>.</td></tr>
+    <tr><td>ComfyUI</td><td>Its address (typing localhost:8000 is fine), its folder, how to start it, and whether IV Studio starts it when it opens.</td></tr>
+    <tr><td>Folders</td><td>Where finished videos go, on any drive, and where renders save inside ComfyUI.</td></tr>
+    <tr><td>Incognito lock, Incognito</td><td>Chapter 15.</td></tr>
+    <tr><td>Data folder</td><td>Where IV Studio keeps its own files, with <span class="ui">Move to another drive…</span>.</td></tr>
+    <tr><td>Models</td><td>The H3 model each workflow uses.</td></tr>
+    <tr><td>Prompt writer</td><td>Who writes your prompts (next page).</td></tr>
+    <tr><td>Providers</td><td>The accounts paid models run on (next page).</td></tr>
+    <tr><td>Civitai</td><td>Your free Civitai API key, for downloading LoRAs.</td></tr>
+    <tr><td>Agents</td><td>Chapter 18.</td></tr>
+    <tr><td>Privacy, Newsletter</td><td>Help improve IV Studio, and The IV Newsletter: type your email and press <span class="ui">Join</span>.</td></tr>
+    <tr><td>Updates, ComfyUI updates</td><td>This version and what's new; updates for ComfyUI, ComfyUI-Manager and node packs, with <span class="ui">Undo last update</span>.</td></tr>
+    <tr><td>About</td><td>Your version, <span class="ui">The guide (PDF) ↗</span> (this guide), the terms of use, <span class="ui">Report misuse</span>, <span class="ui">Take the full tour</span> and <span class="ui">Credits</span>.</td></tr>
+  </table>
+  <h3>Prompt writer</h3>
+  <figure class="shot" data-shot="settings-writer"><div class="frame"><img src="shots/settings-writer.jpg" alt=""></div></figure>
+  <table>
+    <tr><th>Writer</th><th>What it is</th></tr>
+    <tr><td>Local</td><td>Free, your own Ollama on this PC. <span class="ui">Install the recommended writer</span> fetches its model.</td></tr>
+    <tr><td>Claude / ChatGPT</td><td>Your own Claude or ChatGPT plan.</td></tr>
+    <tr><td>Hermes</td><td>Your own Hermes and its model.</td></tr>
+    <tr><td>OpenAI-compatible</td><td>Your own server or API (llama.cpp, vLLM, LM Studio and others).</td></tr>
+    <tr><td>OpenRouter</td><td>Gemini, Claude, GPT and more, with your own key.</td></tr>
+    <tr><td>Context IR</td><td>MiniMax's writer, paid per prompt with a Comfy.org key.</td></tr>
+  </table>
+  <h3>Providers</h3>
+  <figure class="shot" data-shot="settings-providers"><div class="frame"><img src="shots/settings-providers.jpg" alt=""></div></figure>
+  <p>Press <span class="ui">+ Add provider</span>: <b>Comfy account</b> (Comfy.org credits), <b>Higgsfield plan</b> (signs in through your browser; needs Higgsfield's command-line tool and Node.js), <b>Higgsfield API key</b>, <b>fal.ai</b> or <b>OpenRouter</b>. Create offers each paid model only on the providers set up here, shows the price and asks before anything paid runs. MiniMax H3 and LTX 2.5 run on this PC and need none.</p>
+  <h3>How to update IV Studio</h3>
+  <p>IV Studio checks for updates when it starts and every six hours, and downloads them in the background. When one is ready, the sidebar shows <span class="ui">↻ Update to</span> and the version. Choose <span class="ui">Update just IV Studio</span> or <span class="ui">Update IV Studio, ComfyUI and nodes</span>.</p>
+</section>
+
+<!-- ===================================================================== 18 AGENTS -->
+<section class="chapter" id="agents" data-title="Agents and chat">
+  <header class="opener" style="background-image:url('art/shinobi.jpg')"><div><div class="ch-num">Chapter 18</div><h2>Agents and chat</h2><div class="ch-kicker">Claude, ChatGPT and other MCP agents</div></div></header>
+  <p class="lede">Your own agent can do almost everything in this guide for you: write prompts, hunt and finish shots, make pictures, songs and voices, build films and cut edits. It works on the same projects you see.</p>
+  <h3>The chat in IV Studio</h3>
+  <figure class="shot" data-shot="chat" data-marks="1"><div class="frame"><img src="shots/chat.jpg" alt=""></div></figure>
+  <ol class="steps">
+    <li>Press <span class="ui">Chat</span> in the title bar. Type or talk; it knows what you're looking at. <span class="ui">History</span> keeps earlier conversations, and <span class="ui">Activity</span> shows what agents did, with Undo. It can pop out into its own window.</li>
+  </ol>
+  <p>It runs on your own Claude, ChatGPT, Hermes or Local AI (free, in Ollama): pick in Settings, You and your agent.</p>
+  <h3>How to connect Claude Code, Codex or another agent</h3>
+  <figure class="shot" data-shot="settings-agents"><div class="frame"><img src="shots/settings-agents.jpg" alt=""></div><figcaption>Settings, Agents. The paths on this PC are blurred.</figcaption></figure>
+  <ol class="plain">
+    <li>Open Settings, Agents. Under On this PC, install or sign in to Claude or ChatGPT if you haven't.</li>
+    <li>Easiest: press <span class="ui">Copy message</span> and paste it to your agent. It adds IV Studio, reads its guide and checks your setup.</li>
+    <li>Or <b>Add it yourself</b>: pick <span class="ui">Claude</span>, <span class="ui">ChatGPT</span> or <span class="ui">Other (JSON)</span> and copy the command or settings.</li>
+    <li>Restart your agent. Open a chat without a request and it offers a start menu: a video shot, a picture, a short film, a longer scene, a line, a song, an edit, a website promo, a swap, a new character, or a look at what IV Studio can do.</li>
+  </ol>
+  <p>Its renders appear in the Queue, Shots and the Library like yours. <b>Claude skill</b> (<span class="ui">Add the skill to Claude</span>) teaches Claude IV Studio's way of working.</p>
+  <div class="note paid"><span class="label">Spending</span><p>Agents ask you before deleting anything and before anything that costs money. <b>Spending limit</b> can let the chat spend credits without asking, up to a limit a day and a step (off to start with).</p></div>
+</section>
+
+<!-- ===================================================================== A TROUBLESHOOTING -->
+<section class="chapter" id="trouble" data-title="Troubleshooting">
+  <header class="opener" style="background-image:url('art/rebuild.jpg')"><div><div class="ch-num">Appendix A</div><h2>Troubleshooting</h2><div class="ch-kicker">When something doesn't work</div></div></header>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td>"ComfyUI isn't ready yet", "ComfyUI isn't running" or a red dot on Settings</td><td>Start ComfyUI (the title bar offers <span class="ui">Start ComfyUI</span>), then open Settings, Setup and press <span class="ui">Check again</span>. Check the address under Settings, ComfyUI: normally http://127.0.0.1:8188.</td></tr>
+    <tr><td>"No ComfyUI launcher found"</td><td>Tell IV Studio where ComfyUI is: Settings, ComfyUI, ComfyUI folder and Start it with. No ComfyUI at all? Setup, <span class="ui">Get ComfyUI for me</span>.</td></tr>
+    <tr><td>ComfyUI is busy or stopped answering</td><td>Wait for the render to finish, or <span class="ui">Restart ComfyUI</span> in Setup (<span class="ui">Restart anyway</span> if it's busy).</td></tr>
+    <tr><td>A model or node pack is missing</td><td>Settings, Setup lists it with a download or an install button. Restart ComfyUI after installing node packs.</td></tr>
+    <tr><td>"Your graphics card ran out of memory"</td><td>Use the <span class="ui">Low memory</span> speed preset (for 10 to 16 GB cards), or restart ComfyUI to free memory. <span class="ui">Free memory</span> in the title bar unloads models. In the cloud, pick a bigger GPU.</td></tr>
+    <tr><td>The first render after switching tools is slow</td><td>Normal. Before a job of another kind (shots, pictures, music, voices), ComfyUI drops the last kind's models so the card doesn't run out of memory.</td></tr>
+    <tr><td>"ComfyUI stopped on your AMD card"</td><td>Press <span class="ui">Restart ComfyUI</span>, then <span class="ui">Try again</span>. Keep <b>AMD crash guard</b> on (Settings, Your PC): renders start a little later, and it may not stop every crash.</td></tr>
+    <tr><td>Voice typing is slow the first time</td><td>Normal: the speech engine loads the first time after a start, which can take over a minute. Later ones are much quicker.</td></tr>
+    <tr><td>The mic says voices aren't set up</td><td>Press <span class="ui">Set up voices</span> (about 12 GB, once, free).</td></tr>
+    <tr><td>"The drive is full"</td><td>Free some space, or move the data folder (Settings, Data folder) or finished videos (Settings, Folders) to another drive.</td></tr>
+    <tr><td>"Not enough Comfy.org credits"</td><td>Top up your Comfy account, or pick a model that runs on this PC.</td></tr>
+    <tr><td>Windows says "Windows protected your PC"</td><td>Choose <span class="ui">More info</span>, check the publisher is Hollis Organization Inc, then <span class="ui">Run anyway</span>.</td></tr>
+  </table>
+  <p>When a render fails, IV Studio shows what went wrong in plain words with the buttons that fix it, for example <span class="ui">Use the Low memory preset</span> or <span class="ui">Restart ComfyUI to free memory</span>.</p>
+</section>
+
+<!-- ===================================================================== B KEYS -->
+<section class="chapter" id="keys" data-title="Keys">
+  <header class="opener" style="background-image:url('art/sounds.jpg')"><div><div class="ch-num">Appendix B</div><h2>Keys</h2><div class="ch-kicker">The editor and the rest of the app</div></div></header>
+  <h3>In the editor</h3>
+  <table class="keys">
+    <tr><td><span class="key">Space</span></td><td>Play or pause</td></tr>
+    <tr><td><span class="key">J</span> <span class="key">K</span> <span class="key">L</span></td><td>Shuttle backwards, stop, forwards</td></tr>
+    <tr><td><span class="key">I</span> <span class="key">O</span></td><td>Mark in and out in the source monitor</td></tr>
+    <tr><td><span class="key">,</span> <span class="key">.</span></td><td>Insert or overwrite the marked source at the playhead</td></tr>
+    <tr><td><span class="key">V</span> <span class="key">C</span> <span class="key">B</span> <span class="key">N</span></td><td>Select, Razor, Ripple and Roll tools</td></tr>
+    <tr><td><span class="key">S</span></td><td>Split the selected clip at the playhead</td></tr>
+    <tr><td><span class="key">Ctrl</span> + <span class="key">K</span></td><td>Split every track at the playhead</td></tr>
+    <tr><td><span class="key">Q</span> <span class="key">W</span></td><td>Ripple-trim the clip's start or end to the playhead</td></tr>
+    <tr><td><span class="key">M</span></td><td>Add a marker (<span class="key">Shift</span> + <span class="key">M</span> next marker, <span class="key">Ctrl</span> + <span class="key">Shift</span> + <span class="key">M</span> previous)</td></tr>
+    <tr><td><span class="key">←</span> <span class="key">→</span></td><td>One frame back or forward (with <span class="key">Shift</span>, one second)</td></tr>
+    <tr><td><span class="key">↑</span> <span class="key">↓</span></td><td>Previous or next edit point</td></tr>
+    <tr><td><span class="key">Home</span> <span class="key">End</span></td><td>Start or end of the edit</td></tr>
+    <tr><td><span class="key">Delete</span></td><td>Delete the selected clips (<span class="key">Shift</span> + <span class="key">Delete</span> ripple delete)</td></tr>
+    <tr><td><span class="key">Ctrl</span> + <span class="key">Z</span> / <span class="key">Y</span></td><td>Undo and redo (also <span class="key">Ctrl</span> + <span class="key">Shift</span> + <span class="key">Z</span>)</td></tr>
+    <tr><td><span class="key">=</span> <span class="key">-</span> <span class="key">\</span></td><td>Zoom in, zoom out, fit the timeline</td></tr>
+    <tr><td><span class="key">F11</span></td><td>Full screen (<span class="key">Esc</span> to come back)</td></tr>
+  </table>
+  <h3>Elsewhere</h3>
+  <table class="keys">
+    <tr><td><span class="key">@</span></td><td>In a prompt: bring in a character or a saved place</td></tr>
+    <tr><td><span class="key">Ctrl</span> + <span class="key">Enter</span></td><td>On Lines: speak the line</td></tr>
+    <tr><td><span class="key">Ctrl</span> + <span class="key">Win</span> (hold)</td><td>Voice typing in the box you're in</td></tr>
+    <tr><td><span class="key">Ctrl</span> + <span class="key">Alt</span> + <span class="key">H</span></td><td>Incognito panic key (as set to start with)</td></tr>
+    <tr><td><span class="key">Alt</span> + <span class="key">←</span> <span class="key">→</span></td><td>Back and forward between pages; on a LoRA's name in the tray, move it</td></tr>
+    <tr><td><span class="key">←</span> <span class="key">→</span> <span class="key">↑</span> <span class="key">↓</span></td><td>In the Library viewer: versions, and the next or previous item</td></tr>
+    <tr><td><span class="key">Shift</span> + click, <span class="key">Ctrl</span> + <span class="key">A</span></td><td>In Select mode: a range, or everything</td></tr>
+    <tr><td><span class="key">Esc</span></td><td>Close a viewer, a pop-up or a tour; leave Select mode</td></tr>
+  </table>
+</section>
+
+<!-- ===================================================================== C HELP -->
+<section class="chapter" id="help" data-title="Getting help">
+  <header class="opener" style="background-image:url('art/lines.jpg')"><div><div class="ch-num">Appendix C</div><h2>Getting help</h2><div class="ch-kicker">Where to ask, report and read more</div></div></header>
+  <h3>In the app</h3>
+  <ul>
+    <li>The round <span class="ui">?</span> on every page walks you through that page.</li>
+    <li>Settings, Setup says what's missing and fixes most of it.</li>
+    <li>The chat (<span class="ui">Chat</span> in the title bar) can answer questions about IV Studio and your projects.</li>
+  </ul>
+  <h3>Report a problem or ask for something</h3>
+  <p>Open an issue on GitHub: <a href="https://github.com/hollisorg/iv-studio/issues">github.com/hollisorg/iv-studio/issues</a>. Say what you did, what you expected, what happened, and your IV Studio version (Settings, About).</p>
+  <h3>Read more</h3>
+  <ul>
+    <li>IV Studio's page, with what's new in each version and the download: <a href="https://infinitevariance.ai/studio">infinitevariance.ai/studio</a></li>
+    <li>The source code and the full README: <a href="https://github.com/hollisorg/iv-studio">github.com/hollisorg/iv-studio</a></li>
+    <li>Infinite Variance: <a href="https://infinitevariance.ai">infinitevariance.ai</a></li>
+  </ul>
+  <h3>Misuse</h3>
+  <p>Seen something made with IV Studio that breaks the rules, or uses someone without consent? Settings, About, <span class="ui">Report misuse</span>, or email abuse@infinitevariance.ai. Every report is acted on.</p>
+  <p class="small dim" style="margin-top:8mm">IV Studio is free and open source (MIT). Powered by MiniMax H3: renders with H3 follow IV Studio's terms of use for MiniMax H3, agreed once before your first H3 render. This edition of the guide describes IV Studio 1.2.7, December 2026.</p>
+</section>
+
+</main>
+<script src="paginate.js"></script>
+</body>
+</html>

@@ -2,6 +2,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import crypto from 'node:crypto'
+import { IV_CLOUD_ON } from './ivcloudswitch.js'
 
 // Where the data folder is, in this order:
 //   env       IV_STUDIO_DATA names it (tests, and anyone who wants to set it by hand)
@@ -66,12 +68,18 @@ export function resourcesDir(hint) {
   throw new Error('IV Studio resources not found')
 }
 
-// comfyApiKey, civitaiKey and higgsfieldKey are stored encrypted by the app (Electron safeStorage); they're never sent to the window.
+// comfyApiKey, civitaiKey, higgsfieldKey and falKey are stored encrypted by the app (Electron safeStorage); they're never sent to the window.
+// A key missing from DEFAULT_SETTINGS is dropped on save: falKey was, from 1.2.0 to 1.2.3, so a fal.ai key never stayed.
+// So were openrouterKey/openrouterModel/openrouterVision, comfyCloudKey and comfycloud, hfToken/hfTokenAt and hfPlanAdded
+// until 1.2.6; test/settings-kept.mjs now fails on any setting the code writes that isn't listed here.
 // civitaiMature: mature LoRAs from civitai.red on the LoRAs page, off unless the person turns it on.
 // civitaiUnblur: with civitaiMature on, mature previews show without the blur (a second, separate opt-in).
 // promptEngine: 'local' (ollamaModel), 'claude' (claudeModel), 'codex' (codexModel) or 'hermes' (hermesModel) writes prompts, or 'contextir',
 // or 'openai': an OpenAI-compatible server (llm.js) at openaiUrl with openaiModel; openaiVision: it sees pictures;
 // openaiKey and openaiHeaders ("Name: value" lines) are stored encrypted.
+// openaiUnload: that server is asked to unload its model before each render on this PC (llm.js releaseWriterServer,
+// GitHub #98), off unless the person turns it on. openaiUnloadUrl: where to ask instead of the writer's address (Strata
+// unloads on its model server's own port); openaiUnloadKey: that address's own key, stored encrypted.
 // '' as a Claude Code or Codex model means the person's own default there.
 // target: 'local' (comfyUrl) or 'cloud' (cloud.url behind the gate, cloudToken; both set by the Cloud page).
 // cloudProvider: 'modal' (cloud, cloudToken) or 'runpod' (runpod: the volume, GPU and current pod; runpodToken for
@@ -81,10 +89,21 @@ export function resourcesDir(hint) {
 // start it when IV Studio opens if it isn't running (comfylauncher.js).
 // chatBudget: the chat's spending limit { on, daily, perStep } in Comfy credits (spending.js; null = off).
 // incognito: the app works in its private set of everything made (see incognitoDir); switched by a restart.
+// incognitoTicket: the one-use pass the Incognito switch leaves for its own restart (startIncognito).
 // outputFolder / privateFolder: the folder inside ComfyUI's output where renders save, normally and in
 // Incognito ('' = straight into output). Incognito uploads go into the same folder name under input.
+// incognitoHide, incognitoPin, incognitoPinTries, incognitoHello, incognitoHotkey, incognitoPanic, incognitoIdle,
+// incognitoIdleDo, incognitoOpen: the Incognito guard (hiding from screen capture, the lock, the panic key, leaving
+// when idle); what each means is in incognitoguard.js GUARD_DEFAULTS. The PIN is kept only as a salted hash.
+// Settings → Incognito (incogvault.js, localonly.js, cleanexport.js, incogshred.js): incognitoVault moves each Incognito
+// render out of ComfyUI's folders into the Incognito data folder (on); incognitoLocalOnly keeps everything on this PC
+// while in Incognito (off); incognitoCleanExports strips prompts and settings from files leaving Incognito (on), and
+// cleanExportsEverywhere does it in the normal space too (off); incognitoAutoDelete: 0 (off), 1, 7 or 30 days.
+// comfyOutputDir: ComfyUI's output folder as last found on this PC (so Shred can find it while ComfyUI is off).
+// cloudProvider 'ivcloud': IV Cloud (ivcloud.js), IV's own GPUs paid with IV Cloud credits. ivCloudToken: this PC's
+// IV Cloud sign-in (a device token, stored encrypted, never sent to the window); ivcloud: { email, signedInAt }.
 export const PRIVATE_FOLDER = 'IV Private'
-const DEFAULT_SETTINGS = { comfyUrl: 'http://127.0.0.1:8188', window: null, promptEngine: 'local', ollamaUrl: '', ollamaModel: 'huihui_ai/qwen3-vl-abliterated:8b-instruct', claudeModel: '', codexModel: '', hermesModel: '', localChatModel: '', chatEngine: '', openaiUrl: '', openaiModel: '', openaiVision: false, openaiKey: null, openaiHeaders: null, chatBudget: null, comfyApiKey: null, target: 'local', cloud: null, cloudToken: null, cloudProvider: 'modal', runpod: null, runpodKey: null, runpodToken: null, models: {}, comfyFolder: '', comfyLauncher: '', comfyAutoStart: true, civitaiKey: null, higgsfieldKey: null, civitaiMature: false, civitaiUnblur: false, incognito: false, outputFolder: '', privateFolder: PRIVATE_FOLDER, onboarded: null, hardware: null, shotPrefs: null, speed: null, previewMp: null, plainWords: false, highContrast: false, aiLevel: null, fizgigFolder: '', videosFolder: '', textSize: 'normal', reduceMotion: false, focusRings: false, underlineLinks: false, accent: 'red', agentName: '', userName: '', usage: null, betaJoined: false, describeLibrary: true, livePreview: false, freeAfterRender: true, oneAtATime: false, h3Terms: null, chatWindow: null, topBar: null, renderPopup: true, readyFx: 'full', quickFinals: [], writers: {}, quietHours: null, setupNotUsed: [], comfyAutoCheck: true, comfyRemoteManage: false }
+const DEFAULT_SETTINGS = { comfyUrl: 'http://127.0.0.1:8188', window: null, promptEngine: 'local', ollamaUrl: '', ollamaModel: 'huihui_ai/qwen3-vl-abliterated:8b-instruct', claudeModel: '', codexModel: '', hermesModel: '', localChatModel: '', chatModels: {}, chatEngine: '', openaiUrl: '', openaiModel: '', openaiVision: false, openaiKey: null, openaiHeaders: null, openaiUnload: false, openaiUnloadUrl: '', openaiUnloadKey: null, chatBudget: null, comfyApiKey: null, target: 'local', cloud: null, cloudToken: null, cloudProvider: 'modal', runpod: null, runpodKey: null, runpodToken: null, models: {}, comfyFolder: '', comfyLauncher: '', comfyAutoStart: true, civitaiKey: null, higgsfieldKey: null, falKey: null, civitaiMature: false, civitaiUnblur: false, incognito: false, incognitoTicket: null, outputFolder: '', privateFolder: PRIVATE_FOLDER, onboarded: null, hardware: null, shotPrefs: null, speed: null, previewMp: null, plainWords: false, highContrast: false, aiLevel: null, fizgigFolder: '', videosFolder: '', textSize: 'normal', uiSize: 'auto', reduceMotion: false, focusRings: false, underlineLinks: false, accent: 'red', agentName: '', userName: '', usage: null, betaJoined: false, describeLibrary: true, livePreview: false, freeAfterRender: true, amdCrashGuard: true, latentUpscaler: 'auto', upscaleSharpness: 1, oneAtATime: false, h3Terms: null, optIns: {}, chatWindow: null, topBar: null, renderPopup: true, readyFx: 'full', quickFinals: [], writers: {}, quietHours: null, setupNotUsed: [], comfyAutoCheck: true, comfyRemoteManage: false, providerLibrary: {}, openrouterKey: null, openrouterModel: '', openrouterVision: false, comfyCloudKey: null, comfycloud: null, hfToken: null, hfTokenAt: null, hfPlanAdded: false, incognitoHide: true, incognitoPin: null, incognitoPinTries: null, incognitoHello: false, incognitoHotkey: 'Ctrl+Alt+H', incognitoPanic: 'hide', incognitoIdle: 0, incognitoIdleDo: 'leave', incognitoOpen: null, incognitoVault: true, incognitoLocalOnly: false, incognitoCleanExports: true, cleanExportsEverywhere: false, incognitoAutoDelete: 0, comfyOutputDir: '', voiceTypeHotkey: true, voiceTypeCombo: 'ctrl+win', voiceTypeLanguage: 'auto', ivCloudToken: null, ivcloud: null }
 
 // A folder name as ComfyUI takes it: relative to its output (or input) folder, forward slashes, nothing
 // that climbs out of it or that Windows won't allow.
@@ -114,6 +133,33 @@ const SHARED_FILES = [path.join('shinobi', 'installed.json')]
 // The folder the app and the MCP server keep what they make in: <data>, or <data>/incognito.
 export function contentDir(base = dataDir()) {
   return readSettings(base).incognito ? incognitoDir(base) : base
+}
+
+// IV Studio always opens in the normal space. Incognito starts only from the switch inside the running app:
+// the switch saves a one-use ticket and restarts with --iv-incognito=<ticket>, and only that restart, within
+// a couple of minutes, opens in Incognito. Opening IV Studio any other way (a shortcut, after a crash, an
+// update, a copy of that command line later) opens it normally and turns Incognito off in the settings, so
+// the MCP server follows. Returns whether this run is in Incognito.
+export const INCOGNITO_ARG = '--iv-incognito='
+export const INCOGNITO_TICKET_MS = 2 * 60 * 1000
+export function newIncognitoTicket(now = Date.now()) {
+  return { id: crypto.randomBytes(16).toString('hex'), at: now }
+}
+export function incognitoArgs(argv, ticket) {
+  const rest = (argv || []).filter((a) => !String(a).startsWith(INCOGNITO_ARG))
+  return ticket ? [...rest, INCOGNITO_ARG + ticket.id] : rest
+}
+export function startIncognito(base, argv, { now = Date.now(), write = true } = {}) {
+  const s = readSettings(base)
+  const given = (argv || []).map(String).find((a) => a.startsWith(INCOGNITO_ARG))
+  const t = s.incognitoTicket
+  const on = !!(s.incognito && given && t && typeof t.id === 'string' && t.id.length >= 16 && given.slice(INCOGNITO_ARG.length) === t.id && now >= t.at - 5000 && now - t.at <= INCOGNITO_TICKET_MS)
+  if (write && (s.incognito !== on || t)) {
+    try {
+      writeSettings({ incognito: on, incognitoTicket: null }, base)
+    } catch {}
+  }
+  return on
 }
 
 export function incognitoDir(base = dataDir()) {
@@ -197,6 +243,11 @@ export function readSettings(dir = dataDir()) {
   try {
     s.comfyUrl = normalizeComfyUrl(s.comfyUrl)
   } catch {}
+  // IV Cloud switched off (ivcloudswitch.js): a saved choice of it reads as Modal, rendering on this PC
+  if (!IV_CLOUD_ON && s.cloudProvider === 'ivcloud') {
+    s.cloudProvider = 'modal'
+    if (s.target === 'cloud') s.target = 'local'
+  }
   return s
 }
 

@@ -164,8 +164,10 @@ await ok('a prompt that starts with @image1 reaches the CLI whole (as a JSON fil
   const tmpBefore = fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('iv-hf-')).length
   await studio.generatePreviews({ engine: MAGI, payer: 'plan', mode: 'reference', prompt, seconds: 5, media: [{ kind: 'picture', file: pic }], spend: { approvedCredits: 12.5 } })
   const st = state()
-  assert.deepEqual(st.prompts, [prompt, prompt], 'cost and create both got the prompt as written')
-  assert.ok(st.calls.every((c) => !c.includes(prompt)), 'the prompt never goes on the command line')
+  // written @image1 in IV Studio, sent the way Sand AI writes it (@Image1)
+  const sent = prompt.replace('@image1', '@Image1')
+  assert.deepEqual(st.prompts, [sent, sent], 'cost and create both got the prompt as written, references in Sand AI\'s form')
+  assert.ok(st.calls.every((c) => !c.includes(sent) && !c.includes(prompt)), 'the prompt never goes on the command line')
   assert.equal(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('iv-hf-')).length, tmpBefore, 'no prompt files left behind')
 })
 

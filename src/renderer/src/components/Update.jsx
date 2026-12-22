@@ -144,6 +144,14 @@ export function UpdateDialog({ u, onClose }) {
     const offB = window.ivstudio.update.onProgress(setProgress)
     return () => (offA?.(), offB?.())
   }, [])
+  // ComfyUI wasn't running at the last look: look again every few seconds while the pop-up is open, so starting it
+  // (from IV Studio or outside it) shows its updates without closing the pop-up (#101)
+  const down = comfy?.status === 'unavailable' && comfy.summary?.reason === 'down'
+  useEffect(() => {
+    if (!down || running) return
+    const t = setInterval(() => window.ivstudio.update.comfyCheck().then(setComfy, () => {}), 8000)
+    return () => clearInterval(t)
+  }, [down, running])
   useEffect(() => {
     const esc = (e) => e.key === 'Escape' && !running && onClose()
     window.addEventListener('keydown', esc)

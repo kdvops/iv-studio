@@ -1,4 +1,5 @@
 import { clipKind, clipLength, fileUrl, timecode } from './model'
+import MicButton from '../MicButton'
 
 function Num({ label, value, onChange, step = 0.1, min = 0, max }) {
   return (
@@ -140,6 +141,7 @@ export default function Inspector({ clip, media, meta, settings, markers, selMar
       {kind === 'text' && (
         <>
           <textarea rows={3} value={clip.text.content} onChange={(e) => set({ text: { ...clip.text, content: e.target.value } })} />
+          <MicButton />
           <div className="segmented ed-seg">
             {['top', 'center', 'lower', 'bottom'].map((p) => (
               <button key={p} className={clip.text.position === p ? 'on' : ''} onClick={() => set({ text: { ...clip.text, position: p } })}>

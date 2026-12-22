@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { takeWords } from '../audio'
 import Stage from './Stage'
-import QuickBar, { showBelow } from './AudioQuick'
+import { ChoiceCard, Group, InOut, usePages } from './PageKit'
 import { ask } from './Confirm'
 import { ListSearch, MoreMenu, Track } from './AudioKit'
 import { startRender } from '../renders'
+import MicButton from './MicButton'
 
 const M = () => window.ivstudio.music
 const DONE = ['success', 'error', 'cancelled']
@@ -111,6 +113,7 @@ function RemixComposer({ meta, spec, status, dl, check, songs, notify, reload, r
       <label className="field">
         <span className="field-label mono">New style</span>
         <textarea rows={3} value={remix.caption} placeholder={REMIX_STYLE_EXAMPLE} onChange={(e) => set({ caption: e.target.value })} />
+        <MicButton />
         <span className="field-hint dim small">What it should become: genre, mood, instruments, energy.</span>
       </label>
 
@@ -330,6 +333,7 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
   const [dl, setDl] = useState({})
   const [busy, setBusy] = useState(false)
   const [more, setMore] = useState(false)
+  const [licences, setLicences] = useState(false)
   const [q, setQ] = useState('')
   const top = useRef(null)
   const set = (patch) => setForm((f) => ({ ...f, ...patch }))
@@ -340,6 +344,9 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
     M().meta().then(setMeta)
     check()
     reload()
+    // words from the Audio home's Make bar (audio.js giveWords): what the song should sound like
+    const w = takeWords('music')
+    if (w) (setMode('new'), set({ caption: w }))
     window.ivstudio.edits.list().then(setEdits, () => {})
     window.ivstudio.models.status().then(setDl)
     return window.ivstudio.models.onUpdate((u) => setDl((all) => ({ ...all, [u.id]: u })))
@@ -355,6 +362,7 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
   const spec = status?.engines?.find((e) => e.id === engine)
   const max = meta?.engines.find((e) => e.id === engine)?.maxSeconds || 300
   const shown = q.trim() ? songs.filter((s) => `${s.name} ${s.caption}`.toLowerCase().includes(q.trim().toLowerCase())) : songs
+  const [songsPart, moreSongs] = usePages(shown, 15, q, 'songs')
   async function make() {
     setBusy(true)
     try {
@@ -389,66 +397,83 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
 
   return (
     <div className="voices music audio-page" ref={top}>
-      <Stage effect="rings" art="music" title="Music" kicker="Audio" help="music" back={{ label: 'Audio', onClick: () => go('audio') }}>
-        <QuickBar
-          label="Describe the music"
-          placeholder="Describe the music: genre, mood, instruments…"
-          value={form.caption}
-          onChange={(caption) => set({ caption })}
-          goLabel="Make it"
-          busyLabel="Making…"
-          busy={busy}
-          disabled={busy || !spec?.ready || !form.caption.trim()}
-          onGo={() => (setMode('new'), make())}
-          after={
-            <button className="btn" onClick={() => (setMode('remix'), showBelow('.music .composer'))}>
-              Remix a song
-            </button>
-          }
-          note={status && spec && !spec.ready ? { text: `${meta?.engines.find((e) => e.id === engine)?.label || 'This engine'} isn’t ready yet.`, action: { label: 'See what it needs', onClick: () => (setMode('new'), showBelow('.music .composer')) } } : null}
-        />
-      </Stage>
-      <p className="lede">
-        Songs and scores, made on this PC.
-        <span className="lede-small dim">Describe the music, add lyrics or keep it instrumental, or remix a song you already have. Use it under an edit or as the song a character sings in a shot. Every song is kept here.</span>
-      </p>
+      <Stage compact effect="rings" art="music" title="Music" kicker="Songs and scores" help="music" back={{ label: 'Audio', onClick: () => go('audio') }} />
+      <p className="cast-lede small dim">For an edit, or a song a character sings. Everything is made on this PC and kept here.</p>
       {status?.error && <p className="notice">{status.error}</p>}
 
+      <Group id="music-new" title="New music" sub="Pick what you have.">
+      <div className="pk-choices pk-music-starts" role="radiogroup" aria-label="New music from">
+        {[
+          ['mood', 'A mood or a style', 'Genre, mood, instruments', 'A score, no singing'],
+          ['lyrics', 'Lyrics', 'Your words and a style', 'A song someone sings'],
+          ['remix', 'A song to remix', `A song up to ${Math.round((meta?.remix?.maxSeconds || 300) / 60)} minutes`, 'The same song, restyled']
+        ].map(([id, name, input, output]) => {
+          const on = id === 'remix' ? mode === 'remix' : mode !== 'remix' && (id === 'mood') === !!form.instrumental
+          return (
+            <ChoiceCard
+              key={id}
+              name={name}
+              role="radio"
+              aria-checked={on}
+              on={on}
+              line={<InOut input={input} output={output} />}
+              runs="free"
+              runsLabel="Free on your PC"
+              onClick={() => (id === 'remix' ? setMode('remix') : (setMode('new'), set({ instrumental: id === 'mood' })))}
+            />
+          )
+        })}
+      </div>
       <section className="audio-card composer">
-        <div className="audio-card-head">
-          <h2>{mode === 'remix' ? 'Remix a song' : 'New song'}</h2>
-          <div className="segmented" role="radiogroup" aria-label="Make">
-            <button role="radio" aria-checked={mode === 'new'} className={mode === 'new' ? 'on' : ''} onClick={() => setMode('new')}>
-              New song
-            </button>
-            <button role="radio" aria-checked={mode === 'remix'} className={mode === 'remix' ? 'on' : ''} onClick={() => setMode('remix')}>
-              Remix a song
-            </button>
-          </div>
-        </div>
         <div className="audio-card-body">
           {mode === 'remix' ? (
             <RemixComposer meta={meta} spec={ace} status={status} dl={dl} check={check} songs={songs} notify={notify} reload={reload} remix={remix} setRemix={setRemix} />
           ) : (
           <>
-          <div className="engine-cards" role="radiogroup" aria-label="Engine">
-            {(meta?.engines || []).map((e) => (
-              <button key={e.id} role="radio" aria-checked={engine === e.id} className={`engine-card ${engine === e.id ? 'on' : ''}`} onClick={() => (setEngine(e.id), form.seconds > e.maxSeconds && set({ seconds: e.maxSeconds }))}>
-                <span className="engine-card-name">{e.label}</span>
-                <span className="mono small dim">{e.short}</span>
-              </button>
-            ))}
+          <span className="field-label mono">Which engine <span className="dim">· both are free on this PC</span></span>
+          <div className="pk-choices pk-music-engines" role="radiogroup" aria-label="Engine">
+            {(meta?.engines || []).map((e) => {
+              const es = status?.engines?.find((x) => x.id === e.id)
+              return (
+                <ChoiceCard
+                  key={e.id}
+                  role="radio"
+                  aria-checked={engine === e.id}
+                  on={engine === e.id}
+                  unset={!!status && !es?.ready}
+                  name={e.label}
+                  tag={es && !es.ready ? 'Not set up ▸' : e.short}
+                  line={es?.note || ''}
+                  runs="free"
+                  runsLabel={`Free · up to ${Math.round((e.maxSeconds || 300) / 60)} minutes`}
+                  onClick={() => (setEngine(e.id), form.seconds > e.maxSeconds && set({ seconds: e.maxSeconds }))}
+                />
+              )
+            })}
           </div>
           {spec && (
-            <p className="dim small">
-              {spec.note} <span className="music-licence">{spec.licence}</span>
-            </p>
+            <div className="pk-licences">
+              <button type="button" className="btn btn-small" aria-expanded={licences} onClick={() => setLicences(!licences)}>
+                {licences ? 'Hide licences' : 'Licences'}
+              </button>
+              <span className="small dim">Both allow commercial use. More has each in full.</span>
+              {licences && (
+                <ul className="small dim">
+                  {(status?.engines || []).map((e) => (
+                    <li key={e.id}>
+                      <b>{e.label}</b>: <span className="music-licence">{e.licence}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
           {spec && !spec.ready && !status?.remote && <NeededModels engine={spec} dl={dl} onDone={check} />}
 
           <label className="field">
             <span className="field-label mono">Style</span>
             <textarea rows={3} value={form.caption} placeholder={STYLE_EXAMPLE} onChange={(e) => set({ caption: e.target.value })} />
+            <MicButton />
             <span className="field-hint dim small">Genre, mood, instruments, the voice and how it sings, tempo, how the song builds.</span>
           </label>
 
@@ -468,6 +493,7 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
             ) : (
               <>
                 <textarea rows={8} value={form.lyrics} placeholder={LYRICS_EXAMPLE} onChange={(e) => set({ lyrics: e.target.value })} aria-label="Lyrics" />
+                <MicButton />
                 <span className="field-hint dim small">Mark the parts: [Intro], [Verse], [Chorus], [Bridge], [Instrumental], [Outro]. Empty lyrics make an instrumental.</span>
               </>
             )}
@@ -557,21 +583,18 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
         </div>
       </section>
 
+      </Group>
       {songs.length > 0 && (
-        <section className="audio-section">
-          <div className="audio-section-head">
-            <h2>
-              Songs <span className="count">{songs.length}</span>
-            </h2>
-            {songs.length > 5 && <ListSearch value={q} onChange={setQ} placeholder="Search songs" />}
-          </div>
+        <Group id="music-songs" title="Your songs" sub="Newest first." count={songs.length}>
+          {songs.length > 5 && <ListSearch value={q} onChange={setQ} placeholder="Search songs" />}
           <div className="track-list">
-            {shown.map((s) => (
+            {songsPart.map((s) => (
               <SongRow key={s.id} song={s} edits={edits} notify={notify} sendToCreate={sendToCreate} openEdit={openEdit} reuse={reuse} remixThis={remixThis} reload={reload} />
             ))}
             {shown.length === 0 && <p className="audio-empty dim">No songs match “{q}”.</p>}
           </div>
-        </section>
+          {moreSongs}
+        </Group>
       )}
     </div>
   )

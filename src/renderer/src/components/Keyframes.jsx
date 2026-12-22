@@ -4,10 +4,12 @@ import { Progress } from './Shot'
 import Failure from './Failure'
 import { FirstRenders } from './Speed'
 import Stage from './Stage'
-import { ToolShelf, ShelfTile, WorkflowNeeds } from './FlowKit'
+import { ToolShelf, ShelfTile, WorkflowNeeds, ToolFlow, Step, Summary, SummaryDock } from './FlowKit'
+import { useRenderPlace } from '../useRenderPlace'
 import { fileUrl } from './edit/model'
 import TileDelete from './TileDelete'
 import { track } from '../renders'
+import MicButton from './MicButton'
 
 // Keyframes (src/service/keyframes.js): pictures in order become one video moving from each to the next. The editor
 // borrows the Music video editor's parts (studio.css .mv-*): a top bar, the pictures as a strip, the video's
@@ -16,21 +18,43 @@ const DONE = ['success', 'error', 'cancelled']
 const IMAGE = /\.(png|jpe?g|webp|bmp)$/i
 const api = () => window.ivstudio.keyframes
 const base = (p) => String(p || '').split(/[\\/]/).pop()
+// How it joins: the saved values (auto, onetake, carried, plain) stay; only the words and the little drawings are new.
 const JOINS = [
   ['auto', 'Let IV Studio pick', 'One take when the pictures fit in one 15 s shot, else a chain.'],
   ['onetake', 'One take', 'Every picture in one H3 shot of up to 15 s: no joins at all.'],
-  ['carried', 'A chain, motion carried', 'Each move carries on from the one before and ends on its picture, so the motion flows through.'],
-  ['plain', 'A chain, move by move', 'Each move is its own shot, picture to picture, joined in Edit.']
+  ['carried', 'Flowing chain', 'Each move carries on from the one before and ends on its picture, so the motion flows through.'],
+  ['plain', 'Separate moves', 'Each move is its own shot, picture to picture, joined in Edit.']
 ]
-const MODE_WORD = { onetake: 'One take', carried: 'A chain, motion carried', plain: 'A chain, move by move' }
+const MODE_WORD = { onetake: 'One take', carried: 'Flowing chain', plain: 'Separate moves' }
+// what each join does, drawn: pictures as boxes, a carried move as a line, a separate one as dots, one take as a bar
+const DRAWN = {
+  auto: ['one', 'or', 'p', 'l', 'p'],
+  onetake: ['one'],
+  carried: ['p', 'l', 'p', 'l', 'p'],
+  plain: ['p', 'gap', 'p', 'gap', 'p']
+}
+const Drawn = ({ join }) => (
+  <span className="kf-pict" aria-hidden="true">
+    {DRAWN[join].map((c, j) => (
+      <span key={j} className={`kf-${c}`}>{c === 'or' ? 'or' : null}</span>
+    ))}
+  </span>
+)
+// Where a keyframes video stands, for its tile: from its moves' (or the one take's) real state
+function kfStatus(v) {
+  const st = (v.mode === 'onetake' ? [v.take?.state] : v.moves.map((m) => m.state)).filter(Boolean)
+  if (st.some((s) => s.busy)) return ['run', 'Rendering']
+  if (v.parts && v.finished === v.parts) return ['done', 'Finished']
+  if (st.some((s) => !s.fresh && s.previews?.outputs?.some((o) => o.kind === 'preview'))) return ['pick', 'Pick a take']
+  if (!v.mode) return ['next', 'Can’t render as asked']
+  if (v.finished) return ['next', `${v.finished} of ${v.parts} finished`]
+  return ['next', 'Ready to hunt']
+}
 const pick = async (kind) => {
   const files = await window.ivstudio.files.pick(kind)
   return (Array.isArray(files) ? files : files ? [files] : []).map((f) => f.path || f)
 }
-const dropped = async (e) => {
-  const files = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
-  return files.filter((p) => p && IMAGE.test(p))
-}
+const dropped = (e) => [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter((p) => p && IMAGE.test(p))
 
 export default function Keyframes(props) {
   const [open, setOpen] = useState(null)
@@ -47,9 +71,27 @@ function List({ openOne, notify, go }) {
   const [list, setList] = useState(null)
   const [q, setQ] = useState('')
   const [making, setMaking] = useState(false)
+  const [states, setStates] = useState({}) // id -> [status, words], read one by one after the list
+  const place = useRenderPlace()
   useEffect(() => {
     api().list().then(setList)
   }, [])
+  useEffect(() => {
+    if (!list?.length) return
+    let live = true
+    ;(async () => {
+      for (const x of list.slice(0, 40)) {
+        const v = await api()
+          .get(x.id)
+          .catch(() => null)
+        if (!live) return
+        if (v) setStates((s) => ({ ...s, [x.id]: kfStatus(v) }))
+      }
+    })()
+    return () => {
+      live = false
+    }
+  }, [list])
   async function create(files) {
     if (files.length < 2) return notify('Pick two pictures or more.')
     setMaking(true)
@@ -64,25 +106,25 @@ function List({ openOne, notify, go }) {
   const shown = (list || []).filter((x) => !q.trim() || x.name.toLowerCase().includes(q.trim().toLowerCase()))
   return (
     <div className="keyframes flow-page">
-      <Stage effect="film" art="sequences" title="Keyframes" kicker="Pictures, brought to life in one moving video" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
+      <Stage compact effect="film" art="sequences" help="keyframes" title="Keyframes" kicker="Pictures, brought to life in one moving video" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
+        <ToolFlow input="2 or more pictures, in order" output="One video moving from each to the next" runs={place.free ? 'free' : 'paid'} runsLabel={place.free ? null : place.label} />
         <div className="stage-panel kf-new" onDragOver={(e) => e.preventDefault()} onDrop={async (e) => (e.preventDefault(), create(await dropped(e)))}>
           <span className="stage-drop-text">Drop your pictures here, in order, or</span>
           <button className="btn btn-primary" disabled={making} onClick={async () => create(await pick('picture'))}>
             {making ? 'Starting…' : 'Pick pictures'}
           </button>
         </div>
-        <p className="stage-note small">A photoshoot, a character’s poses, product angles, storyboard frames: IV Studio moves from each picture to the next, and back to the first if you loop it.</p>
         <WorkflowNeeds page="keyframes" />
       </Stage>
-      <ToolShelf label="Your keyframes videos" count={shown.length} q={q} setQ={setQ} empty="None yet. Drop some pictures above.">
+      <ToolShelf label="Your keyframes videos" sub="A photoshoot, a character’s poses, product angles, storyboard frames: IV Studio moves from each picture to the next, and back to the first if you loop it." count={shown.length} q={q} setQ={setQ} empty="None yet. Drop some pictures above.">
         {shown.map((x) => (
           <ShelfTile
             key={x.id}
             onOpen={() => openOne(x.id)}
             media={x.cover ? <img src={fileUrl(x.cover)} alt="" /> : <span className="shelf-empty-art">{x.pictures} pictures</span>}
-            status={`${x.pictures} pictures${x.loop ? ' · loop' : ''}`}
+            status={states[x.id]}
             name={x.name}
-            meta={[new Date(x.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })]}
+            meta={[`${x.pictures} pictures${x.loop ? ' · loop' : ''}`, new Date(x.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })]}
             del={<TileDelete name={x.name} notify={notify} onDelete={async () => (await api().remove(x.id), setList(await api().list()))} />}
           />
         ))}
@@ -97,6 +139,7 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
   const [sel, setSel] = useState(0)
   const [drag, setDrag] = useState(null) // picture id being dragged
   const [songs, setSongs] = useState([])
+  const place = useRenderPlace()
   const load = () =>
     api()
       .get(id)
@@ -135,7 +178,7 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
       setBusy('')
     }
   }
-  if (!v) return <div className="keyframes flow-page"><p className="dim">Loading…</p></div>
+  if (!v) return <div className="keyframes kf-editor create-v2 flow-page"><p className="dim">Loading…</p></div>
 
   const save = (patch, label = 'save') => run(label, () => api().save(id, patch))
   const add = async (files) => files.length && run('add', () => api().addPictures(id, files))
@@ -157,21 +200,27 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
     openEdit?.(r.editId)
   }
   const ready = v.mode === 'onetake' ? !!v.take?.state.fresh : v.mode === 'carried' ? !!v.moves.at(-1)?.state?.fresh : v.moves.length > 0 && v.moves.every((m) => m.state?.fresh)
+  const huntAll = () => run('huntAll', () => track(api().huntAll(id, {}), { open: { page: 'keyframes', id }, what: 'video' }))
+  const huntLabel = busy === 'huntAll' ? 'Starting…' : v.mode === 'carried' ? 'Hunt the next move' : 'Hunt all'
+  const huntBlocked = !!busy || !toHunt || !v.mode
+  const joinName = Object.fromEntries(JOINS.map(([k, label]) => [k, label]))
+  const card = {
+    inout: { input: `${v.pictures.length} pictures${v.idea?.trim() ? ', your idea' : ''}`, output: `One ${v.seconds.toFixed(1)} s video${v.loop ? ' that loops' : ''}` },
+    facts: [
+      ['Join', v.join === 'auto' ? (v.mode ? `IV Studio picks: ${MODE_WORD[v.mode].toLowerCase()}` : 'IV Studio picks') : joinName[v.join] || '-'],
+      ['Runs on', place.free ? 'This PC, free' : place.label],
+      ['Then', 'Pick a take, finish it, make the edit']
+    ],
+    action: ready ? { label: busy === 'assemble' ? 'Making the edit…' : 'Make the edit →', disabled: !!busy, onClick: assemble } : { label: huntLabel, disabled: huntBlocked, onClick: huntAll }
+  }
 
   return (
-    <div className="keyframes mv-editor flow-page">
-      <header className="mv-top">
-        <div className="mv-back-row">
-          <button className="link-btn mono small mv-back" onClick={back}>
-            ← Keyframes
-          </button>
-        </div>
-        <div className="mv-title">
-          <h1>{v.name}</h1>
-          <span className="mono small dim">
-            {v.pictures.length} pictures · {v.seconds.toFixed(1)} s{v.loop ? ' · loops' : ''} · {v.mode ? MODE_WORD[v.mode] : 'can’t render as asked'}
-          </span>
-        </div>
+    <div className="keyframes kf-editor create-v2 flow-page">
+      <Stage compact effect="film" art="sequences" help="keyframes-project" title={v.name} kicker={`Keyframes · ${v.pictures.length} pictures · ${v.seconds.toFixed(1)} s${v.loop ? ' · loops' : ''} · ${v.mode ? MODE_WORD[v.mode] : 'can’t render as asked'}`} back={{ label: 'All keyframes videos', onClick: back }}>
+        <ToolFlow input={card.inout.input} output={card.inout.output} runs={place.free ? 'free' : 'paid'} runsLabel={place.free ? null : place.label} />
+      </Stage>
+
+      <header className="mv-top kf-top">
         <div className="mv-progress">
           <span className="mv-progress-n">
             {v.finished}
@@ -183,8 +232,8 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
           </span>
         </div>
         <div className="mv-top-actions">
-          <button className="btn btn-small" disabled={!!busy || !toHunt || !v.mode} onClick={() => run('huntAll', () => track(api().huntAll(id, {}), { open: { page: 'keyframes', id }, what: 'video' }))} title={v.mode === 'carried' ? 'A carried chain hunts its next move: each continues the one before' : 'Hunt everything that isn’t finished'}>
-            {busy === 'huntAll' ? 'Starting…' : v.mode === 'carried' ? 'Hunt the next move' : 'Hunt all'}
+          <button className="btn btn-small" disabled={huntBlocked} onClick={huntAll} title={v.mode === 'carried' ? 'A carried chain hunts its next move: each continues the one before' : 'Hunt everything that isn’t finished'}>
+            {huntLabel}
           </button>
           <button className="btn btn-small btn-primary" disabled={!!busy || !ready} onClick={assemble}>
             {busy === 'assemble' ? 'Making the edit…' : 'Make the edit →'}
@@ -192,122 +241,138 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
         </div>
       </header>
 
-      <section className="mv-timeline kf-strip-wrap">
-        <div className="kf-strip" onDragOver={(e) => e.preventDefault()} onDrop={async (e) => !drag && (e.preventDefault(), add(await dropped(e)))}>
-          {v.pictures.map((p, k) => {
-            const moveFrom = v.moves.findIndex((m) => m.from.id === p.id)
-            return (
-              <div key={p.id} className="kf-step">
-                <figure
-                  className={`kf-pic ${drag === p.id ? 'dragging' : ''}`}
-                  draggable
-                  onDragStart={(e) => (setDrag(p.id), e.dataTransfer.setData('text/plain', p.id))}
-                  onDragEnd={() => setDrag(null)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    if (drag) reorder(drag, p.id)
-                    setDrag(null)
-                  }}
-                  title="Drag to reorder"
-                >
-                  <img src={fileUrl(p.file)} alt="" />
-                  <span className="kf-pic-n mono">{k + 1}</span>
-                  <button className="kf-pic-x" onClick={() => run('remove', () => api().removePicture(id, p.id))} aria-label={`Remove picture ${k + 1}`} disabled={!!busy}>
-                    ×
-                  </button>
-                </figure>
-                {moveFrom >= 0 && !v.moves[moveFrom].loopBack && <MoveArrow v={v} m={v.moves[moveFrom]} on={moveFrom === i} live={live} onClick={() => setSel(moveFrom)} />}
+      <div className="create-layout">
+        <div className="create-steps">
+          <Step n={1} title="Your pictures" sub="Drag one to change the order. Drop more on the strip to add them. Click an arrow to open that move." right={<span className="mono small kf-count">{v.pictures.length} pictures</span>}>
+            <div className="kf-strip-wrap">
+              <div className="kf-strip" onDragOver={(e) => e.preventDefault()} onDrop={async (e) => !drag && (e.preventDefault(), add(await dropped(e)))}>
+                {v.pictures.map((p, k) => {
+                  const moveFrom = v.moves.findIndex((m) => m.from.id === p.id)
+                  return (
+                    <div key={p.id} className="kf-step">
+                      <figure
+                        className={`kf-pic ${drag === p.id ? 'dragging' : ''}`}
+                        draggable
+                        onDragStart={(e) => (setDrag(p.id), e.dataTransfer.setData('text/plain', p.id))}
+                        onDragEnd={() => setDrag(null)}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          if (drag) reorder(drag, p.id)
+                          setDrag(null)
+                        }}
+                        title="Drag to reorder"
+                      >
+                        <img src={fileUrl(p.file)} alt="" />
+                        <span className="kf-pic-n mono">{k + 1}</span>
+                        <button className="kf-pic-x" onClick={() => run('remove', () => api().removePicture(id, p.id))} aria-label={`Remove picture ${k + 1}`} disabled={!!busy}>
+                          ×
+                        </button>
+                      </figure>
+                      {moveFrom >= 0 && !v.moves[moveFrom].loopBack && <MoveArrow v={v} m={v.moves[moveFrom]} on={moveFrom === i} live={live} onClick={() => setSel(moveFrom)} />}
+                    </div>
+                  )
+                })}
+                {v.loop && v.moves.length > 0 && (
+                  <div className="kf-step">
+                    <MoveArrow v={v} m={v.moves.at(-1)} on={v.moves.length - 1 === i} live={live} onClick={() => setSel(v.moves.length - 1)} />
+                    <figure className="kf-pic kf-pic-ghost">
+                      <img src={fileUrl(v.pictures[0].file)} alt="" />
+                      <span className="kf-pic-n mono">1</span>
+                    </figure>
+                  </div>
+                )}
+                <button className="kf-add" onClick={async () => add(await pick('picture'))} disabled={!!busy}>
+                  <span>+</span>
+                  <span className="small">Add pictures</span>
+                </button>
               </div>
-            )
-          })}
-          {v.loop && v.moves.length > 0 && (
-            <div className="kf-step">
-              <MoveArrow v={v} m={v.moves.at(-1)} on={v.moves.length - 1 === i} live={live} onClick={() => setSel(v.moves.length - 1)} />
-              <figure className="kf-pic kf-pic-ghost">
-                <img src={fileUrl(v.pictures[0].file)} alt="" />
-                <span className="kf-pic-n mono">1</span>
-              </figure>
             </div>
-          )}
-          <button className="kf-add" onClick={async () => add(await pick('picture'))} disabled={!!busy}>
-            <span>+</span>
-            <span className="small">Add pictures</span>
-          </button>
-        </div>
-        <p className="small dim kf-hint">Drag a picture to reorder. Drop more pictures on the strip to add them. Click an arrow to open that move.</p>
-      </section>
-
-      <div className="mv-grid">
-        <aside className="mv-side">
-          <section className="mv-card">
-            <h3 className="mv-h">The idea</h3>
-            <textarea className="mv-idea" rows={4} key={`idea:${v.idea}`} defaultValue={v.idea} placeholder="The whole video in a sentence or two: the setting, the mood, how things move and how the camera moves." onBlur={(e) => e.target.value !== v.idea && save({ idea: e.target.value }, 'idea')} />
-            <div className="mv-shape">
-              {['16:9', '9:16', '1:1'].map((a) => (
-                <button key={a} className={`mv-shape-btn ${v.aspect === a ? 'on' : ''}`} onClick={() => a !== v.aspect && save({ aspect: a })} aria-pressed={v.aspect === a}>
-                  <span className={`mv-shape-box r${a.replace(':', '')}`} />
-                  <span className="mono small">{a}</span>
+            <div className="segmented kf-loop" role="radiogroup" aria-label="At the end">
+              {[
+                [false, 'Stop on the last'],
+                [true, 'Loop back to the first']
+              ].map(([on, label]) => (
+                <button key={label} role="radio" aria-checked={!!v.loop === on} className={!!v.loop === on ? 'on' : ''} disabled={!!busy} onClick={() => !!v.loop !== on && save({ loop: on })}>
+                  {label}
                 </button>
               ))}
             </div>
-          </section>
-          <section className="mv-card">
-            <h3 className="mv-h">How it moves</h3>
-            <label className="kf-row">
-              <span className="mono small dim">Each move takes</span>
-              <span className="kf-seconds">
-                <input type="number" min={2} max={15} step={0.5} key={`pace:${v.pace}`} defaultValue={v.pace} onBlur={(e) => Number(e.target.value) !== v.pace && save({ pace: Number(e.target.value) })} /> s
-              </span>
-            </label>
-            <label className="kf-check">
-              <input type="checkbox" checked={!!v.loop} disabled={!!busy} onChange={() => save({ loop: !v.loop })} />
-              Loop: move from the last picture back to the first
-            </label>
+          </Step>
+
+          <Step n={2} title="How it joins" sub="Each card draws what it does.">
             <div className="kf-joins" role="radiogroup" aria-label="How it renders">
               {JOINS.map(([k, label, about]) => (
-                <button key={k} className={`kf-join ${v.join === k ? 'on' : ''}`} disabled={!!busy} onClick={() => k !== v.join && save({ join: k })} aria-pressed={v.join === k}>
+                <button key={k} role="radio" aria-checked={v.join === k} className={`kf-join ${v.join === k ? 'on' : ''}`} disabled={!!busy} onClick={() => k !== v.join && save({ join: k })}>
                   <strong>{label}</strong>
+                  <Drawn join={k} />
                   <span className="small dim">{about}</span>
                 </button>
               ))}
             </div>
             {v.join === 'onetake' && v.oneTakeProblem && <p className="small pink">{v.oneTakeProblem}</p>}
-            <FirstRenders compact label="Takes" />
-          </section>
-          <section className="mv-card">
-            <h3 className="mv-h">Sound</h3>
-            <select value={v.song?.file || ''} onChange={async (e) => {
-              const s = songs.find((x) => x.file === e.target.value)
-              await run('song', () => api().setSong(id, s ? { file: s.file, name: s.name } : null))
-            }} aria-label="Song">
-              <option value="">{songs.length ? 'No song' : 'No songs in Music yet'}</option>
-              {songs.map((s) => (
-                <option key={s.file} value={s.file}>
-                  {s.name}
-                </option>
-              ))}
-              {v.song && !songs.some((s) => s.file === v.song.file) && <option value={v.song.file}>♪ {v.song.name}</option>}
-            </select>
-            <button className="link-btn mono small" onClick={async () => {
-              const [f] = await pick('audio')
-              if (f) run('song', () => api().setSong(id, { file: f, name: base(f) }))
-            }}>
-              + A sound file
-            </button>
-            <div className="mv-shape">
-              {[['song', 'The song'], ['h3', 'Their own'], ['silent', 'Silent']].map(([k, label]) => (
-                <button key={k} className={`mv-shape-btn ${v.sound === k ? 'on' : ''}`} disabled={k === 'song' && !v.song} onClick={() => k !== v.sound && save({ sound: k })} aria-pressed={v.sound === k}>
-                  <span className="mono small">{label}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        </aside>
+          </Step>
 
-        {v.mode === 'onetake' ? <TakePanel v={v} m={v.moves[i]} n={v.moves.length} setSel={setSel} live={live} busy={busy} run={run} save={save} id={id} notify={notify} /> : v.moves.length ? <MovePanel key={v.moves[i].key} v={v} m={v.moves[i]} n={v.moves.length} setSel={setSel} live={live} busy={busy} run={run} save={save} id={id} notify={notify} /> : <section className="mv-scene2"><p className="dim">Add at least two pictures.</p></section>}
+          <Step n={3} title="The idea and the sound" sub="The whole video in a sentence or two, its shape, each move's length and what you hear.">
+            <div className="kf-idea">
+              <textarea className="mv-idea" rows={4} key={`idea:${v.idea}`} defaultValue={v.idea} placeholder="The whole video in a sentence or two: the setting, the mood, how things move and how the camera moves." onBlur={(e) => e.target.value !== v.idea && save({ idea: e.target.value }, 'idea')} />
+              <MicButton />
+            </div>
+            <div className="kf-form">
+              <span className="mono small dim">Shape</span>
+              <div className="mv-shape">
+                {['16:9', '9:16', '1:1'].map((a) => (
+                  <button key={a} className={`mv-shape-btn ${v.aspect === a ? 'on' : ''}`} onClick={() => a !== v.aspect && save({ aspect: a })} aria-pressed={v.aspect === a}>
+                    <span className={`mv-shape-box r${a.replace(':', '')}`} />
+                    <span className="mono small">{a}</span>
+                  </button>
+                ))}
+              </div>
+              <span className="mono small dim">Each move</span>
+              <label className="kf-seconds">
+                <input type="number" min={2} max={15} step={0.5} key={`pace:${v.pace}`} defaultValue={v.pace} onBlur={(e) => Number(e.target.value) !== v.pace && save({ pace: Number(e.target.value) })} aria-label="Each move takes, in seconds" /> s
+              </label>
+              <span className="mono small dim">Sound</span>
+              <div className="kf-sound">
+                <div className="mv-shape">
+                  {[['song', 'A song'], ['h3', 'Their own'], ['silent', 'Silent']].map(([k, label]) => (
+                    <button key={k} className={`mv-shape-btn ${v.sound === k ? 'on' : ''}`} disabled={k === 'song' && !v.song} onClick={() => k !== v.sound && save({ sound: k })} aria-pressed={v.sound === k}>
+                      <span className="mono small">{label}</span>
+                    </button>
+                  ))}
+                </div>
+                <select value={v.song?.file || ''} onChange={async (e) => {
+                  const s = songs.find((x) => x.file === e.target.value)
+                  await run('song', () => api().setSong(id, s ? { file: s.file, name: s.name } : null))
+                }} aria-label="Song">
+                  <option value="">{songs.length ? 'No song' : 'No songs in Music yet'}</option>
+                  {songs.map((s) => (
+                    <option key={s.file} value={s.file}>
+                      {s.name}
+                    </option>
+                  ))}
+                  {v.song && !songs.some((s) => s.file === v.song.file) && <option value={v.song.file}>♪ {v.song.name}</option>}
+                </select>
+                <button className="btn btn-small" onClick={async () => {
+                  const [f] = await pick('audio')
+                  if (f) run('song', () => api().setSong(id, { file: f, name: base(f) }))
+                }}>
+                  + A sound file
+                </button>
+              </div>
+            </div>
+          </Step>
+
+          <Step n={4} title={v.mode === 'onetake' ? 'The take' : 'Each move'} sub={v.mode === 'onetake' ? 'Hunt takes of the whole video, pick one and finish it. Each move’s own line still counts.' : 'Pick a move with the arrows, say what happens in it, hunt takes and finish the best.'}>
+            <FirstRenders compact label="Takes" />
+            {v.mode === 'onetake' ? <TakePanel v={v} m={v.moves[i]} n={v.moves.length} setSel={setSel} live={live} busy={busy} run={run} save={save} id={id} notify={notify} /> : v.moves.length ? <MovePanel key={v.moves[i].key} v={v} m={v.moves[i]} n={v.moves.length} setSel={setSel} live={live} busy={busy} run={run} save={save} id={id} notify={notify} /> : <section className="mv-scene2"><p className="dim">Add at least two pictures.</p></section>}
+          </Step>
+        </div>
+
+        <Summary label="Your video" kind={v.mode ? MODE_WORD[v.mode] : null} inout={card.inout} facts={card.facts} action={card.action} />
       </div>
+      <SummaryDock facts={card.facts} action={card.action} />
     </div>
   )
 }

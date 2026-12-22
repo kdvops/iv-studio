@@ -27,6 +27,33 @@ export function tidy(a) {
 // What a search matches: the sentence and tags.
 export const searchText = (about) => (about ? `${about.sentence} ${(about.tags || []).join(' ')}` : '')
 
+// JPEG frames of a file as base64 (three from a clip, one from a picture, at most 448 px wide), for a writer that
+// can see. The LoRA maker's captions use it too (loracaptions.js).
+export function frameJpegs(ffmpeg, file, at = FRAME_AT) {
+  const one = (args) =>
+    new Promise((resolve) => {
+      const p = spawn(ffmpeg, ['-hide_banner', '-v', 'error', ...args, '-vf', 'scale=448:-2', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '4', '-'], { windowsHide: true })
+      const out = []
+      p.stdout.on('data', (d) => out.push(d))
+      p.on('error', () => resolve(null))
+      p.on('close', () => resolve(out.length ? Buffer.concat(out).toString('base64') : null))
+    })
+  if (kindOf(file) === 'image') return one(['-i', file]).then((f) => (f ? [f] : []))
+  return durationOf(ffmpeg, file).then(async (d) => (await Promise.all(at.map((x) => one(['-ss', (d * x).toFixed(2), '-i', file])))).filter(Boolean))
+}
+function durationOf(ffmpeg, file) {
+  return new Promise((resolve) => {
+    const p = spawn(ffmpeg, ['-hide_banner', '-i', file], { windowsHide: true })
+    let err = ''
+    p.stderr.on('data', (d) => (err += d))
+    p.on('error', () => resolve(1))
+    p.on('close', () => {
+      const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(err)
+      resolve(m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 1)
+    })
+  })
+}
+
 export class Describer {
   // files(): [{ path, type }] in the Library, newest first; idle(): Promise<bool>, true when ComfyUI has nothing to do;
   // enabled(): the setting; writer(): Promise<{ name, vision }> (localWriterModel); chat: localChat
@@ -90,28 +117,7 @@ export class Describer {
 
   // JPEG frames as base64: three from a clip, one from a picture, at most 448 px wide.
   frames(file) {
-    const one = (args) =>
-      new Promise((resolve) => {
-        const p = spawn(this.ffmpeg, ['-hide_banner', '-v', 'error', ...args, '-vf', 'scale=448:-2', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '4', '-'], { windowsHide: true })
-        const out = []
-        p.stdout.on('data', (d) => out.push(d))
-        p.on('error', () => resolve(null))
-        p.on('close', () => resolve(out.length ? Buffer.concat(out).toString('base64') : null))
-      })
-    if (kindOf(file) === 'image') return one(['-i', file]).then((f) => (f ? [f] : []))
-    return this.duration(file).then(async (d) => (await Promise.all(FRAME_AT.map((at) => one(['-ss', (d * at).toFixed(2), '-i', file])))).filter(Boolean))
-  }
-  duration(file) {
-    return new Promise((resolve) => {
-      const p = spawn(this.ffmpeg, ['-hide_banner', '-i', file], { windowsHide: true })
-      let err = ''
-      p.stderr.on('data', (d) => (err += d))
-      p.on('error', () => resolve(1))
-      p.on('close', () => {
-        const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(err)
-        resolve(m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 1)
-      })
-    })
+    return frameJpegs(this.ffmpeg, file)
   }
 
   // One file, if it's quiet: returns what was described, or why nothing was.

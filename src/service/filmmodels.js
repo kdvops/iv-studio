@@ -8,15 +8,20 @@
 // shot clearly needs more.
 
 export const FREE = ['h3', 'ltx']
-export const PAID = ['magi2', 'seedance']
-export const NAMES = { h3: 'MiniMax H3', ltx: 'LTX 2.5', magi2: 'MAGI-2', seedance: 'Seedance 2.5' }
-export const SHORT = { h3: 'H3', ltx: 'LTX', magi2: 'MAGI-2', seedance: 'Seedance' }
+// Kling 4.5 and Muse Video 2 too (2026-12-18, Matthew: "all the models should have their own prompt structure that's
+// automatic inside of IV Studio"): Film writes their prompts in their own forms (seedwriter.js) and films them like the
+// others. Kling runs on the Higgsfield plan here (on fal.ai it takes no reference pictures, and a film shot carries its
+// cast and place as pictures), at 1080p so the take is final; Muse on the plan or fal.ai, at its 720p.
+export const PAID = ['magi2', 'seedance', 'happywan', 'kling45', 'muse2']
+export const NAMES = { h3: 'MiniMax H3', ltx: 'LTX 2.5', magi2: 'MAGI-2', seedance: 'Seedance 2.5', happywan: 'HappyWan', kling45: 'Kling 4.5', muse2: 'Muse Video 2' }
+export const SHORT = { h3: 'H3', ltx: 'LTX', magi2: 'MAGI-2', seedance: 'Seedance', happywan: 'HappyWan', kling45: 'Kling', muse2: 'Muse' }
 export const PAYERS = { comfy: 'Comfy credits', plan: 'Higgsfield plan', key: 'Higgsfield key', fal: 'fal.ai key' }
 // the routes each paid model has (renderer/providers.js MODELS), in the order a suggestion prefers them
-export const ROUTES = { magi2: ['plan', 'comfy', 'key'], seedance: ['plan', 'comfy', 'fal'] }
+export const ROUTES = { magi2: ['plan', 'comfy', 'key'], seedance: ['plan', 'comfy', 'fal'], happywan: ['plan', 'fal', 'comfy'], kling45: ['plan'], muse2: ['plan', 'fal'] }
 const PROVIDER_OF = { comfy: 'comfy', plan: 'hf-plan', key: 'hf-key', fal: 'fal' }
-// the length each model makes (Create: H3 1-15 s, LTX 2-20 s, MAGI-2 and Seedance 4-30 s); a film shot is 1-15 s today
-const LENGTH = { h3: [1, 15], ltx: [2, 20], magi2: [4, 30], seedance: [4, 30] }
+// the length each model makes (Create: H3 1-15 s, LTX 2-20 s, MAGI-2 and Seedance 4-30 s, HappyWan 2-45 s); a film
+// shot is 1-15 s today
+export const LENGTH = { h3: [1, 15], ltx: [2, 20], magi2: [4, 30], seedance: [4, 30], happywan: [2, 45], kling45: [3, 45], muse2: [4, 30] }
 
 // A rough price a second for one take, to suggest and to keep inside a spend limit. The exact price is quoted when the
 // shot is filmed (the queue's confirm, phase F3); these are "about". Sources: Higgsfield's CLI prices read 2026-11-29
@@ -29,7 +34,17 @@ export const RATE = {
   'seedance:plan': { credits: 7 },
   'seedance:comfy': { usd: 0.148 },
   // fal's Seedance 2.5 at 480p Draft, $0.2205 a second (fal.js); the builders hunt with Drafts
-  'seedance:fal': { usd: 0.2205 }
+  'seedance:fal': { usd: 0.2205 },
+  // HappyWan at 720p, the quality a film shot asks for (happywan.js, 2026-12-08): Higgsfield's CLI 2.75 credits a
+  // second, fal's list price $0.10, ComfyUI's node $0.143
+  'happywan:plan': { credits: 2.75 },
+  'happywan:fal': { usd: 0.1 },
+  'happywan:comfy': { usd: 0.143 },
+  // Kling 4.5 at 1080p on the plan, 2.5 credits a second (kling.js); Muse Video 2 at 720p, 1 credit a second on the
+  // plan, $0.08 on fal (muse.js), 2026-12-17
+  'kling45:plan': { credits: 2.5 },
+  'muse2:plan': { credits: 1 },
+  'muse2:fal': { usd: 0.08 }
 }
 // which money a payer spends: Comfy credits and a Higgsfield key are dollars, the plan is credits
 export const MONEY = { comfy: 'comfyUsd', key: 'hfKeyUsd', plan: 'hfCredits', fal: 'falUsd' }
@@ -68,6 +83,8 @@ export function canUse(film, sc, sh, engine, payer = null, { ready } = {}) {
   if (continues && engine === 'magi2') return { ok: false, why: 'This shot carries straight on from the last one, and MAGI-2 can’t continue a take. Use MiniMax H3, or Seedance 2.5 on your Higgsfield plan.' }
   if (continues && engine === 'seedance' && payer && payer !== 'plan') return { ok: false, why: 'Seedance 2.5 carries a take on only on your Higgsfield plan.' }
   if (continues && engine === 'ltx') return { ok: false, why: 'This shot carries straight on from the last one, and LTX 2.5 can’t continue a take. Use MiniMax H3.' }
+  if (continues && (engine === 'kling45' || engine === 'muse2')) return { ok: false, why: `This shot carries straight on from the last one, and IV Studio can’t continue a take with ${name} in Film yet. Use MiniMax H3, or Seedance 2.5 on your Higgsfield plan.` }
+  if (continues && engine === 'happywan') return { ok: false, why: 'This shot carries straight on from the last one, and IV Studio can’t continue a take with HappyWan yet. Use MiniMax H3, or Seedance 2.5 on your Higgsfield plan.' }
   const [min, max] = LENGTH[engine]
   const secs = Number(sh.seconds) || 5
   if (secs < min) return { ok: false, why: `${name} makes shots of ${min} s or longer; this one is ${secs} s.` }

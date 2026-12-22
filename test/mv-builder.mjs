@@ -83,7 +83,7 @@ await ok('music videos show in Projects as their own kind and open their builder
   const read = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const projects = read('../src/renderer/src/components/Projects.jsx')
   assert.match(projects, /window\.ivstudio\.musicVideos\.list\(\)/)
-  assert.match(projects, /const openAny = \(p\) => \(p\.kind === 'mv' \? openMv\(p\.id\) : openProject\(p\.id\)\)/)
+  assert.match(projects, /const openAny = \(p\) => \(p\.kind === 'mv' \? openMv\(p\.id\) : p\.kind === 'site' \? openSizzle\(p\.id\) : openProject\(p\.id\)\)/)
   assert.match(projects, /new CustomEvent\('iv:open-item', \{ detail: \{ page: 'musicvideo', id \} \}\)/)
   const mv = read('../src/renderer/src/components/MusicVideo.jsx')
   const steps = mv.slice(mv.indexOf('const MV_STEPS = ['), mv.indexOf('function MvGuide('))

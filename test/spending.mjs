@@ -38,6 +38,26 @@ check('rules: the card says today’s spending', /spent 900 of your 1,000-credit
 check('label: off shows nothing', todayLabel({ ...on, on: false }, 5) === null)
 check('label: Today: 340 of 1,000 credits', todayLabel(on, 340) === 'Today: 340 of 1,000 credits')
 
+// ---------- IV Cloud credits (IV Cloud plan Task S5) ----------
+const iv = (o) => decideSpend({ budget: on, spent: 0, credits: 120, balance: 5000, provider: 'ivcloud', ...o })
+check('ivcloud: under both amounts, with the balance, it goes ahead', iv({}).auto === true)
+check('ivcloud: says IV Cloud renders and IV Cloud credits, no dollars', /^IV Cloud renders: this holds up to 120 IV Cloud credits\./.test(decideSpend({ budget: { ...on, on: false }, credits: 120, provider: 'ivcloud' }).why) && !/\$/.test(decideSpend({ budget: { ...on, on: false }, credits: 120, provider: 'ivcloud' }).why))
+check('ivcloud: more than one step may spend asks', !iv({ credits: 251 }).auto && /250 credits one step/.test(iv({ credits: 251 }).why))
+check('ivcloud: past today’s limit stops', !iv({ spent: 900 }).auto && /Only 100 credits are left/.test(iv({ spent: 900 }).why))
+check('ivcloud: no balance read asks, naming IV Cloud', !iv({ balance: null }).auto && /couldn’t read your IV Cloud balance/.test(iv({ balance: null }).why))
+check('ivcloud: a balance too small asks, naming IV Cloud', !iv({ balance: 60 }).auto && /Your IV Cloud balance is 60 credits/.test(iv({ balance: 60 }).why))
+{
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ivs-ivc-spend-'))
+  const t = new Date(2026, 11, 21, 12, 0, 0)
+  addSpend(d, { tool: 'generate_previews', credits: 100, usd: 0.47, auto: true }, t)
+  addSpend(d, { tool: 'ivcloud:finish', provider: 'ivcloud', credits: 300, auto: true }, t)
+  addSpend(d, { tool: 'ivcloud:previews', provider: 'ivcloud', credits: 40, auto: true }, t)
+  const e = readLedger(d)
+  check('ivcloud: its credits keep their own day’s total', spentToday(e, t, 'ivcloud') === 340, spentToday(e, t, 'ivcloud'))
+  check('ivcloud: the Comfy.org total leaves them out (and old entries count as Comfy.org)', spentToday(e, t) === 100 && spentToday(e, t, 'comfy') === 100, spentToday(e, t))
+  fs.rmSync(d, { recursive: true, force: true })
+}
+
 // ---------- the record ----------
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ivs-spend-'))
 const noon = new Date(2026, 10, 10, 12, 0, 0)

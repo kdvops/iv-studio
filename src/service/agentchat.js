@@ -8,6 +8,7 @@ import path from 'node:path'
 import { AGENT_NAMES, SERVER, claudeArgs, codexChatArgs, killTree, parseLine, spawnAgent, stepLabel } from './agentrun.js'
 import { HERMES_NOTE, hermesTurn } from './hermesacp.js'
 import { LOCAL_PROMPT, localTurn } from './localchat.js'
+import { checkLocalOnly, hermesIsLocal } from './localonly.js'
 
 export const TURN_LIMIT_MS = 45 * 60 * 1000
 export const KEEP_CHATS = 20
@@ -30,6 +31,8 @@ Each message starts with a line in [brackets] saying what IV Studio is showing t
 When the person attaches files, the message lists their paths (and a script's or note's words). Look at a picture, or a moment of a video, with grab_frame (file, at); use the paths with the tools: a picture as a shot's first frame or an image edit's reference, a script for a film, a sound or song in a shot or edit.
 
 When the person asks where something is or how to get somewhere in IV Studio, find it with list_places and show it with show_in_app: the app goes there and lights it up, with your words beside it.
+
+Pictures: list_image_models lists every picture route set up here, the free ones on this PC and ChatGPT Images, and the paid ones on the person's own accounts (Nano Banana 3 on their Higgsfield plan, the fal.ai models on their fal.ai key). Check it before saying a model or provider isn't available; if one the person names isn't listed, say it needs setting up in Settings → Providers.
 
 Anything that deletes, costs money, installs or downloads, trains, or changes a setting shows the person an Allow card and waits. If they choose Don't allow, accept it, don't try again unless they ask, and say what you could do instead.
 
@@ -150,8 +153,11 @@ export function contextLine(ctx = {}) {
 // One message's turn. dir: the chat's own folder (kept, so the agent's session can resume from the same place).
 // session: the agent's session to continue, or null for the first message. onEvent(e) gets parseLine's events plus
 // { type: 'ask', ask } and { type: 'asked', id, allow }. Resolves { ok, error, session, jobs } when the turn ends.
-export function startChatTurn({ engine, exe, dir, session = null, message, context = null, mcp, model = '', names = {}, extraEnv = {}, onEvent = () => {}, limitMs = TURN_LIMIT_MS, pollMs = 400, cpu = false }) {
+export function startChatTurn({ engine, exe, dir, session = null, message, context = null, mcp, model = '', effort = '', speed = '', names = {}, extraEnv = {}, onEvent = () => {}, limitMs = TURN_LIMIT_MS, pollMs = 400, cpu = false }) {
   if (!AGENT_NAMES[engine]) throw new Error(`Unknown agent "${engine}".`)
+  // Local only in Incognito (localonly.js): Claude and ChatGPT chat from their own servers; Local AI asks Ollama (held
+  // by the fetch guard when it isn't on this PC)
+  if (engine !== 'local' && !(engine === 'hermes' && hermesIsLocal())) checkLocalOnly(engine === 'hermes' ? 'Hermes’ model' : `${AGENT_NAMES[engine]}`)
   const work = path.join(dir, 'work')
   const askDir = path.join(dir, 'asks')
   const undoDir = path.join(dir, 'undo')
@@ -171,10 +177,10 @@ export function startChatTurn({ engine, exe, dir, session = null, message, conte
     const promptFile = path.join(dir, 'prompt.txt')
     fs.writeFileSync(mcpConfigFile, JSON.stringify({ mcpServers: { [SERVER]: { type: 'stdio', ...server } } }))
     fs.writeFileSync(promptFile, chatPrompt() + namesNote({ ...names, engine }))
-    args = claudeArgs({ mcpConfigFile, promptFile, model, persist: true, resume: session })
+    args = claudeArgs({ mcpConfigFile, promptFile, model, effort, persist: true, resume: session })
     input = text
   } else if (engine === 'codex') {
-    args = codexChatArgs({ mcp: server, model, resume: session })
+    args = codexChatArgs({ mcp: server, model, effort: effort || 'medium', speed, resume: session })
     // Codex has no system prompt of its own here: the first message carries it, and the session keeps it
     input = session ? text : `${chatPrompt()}${namesNote({ ...names, engine })}\n\n---\n\n${text}`
   } else if (engine === 'local') {

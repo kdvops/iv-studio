@@ -2,6 +2,101 @@
 // version's once, until it's dismissed; Settings → Updates lists the last few versions'.
 export const NEWS = [
   {
+    version: '1.3.0',
+    items: [
+      { text: 'A new look on every page: each one says what you start with, what you get and what’s waiting on you. Characters are large portraits, songs look like tracks, and the Dashboard’s Waiting for you fills in much faster. Shots sorts into Pick a take, Rendering, Finals tonight and Finished, and Audio has a home where you type what you want to hear and send it to Music, Sounds, Lines or Voices.' },
+      { text: 'Create starts with picture tiles that show what each choice does: eight for pictures, five for video.' },
+      { text: 'Paint over a part (inpainting) is rebuilt: brush over one part of a picture, then change what’s there or put something new there, and the rest stays as it was. Pick Flux 3, Qwen 2.1, Flux.2, Krea 2 or H3 Image. Find it in Create, Picture.' },
+      { text: 'One searchable model picker in Create, Anime and Repair frames, with what each model does, what it costs and a cover for every picture model.' },
+      { text: 'Workflows starts with I’m starting with and groups the tools into Change a video, Bring pictures to life and Make something new. Each card shows what goes in and what comes out, what it runs on and whether it’s ready.' },
+      { text: 'Repair frames, a new workflow (also in Edit when you right-click a clip): find broken frames on your PC, pick the ones to redraw, and redraw them on ChatGPT through Codex or Nano Banana 3, price first. Apply saves a new video; Undo puts the old one back.' },
+      { text: 'Character LoRAs for every picture model: Flux 3, Flux.2, Krea 2, Moss, Qwen 2.1, Z-Image, SDXL and H3 Image, each with its own strength and trigger word. Create → Image has a Character choice, and film sketches use the character’s LoRA.' },
+      { text: 'Projects hold your files: add pictures, videos and sound from your PC or the Library (Add to project) and use each as the cover, a face, a place, a prop, the product, the music or a clip in the cut.' },
+      { text: 'A friendlier chat, with a model picker for Claude, ChatGPT, Hermes and Local AI and each model’s own effort and speed. The page’s How it works button no longer hides under the chat.' },
+      { text: 'Old renders left waiting after a crash or restart no longer keep their shots under Rendering: an unfinished render counts for a day, or while ComfyUI is running it.' }
+    ]
+  },
+  {
+    version: '1.2.9',
+    items: [
+      { text: 'Anime, a new workflow: pick a drawing style (each shows a sample), palette, drawings per second, tempo and dialogue language once, then make every scene in that look on Kling 4.5, Seedance 2.5, MAGI-2, HappyWan or Muse Video 2, price first. IV Studio re-times each take on your PC so it moves like hand-drawn animation.' },
+      { text: 'Swap a person with Muse Video 2: Replace → Swap people → Muse 2 edit puts your video and one person into Muse’s new Edit a clip mode in Create. One take as long as the clip (4 to 30 s), 720p, the clip’s sound kept, on your Higgsfield plan or a fal.ai key, price first.' },
+      { text: 'Film with Kling 4.5 and Muse Video 2: a shot’s Filmed with offers both, Film writes the shot’s prompt in that model’s own form, and Film it shows the price first.' },
+      { text: 'Kling 1080p finishes on the Higgsfield plan work again (in 1.2.8 they stopped with “Higgsfield’s CLI didn’t answer in time”). fal.ai finishes were never affected.' },
+      { text: 'The More models card shows one model at a time instead of the whole list, and Kling 4.5 and Muse Video 2 now have clips of real takes in its window.' }
+    ]
+  },
+  {
+    version: '1.2.8',
+    items: [
+      { text: 'Swap a person with H3 itself: Replace → Swap people → H3 edit puts your video and one person into Create as a reference shot. Look at the video and the picture has your writer describe who goes where and what happens, then you hunt, pick and finish as usual. The moves, place and sound stay; Remake (Viggle) is still the way to change voices.' },
+      { text: 'Deroping, opt-in: a new row in Finish cleans up fast motion and faces far away. Its model is CC BY-NC 4.0 (non-commercial only), so IV Studio shows that licence and installs nothing until you tick it; the row restarts ComfyUI and downloads the model for you.' },
+      { text: 'A sharper finish with the 2D latent upscaler, Seed Hunter v3.6’s pick: Settings → Your PC → Latent upscaler, with a sharpness from 1 to 6 and Download the 2D model (364 MB). Finishes use it whenever it’s there, and the 3D one otherwise.' },
+      { text: 'Finish a take while the hunt is still running: takes show as each one is saved, and Finish asks about the other takes, Let them finish or Stop them now (the takes already made are kept).' },
+      { text: 'Continue is quicker and safer: 6 steps instead of 8 (the same look in our tests, about 30% quicker), sources with no sound or mono sound continue cleanly, and New part only saves just the new part of a continued final.' },
+      { text: 'New in Create → More models: Kling 4.5 (cheap 480p drafts to hunt, Kling 1080p to finish the one you pick) and Muse Video 2 (720p with sound, 4 to 30 s), on your Higgsfield plan or a fal.ai key, with the price shown first. More models now opens as a window, with a short clip of a real take for most models.' },
+      { text: 'Ask the chat for a Nano Banana 3 picture on your Higgsfield plan or a fal.ai picture: it shows an Allow card with the exact price first, and nothing is made or spent without it.' },
+      { text: 'Picture LoRAs for a film, each at its own strength, for its sketches, faces, places and look book, plus a Checkpoint pick when your PC has more than one of the family. Thanks for #128.' },
+      { text: 'Sketches only name who’s in the shot, and H3 Image sketches follow H3 Image’s own guide (thanks for #125). Films in another language send the place and props to H3 in English, so H3 stops reading the description aloud; spoken lines stay as you wrote them (thanks for #126).' },
+      { text: 'Node packs IV Studio installs now carry ComfyUI-Manager’s own record, so Manager stops calling them an invalid installation, and Install missing node packs fixes the ones already there (thanks for #130). Unload before renders only counts a real yes, has its own Unload address and checks the GPU’s memory (thanks for #98).' },
+      { text: 'Train more from the queue stays on the place and card the run trained on, instead of a paid cloud GPU. Thanks for #134.' },
+      { text: 'AMD cards: with the AMD crash guard on, Film it, Retry failed shots and every other tool send one H3 render at a time, so the guard frees memory before each. Still a workaround for a crash inside ComfyUI. Thanks for #94.' },
+      { text: 'Sound for part of a clip: effects, ambience or both, starting from the render’s own sound, from Edit or Sounds → For part of a video. Thanks for the idea in #60.' },
+      { text: 'Settings → Space shows what IV Studio’s files take up and clears old previews, leftovers and takes you didn’t pick to the Recycle Bin, after showing every file. Report a problem (on failed renders and in Settings → About) makes a report with no prompts, names, keys or folders in it. Save as file takes a film to another PC as one .ivproject file.' }
+    ]
+  },
+  {
+    version: '1.2.7',
+    items: [
+      { text: 'A new way into Incognito: switching it on opens its own window, with the IV eye closing, that says what stays private, what comes along and where renders save, and lets you pick the AI model that writes your prompts right there (one setting, shared by both spaces).' },
+      { text: 'Lock Incognito with a PIN or Windows Hello, keep it black in screen shares and OBS, hide it with a panic key, and leave it on its own when you stop using IV Studio (Settings → Incognito lock).' },
+      { text: 'Incognito keeps more to itself: renders move out of ComfyUI’s folders, Local only keeps everything on your PC, exports lose their prompts and settings, and Shred Incognito deletes it all (Settings → Incognito).' },
+      { text: 'Talk instead of typing: click the mic in a box, or hold Ctrl+Win in any box, and IV Studio’s own speech engine on your PC writes it in (Settings → Voice typing).' },
+      { text: 'Image page: Edit / Reference. Make a new picture from several references (people, objects, places, a style) in the shape you pick, on every model that takes references.' },
+      { text: 'Find LoRAs with AI: say what you want, or use what you’re making, and your own prompt writer plans the search, IV Studio looks through your LoRAs, Civitai and Hugging Face for ones that fit your model, and your writer says why each fits. Nothing downloads without your click.' },
+      { text: 'Select several and delete in the Library, Shots, the Image page and a shot’s runs: a warning shows exactly what goes and what stays, files go to the Recycle Bin, and anything still rendering is left out.' },
+      { text: 'How it works on every page: each page and tool has a short tour behind a round ? that blinks once, with a new card that always fits its words. Plus a new welcome with tall picture cards, and a new guide (PDF) written for 1.2.7 with real screens of every part of IV Studio.' },
+      { text: 'One crowded shot no longer stops the storyboard: sketches send only as many pictures as the drawing model takes and describe the rest in words, a shot that can’t be drawn says why while the others still draw, and a made-up role who doesn’t speak can be taken out with Not in it. Thanks for #116.' },
+      { text: 'Sketches look like the shot: references named the way each model expects, only the first moment, each person once, no writing on screens. Film text in another language is turned into English for the sketch only. Qwen Image 2.1 sketches at about 1 MP, and Best on this PC names the model it really uses. Thanks for #118 and #114.' },
+      { text: 'Props show up in sketches and are found more easily (plurals, joined words, other names, the prompt too); add or remove a shot’s props in the shot pop-up. Redraw every sketch draws the whole storyboard again and keeps your edits. Thanks for #119 and #117.' },
+      { text: 'Spoken shots fit H3’s pace: Film it plans and fits shots to their lines, warns when a shot is far longer than its line, ranks takes that repeat the line or add words lower, and the editor ends each spoken shot just after its line. Thanks for #120.' },
+      { text: 'Voices for made-up roles: pick a voice or add a 5 to 15 s sample on the role’s Cast card. The new Spoken lines setting (per film and per shot) uses a locked recording or the role’s voice sample as a reference. Thanks for #121.' },
+      { text: 'Train a style: a style LoRA from your pictures and clips with Fizgig’s style recipe, ready in Create’s LoRA tray. Your local writer can write missing training captions, and trainings can wait in a queue; a paid one only starts with your OK for its price. Thanks for #86.' },
+      { text: 'Cloud: Test checkpoints and Choose one work with renders in the cloud and no ComfyUI on your PC (#109), a full volume says so in plain words (#110), “LoRA missing” follows what’s really on your volume, with Check again (#111), and engine cards say Cloud GPU · by the second when renders go to the cloud (#113).' },
+      { text: 'Settings: Interface size for big and ultrawide screens, 100% or Compact (#115); Unload before renders for an OpenAI-compatible writer such as Strata (#98); and on Windows with an AMD card, the AMD crash guard, a workaround for ComfyUI’s known H3 crash there (#94). Also: the How it works card stays inside the window (#108), and New music video says why Cut it into scenes didn’t work (#112).' }
+    ]
+  },
+  {
+    version: '1.2.6',
+    items: [
+      { text: 'The Library shows how everything was made: prompt, negative prompt, LoRAs, seed, steps, sampler and scheduler, model file and more (style, lyrics, tempo and key for songs), with Copy all. For a shot made in Create or a picture set, Use these settings opens Create with all of it filled in, the same seed too; Re-roll does the same with a new seed.' },
+      { text: 'Delete from the Library: shots, sequences, one picture or a whole set, songs, sounds, voice lines, effects and edit exports, after one confirmation. A deleted shot’s video files stay in ComfyUI’s output folder.' },
+      { text: 'Incognito always starts off: IV Studio opens in your normal space even if you closed it in Incognito. Turn Incognito on from the top bar once it’s open; closing IV Studio turns it off again.' },
+      { text: 'Character training on RunPod works again: training pods, and the pod that fetches old checkpoints, now start through RunPod’s current API, on your iv-studio-train volume and training set as they are. Downloading more checkpoints no longer starts a second pod. Thanks for #100.' },
+      { text: 'Retry the shots a crash lost: after a PC or ComfyUI crash, Film it shows Retry the N failed shots (and Retry failed on each scene). The lost free shots on this PC are filmed again exactly as they were, same prompt, pictures, takes, size and seed. Paid and cloud shots are left alone, with the reason. Thanks for #86.' },
+      { text: 'Settings that didn’t stay now stay: the OpenRouter key and model, the Hugging Face token for cloud renders and Comfy Cloud’s own key. If you added one before, add it again: OpenRouter in Settings → Providers, Hugging Face and Comfy Cloud on the Cloud page.' },
+      { text: 'The update pop-up looks at ComfyUI again instead of saying it isn’t running when it is (thanks for #101). And with the ComfyUI desktop app, whose ComfyUI-Manager 4 is built in, IV Studio no longer offers an Install ComfyUI-Manager button that comes back after every restart; update ComfyUI and its node packs with the Manager button in ComfyUI itself for now (thanks for #94).' }
+    ]
+  },
+  {
+    version: '1.2.5',
+    items: [
+      { text: 'Your Higgsfield renders in the Library: sign in to your Higgsfield plan in Settings → Providers and turn on Show my Higgsfield renders in the Library. Videos, pictures and sounds you make on Higgsfield’s website, app or MCP show up with a Download button, and Download new ones automatically saves each new one to your PC. Listing and downloading cost nothing.' },
+      { text: 'The GPU meter in the title bar now reads your graphics driver, the same number Task Manager shows, so it no longer reads several GB low during a MiniMax render, and it keeps updating while ComfyUI is busy. Hover it to see how much of that ComfyUI holds.' }
+    ]
+  },
+  {
+    version: '1.2.4',
+    items: [
+      { text: 'Finals, an overnight list: Finish tonight and Run again tonight put a shot on Finals in the renders tray. Finals run one at a time at the time you set, or when you press Start now, and only when ComfyUI is free, so drafts always go first. A lost free final goes again once; paid ones ask for their own OK. Film it can put every picked take on Finals in one go. Thanks for #86.' },
+      { text: 'New in Create → More models: HappyWan, Alibaba’s newest Wan, 2 to 45 seconds at 480p to 1080p with sound. And Nano Banana 3 in Create → Image. Both run on your Higgsfield plan, a fal.ai key or Comfy credits, show their price and ask once.' },
+      { text: 'Write it for me follows each model’s own guide now: MAGI-2, HappyWan, LTX 2.5 and every fal.ai picture model get prompts the way their makers write them, and the local writer gets each one right.' },
+      { text: 'Reference cards: click a picture, clip or sound in References (or Image → Edit) to turn it over and say who it is and what they do in this shot. IV Studio fills them in when your writer can see pictures, and every writer uses them.' },
+      { text: 'LoRAs: click one in the tray to see what it is, and drag them (or Alt+Left and Alt+Right) to set the order they’re applied in.' },
+      { text: 'The local writer now starts itself on Windows, with a Booting up Your Local AI bar while it loads. ComfyUI updates work with the newest ComfyUI-Manager (thanks for #85), and a fal.ai key saves again.' }
+    ]
+  },
+  {
     version: '1.2.3',
     items: [
       { text: 'Updating ComfyUI and your node packs is one button now. IV Studio checks by itself (a couple of minutes after it opens, then twice a day, only while ComfyUI is on this PC and idle) and shows an Updates chip beside Settings when something is waiting. Settings → ComfyUI updates has Update all: it saves a snapshot, updates every pack and ComfyUI, adds IV Studio’s own packs, restarts ComfyUI once and checks again. Undo last update puts it all back. A switch there turns the checks off.' },

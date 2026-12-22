@@ -11,7 +11,8 @@ by itself nor has a volume IV Studio can write to directly:
   /iv/health   also reports the boot stage (installing, downloading models, ready) from /tmp/iv-status.json,
                and how far a model download (/iv/fetch) has got
   /iv/upload   takes a LoRA or RefMod in chunks (RunPod's proxy refuses bodies over 100 MB)
-               into /workspace/models, checked against its SHA-256 before it is kept
+               into /workspace/models, checked against its SHA-256 before it is kept; a full volume answers
+               507 with plain words (and the half-written file removed), not a bare 500 (#110)
   /iv/files    lists the model files on the volume ({path: size})
   /iv/fetch    POST {"ids": [...], "hf": "<Hugging Face token or empty>"}: downloads those models (models.json
                and cloud.json ids, ivcloud.py) onto the volume in the background, each checked against its SHA-256
@@ -105,22 +106,56 @@ def upload_target(rel):
     return MODELS / rel
 
 
+def disk_full(e):
+    return bool(ivcloud and ivcloud.disk_full(e))
+
+
+def full_response(part=None, need=None):
+    """507 with plain words for a full models volume (#110): the half-written .part is removed first, so the next
+    try starts clean. free/total are what the filesystem reports (a network volume's quota can be lower)."""
+    if part is not None:
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+    free, total = ivcloud.disk_space(MODELS) if ivcloud else (None, None)
+    gb = lambda b: round(b / 1e9, 1) if b is not None else None  # noqa: E731
+    words = ivcloud.disk_words() if ivcloud else "Your cloud storage is full."
+    return web.json_response({"error": words, "disk": "full", "freeGb": gb(free), "totalGb": gb(total), "needGb": gb(need)}, status=507)
+
+
 async def upload(req):
-    """PUT ?path=&offset= writes one chunk; POST ?path=&sha256= checks the whole file and keeps it."""
+    """PUT ?path=&offset= writes one chunk; POST ?path=&sha256= checks the whole file and keeps it. The first chunk
+    may carry &size= (the whole file): when the volume clearly has no room for it, the upload stops there with 507."""
     dest = upload_target(req.query.get("path", ""))
     if dest is None:
         return web.json_response({"error": "uploads go into loras/ or refmods/ as .safetensors"}, status=400)
     part = dest.with_name(dest.name + ".part")
     if req.method == "PUT":
         offset = int(req.query.get("offset", "0"))
-        part.parent.mkdir(parents=True, exist_ok=True)
-        if offset == 0:
-            part.write_bytes(b"")
-        elif not part.exists() or part.stat().st_size != offset:
-            return web.json_response({"error": "chunk out of order", "have": part.stat().st_size if part.exists() else 0}, status=409)
-        with open(part, "ab") as f:
-            async for chunk in req.content.iter_chunked(1 << 20):
-                f.write(chunk)
+        try:
+            size = int(req.query.get("size", "0") or 0)
+        except ValueError:
+            size = 0
+        if offset == 0 and size and ivcloud:
+            free, _total = ivcloud.disk_space(MODELS)
+            if free is not None and free < size + (16 << 20):
+                return full_response(need=size)
+        try:
+            part.parent.mkdir(parents=True, exist_ok=True)
+            if offset == 0:
+                part.write_bytes(b"")
+            elif not part.exists() or part.stat().st_size != offset:
+                return web.json_response({"error": "chunk out of order", "have": part.stat().st_size if part.exists() else 0}, status=409)
+            with open(part, "ab") as f:
+                async for chunk in req.content.iter_chunked(1 << 20):
+                    f.write(chunk)
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError as e:
+            if disk_full(e):
+                return full_response(part)
+            raise
         return web.json_response({"have": part.stat().st_size})
     if not part.exists():
         return web.json_response({"error": "nothing was uploaded to that path"}, status=404)
@@ -148,7 +183,7 @@ def run_fetch(models, token):
         done = ivcloud.fetch(models, MODELS, token=token, progress=say)
         fetching.update(state="done", done=done)
     except Exception as e:  # noqa: BLE001 - the reason goes back to IV Studio in words
-        fetching.update(state="error", error=str(e)[:600])
+        fetching.update(state="error", error=ivcloud.disk_words() if disk_full(e) else str(e)[:600])
     last_seen = time.time()
 
 
@@ -177,7 +212,9 @@ async def handle(req):
         return web.json_response({"gate": "ok", **({"platform": "runpod", **stage(), **({"fetch": fetching} if fetching else {})} if RUNPOD else {})})
     if not allowed(req):
         return web.Response(status=401, text="IV Studio token required")
-    last_seen = time.time()
+    # IV Studio refreshing its saved model lists (X-IV-Peek) isn't use: it never keeps an idle GPU up (#111)
+    if not req.headers.get("X-IV-Peek"):
+        last_seen = time.time()
     if RUNPOD and req.path == "/iv/upload":
         return await upload(req)
     if req.path.startswith("/iv/voice"):

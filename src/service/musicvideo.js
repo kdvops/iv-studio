@@ -14,7 +14,7 @@ import { findBeats } from './reel.js'
 import { applyOps } from './timeline.js'
 import { resolveFrames } from './plan.js'
 import { handleOf } from './cast.js'
-import { NAMES, PAID, sceneCanUse, sceneVideo } from './filmmodels.js'
+import { LENGTH, NAMES, PAID, sceneCanUse, sceneVideo } from './filmmodels.js'
 import { noMusic } from './prompter.js'
 // Text cut to at most max characters at the end of a sentence (an outfit ended mid-word at a hard cut).
 const sentences = (t, max) => (t.length <= max ? t : (t.slice(0, max).match(/^[\s\S]*[.!?](?=\s|$)/)?.[0] || t.slice(0, max)).trim())
@@ -335,7 +335,9 @@ export class MusicVideos {
 
   // song: a sound file on this PC (a Music song's file, or the person's own); name: the song's name.
   async create({ name, song, songName = null, idea = '', aspect = '16:9', cast = [] } = {}) {
-    if (!song || !fs.existsSync(song)) throw new Error('Pick a song.')
+    if (!song) throw new Error('Pick a song.')
+    // the path it was given, so a song that isn't where the window thinks says where it looked (GitHub #112)
+    if (!fs.existsSync(song)) throw new Error(`IV Studio can’t find the song at ${song}. Pick it again.`)
     const m = { id: randomUUID().slice(0, 8), name: name?.trim() || songName || path.basename(song).replace(/\.[^.]+$/, '') || 'Music video', idea, aspect: MV_ASPECTS.includes(aspect) ? aspect : '16:9', cast: cleanCast(cast), song: { file: song, name: songName || path.basename(song) }, refs: [], scenes: [], sceneJobs: {}, jobs: [], edits: [], projectId: null, createdAt: now() }
     this.write(m)
     return this.map(m.id)
@@ -535,14 +537,14 @@ export class MusicVideos {
   }
 
   // ---------- paid scenes through the queue (builders plan B3) ----------
-  // What a paid scene sends: Create's request for MAGI-2 or Seedance 2.5 on its payer, with its prompt written for
+  // What a paid scene sends: Create's request for MAGI-2, Seedance 2.5 or HappyWan on its payer, with its prompt written for
   // that model, its first picture as the first frame (else words), its lead character, and one take (final as it is).
   // The song isn't sent: the edit lays it over the take (whether a paid model can lip-sync to it is untested).
   paidRequest(m, scene, i) {
     const v = sceneVideo(scene)
     const ok = sceneCanUse(scene, v.engine, v.payer)
     if (!ok.ok) throw new Error(ok.why)
-    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (Comfy credits or your Higgsfield plan).`)
+    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (${v.engine === 'happywan' ? 'your Higgsfield plan, fal.ai or Comfy credits' : 'Comfy credits or your Higgsfield plan'}).`)
     if (!scene.prompt.trim()) throw new Error(`Scene ${i + 1} has no prompt yet. Write one, or press Write.`)
     if ((scene.promptFor || 'h3') !== v.engine) throw new Error(`Its prompt was written for ${NAMES[scene.promptFor || 'h3']}: write it again for ${NAMES[v.engine]} first.`)
     const who = sceneWho(m, scene)
@@ -555,11 +557,12 @@ export class MusicVideos {
       prompt: scene.prompt,
       media: picture ? [{ kind: 'picture', file: picture.file }] : [],
       character: who.lead?.character || 'none',
-      seconds: Math.min(30, Math.max(4, Math.ceil(round3(scene.end - scene.start)))),
+      seconds: Math.min((LENGTH[v.engine] || [4, 30])[1], Math.max((LENGTH[v.engine] || [4, 30])[0], Math.ceil(round3(scene.end - scene.start)))),
       aspect: m.aspect,
       previews: 1,
-      // Seedance at 720p: a final as it is (its 480p Draft needs a paid finish, and the plan makes 720p or 1080p)
-      ...(v.engine === 'seedance' ? { tier: '720p' } : {})
+      // Seedance at 720p: a final as it is (its 480p Draft needs a paid finish, and the plan makes 720p or 1080p);
+      // HappyWan at 720p too
+      ...(v.engine === 'seedance' || v.engine === 'happywan' ? { tier: '720p' } : {})
     }
   }
   // Paid scenes, each priced and put in the queue, waiting for the window's OK. Nothing is sent or spent here.

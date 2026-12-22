@@ -2,9 +2,11 @@
 // what each model uses to show them, and the shots they're in. Opened from a card on Characters.
 import { useEffect, useState } from 'react'
 import { ask } from './Confirm'
+import Help from './Help'
 import { fileUrl } from './edit/model'
 import { LoraPicker, loraTitle } from './Loras'
-import { faceOf, readiness, ROLE_SHORT, ROLE_TEXT, ROLES, seedancePictures, wordsFor } from '../../../service/bible'
+import { faceOf, PICTURE_MODELS, pictureReadiness, readiness, ROLE_SHORT, ROLE_TEXT, ROLES, seedancePictures, wordsFor } from '../../../service/bible'
+import MicButton from './MicButton'
 
 const TABS = [
   ['look', 'Look'],
@@ -43,6 +45,7 @@ export default function CharacterProfile({ c, face, hasLora, isRef, voices, offe
   }, [])
   const ready = readiness(c, { exists: hasLora })
   const words = wordsFor({ ...c, ...draft })
+  const withLoras = PICTURE_MODELS.filter((m) => c.models?.[m.id]?.loras?.length)
 
   return (
     <div className="bible">
@@ -50,6 +53,7 @@ export default function CharacterProfile({ c, face, hasLora, isRef, voices, offe
         <button className="link-btn mono" onClick={onBack}>
           ← All characters
         </button>
+        <Help page="character-profile" compact />
       </div>
       <header className="bible-head">
         <div className="bible-face">{face ? <img src={fileUrl(face)} alt="" /> : <span className="portrait-initial">{c.name.slice(0, 1)}</span>}</div>
@@ -62,6 +66,11 @@ export default function CharacterProfile({ c, face, hasLora, isRef, voices, offe
                 {k === 'h3' ? 'H3' : 'Seedance'} · {r.label}
               </span>
             ))}
+            {withLoras.length > 0 && (
+              <button className="bible-chip mono ok" title={withLoras.map((m) => m.label).join(', ')} onClick={() => setTab('models')}>
+                Pictures · LoRA for {withLoras.length === 1 ? withLoras[0].label : `${withLoras.length} models`}
+              </button>
+            )}
           </div>
         </div>
         <div className="bible-head-actions">
@@ -87,11 +96,13 @@ export default function CharacterProfile({ c, face, hasLora, isRef, voices, offe
           <label className="bible-field">
             <span className="mono label">Their look, in words</span>
             <textarea rows={4} value={val('look')} placeholder="Face, hair, skin, build, marks. e.g. shoulder-length black hair, a small scar over the left eyebrow, slim build." onChange={type('look')} onBlur={commit('look')} />
+            <MicButton />
             <span className="small dim">Seedance reads this with their pictures, and H3 when they have no LoRA. Write what a stranger would see.</span>
           </label>
           <label className="bible-field">
             <span className="mono label">How they move and talk</span>
             <textarea rows={2} value={val('manner')} placeholder="e.g. quick, restless hands; speaks softly and smiles before she answers." onChange={type('manner')} onBlur={commit('manner')} />
+            <MicButton />
           </label>
           <div className="bible-row">
             <label className="bible-field">
@@ -119,7 +130,7 @@ export default function CharacterProfile({ c, face, hasLora, isRef, voices, offe
 
       {tab === 'pictures' && <Pictures c={c} save={save} refresh={refresh} notify={notify} Turnaround={Turnaround} face={face} />}
 
-      {tab === 'models' && <Models c={c} ready={ready} hasLora={hasLora} isRef={isRef} save={save} offer={offer} progress={progress} downloadLabel={downloadLabel} install={install} chooseLora={chooseLora} chooseRefMod={chooseRefMod} notify={notify} go={go} />}
+      {tab === 'models' && <Models c={c} face={face} ready={ready} hasLora={hasLora} isRef={isRef} save={save} offer={offer} progress={progress} downloadLabel={downloadLabel} install={install} chooseLora={chooseLora} chooseRefMod={chooseRefMod} notify={notify} go={go} />}
 
       {tab === 'shots' && <Shots c={c} openShot={openShot} />}
 
@@ -216,7 +227,8 @@ function Pictures({ c, save, refresh, notify, Turnaround, face }) {
   )
 }
 
-function Models({ c, ready, hasLora, isRef, save, offer, progress, downloadLabel, install, chooseLora, chooseRefMod, notify, go }) {
+function Models({ c, face, ready, hasLora, isRef, save, offer, progress, downloadLabel, install, chooseLora, chooseRefMod, notify, go }) {
+  // adding: false, or the model a LoRA is being added for ('h3' for More LoRAs with it, else a picture model id)
   const [adding, setAdding] = useState(false)
   const extra = c.models?.h3?.loras || []
   const setExtra = (loras) => save({ models: { ...c.models, h3: { ...(c.models?.h3 || {}), loras } } })
@@ -225,6 +237,9 @@ function Models({ c, ready, hasLora, isRef, save, offer, progress, downloadLabel
   const hasMain = !!c.lora || !!c.refmod
   return (
     <section className="bible-panel bible-models">
+      <h3 className="pk-sec-head">
+        In video <span className="small dim">How {c.name.split(/\s+/)[0]} shows up in each video model.</span>
+      </h3>
       <article className="bible-model">
         <header>
           <h3>MiniMax H3</h3>
@@ -307,7 +322,7 @@ function Models({ c, ready, hasLora, isRef, save, offer, progress, downloadLabel
                 </button>
               </div>
             ))}
-            <button className="btn btn-small" onClick={() => setAdding(true)}>
+            <button className="btn btn-small" onClick={() => setAdding('h3')}>
               Add a LoRA
             </button>
           </div>
@@ -335,9 +350,11 @@ function Models({ c, ready, hasLora, isRef, save, offer, progress, downloadLabel
         {words && <p className="small bible-words">{words}</p>}
       </article>
 
-      <p className="small dim bible-later">Picture models and LTX don't use characters yet; they read the prompt only.</p>
+      <PictureModels c={c} face={face} hasLora={hasLora} save={save} add={setAdding} />
 
-      {adding && (
+      <p className="small dim bible-later">LTX and Wan don't use characters yet; they read the prompt only.</p>
+
+      {adding === 'h3' && (
         <LoraPicker
           notify={notify}
           go={go}
@@ -348,6 +365,140 @@ function Models({ c, ready, hasLora, isRef, save, offer, progress, downloadLabel
             setAdding(false)
           }}
         />
+      )}
+      {adding && adding !== 'h3' && (
+        <LoraPicker
+          family={adding}
+          notify={notify}
+          go={go}
+          onClose={() => setAdding(false)}
+          onPick={({ name, words }) => {
+            const have = c.models?.[adding]?.loras || []
+            const label = PICTURE_MODELS.find((m) => m.id === adding)?.label
+            if (have.some((l) => l.name === name)) notify(`${loraTitle(name)} is already on ${c.name} for ${label}.`, 'info')
+            else {
+              // the first trigger word Civitai or the LoRAs page knows for it; the person can change it on the card
+              const trigger = (Array.isArray(words) ? words : String(words || '').split(','))
+                .map((w) => String(w).trim())
+                .filter(Boolean)[0] || ''
+              save({ models: { ...c.models, [adding]: { ...(c.models?.[adding] || {}), loras: [...have, { name, strength: 0.8, trigger }] } } })
+            }
+            setAdding(false)
+          }}
+        />
+      )}
+    </section>
+  )
+}
+
+// The open picture models, one card each: the character's LoRAs for that model, each with its strength and trigger
+// word. Create → Image and film pictures load them whenever that model draws the character (bible.js showFor).
+// How each open picture model draws the character, in three lanes: their own LoRA, their face picture (models that
+// take references) and their description in words. One explanation per lane instead of one per model.
+const LANES = [
+  { id: 'lora', title: 'Their LoRA', tone: 'lora' },
+  { id: 'pictures', title: 'From their face picture', tone: 'pic' },
+  { id: 'words', title: 'From their description', tone: 'words' }
+]
+
+function PictureModels({ c, face, hasLora, save, add }) {
+  const first = c.name.split(/\s+/)[0]
+  const ready = pictureReadiness(c, { exists: hasLora })
+  const setLoras = (id, loras) => save({ models: { ...c.models, [id]: { ...(c.models?.[id] || {}), loras } } })
+  // a model with a LoRA on the list sits in the LoRA lane even when ComfyUI lacks the file (it says so there)
+  const laneOf = (m) => ((c.models?.[m.id]?.loras || []).length ? 'lora' : ready[m.id].ready === 'pictures' ? 'pictures' : 'words')
+  const byLane = Object.fromEntries(LANES.map((l) => [l.id, PICTURE_MODELS.filter((m) => laneOf(m) === l.id)]))
+  const blurb = {
+    lora: `Loaded whenever this model draws ${first}. {char} in a picture prompt becomes the trigger word and ${first}.`,
+    pictures: face ? `These models are shown ${first}'s face picture as a reference. A close headshot works best: a whole scene tends to be copied into the new picture. A LoRA holds the likeness better.` : `These models can work from a face picture. Give ${first} one on Pictures, or add a LoRA.`,
+    words: `These can't work from a picture, so they read ${first}'s description. Add a LoRA to draw the real ${first}.`
+  }
+  return (
+    <section className="pm" aria-label={`How each picture model draws ${first}`}>
+      <header className="pm-head">
+        <div className="pm-face">{face ? <img src={fileUrl(face)} alt="" /> : <span>{first.slice(0, 1)}</span>}</div>
+        <div className="pm-title">
+          <h3>Picture models</h3>
+          <p className="small dim">How each open picture model draws {first} in Create → Image and film sketches.</p>
+        </div>
+        <div className="pm-meter" aria-label={`${byLane.lora.length} with a LoRA, ${byLane.pictures.length} from the face picture, ${byLane.words.length} from words`}>
+          <div className="pm-ticks">
+            {LANES.flatMap((l) => byLane[l.id]).map((m) => (
+              <span key={m.id} className={`pm-tick tone-${LANES.find((l) => l.id === laneOf(m)).tone}`} title={`${m.label}: ${ready[m.id].label}`} />
+            ))}
+          </div>
+          <span className="mono small">
+            <b>{byLane.lora.length}</b> of {PICTURE_MODELS.length} with a LoRA
+          </span>
+        </div>
+      </header>
+      {LANES.map((lane) =>
+        byLane[lane.id].length === 0 ? null : (
+          <div key={lane.id} className={`pm-lane tone-${lane.tone}`}>
+            <div className="pm-lane-head">
+              <span className="pm-dot" />
+              <h4>{lane.title}</h4>
+              <span className="mono small dim">{byLane[lane.id].length}</span>
+            </div>
+            <p className="small dim pm-blurb">{blurb[lane.id]}</p>
+            {lane.id === 'lora' ? (
+              <div className="pm-rows">
+                {byLane.lora.map((m) => {
+                  const loras = c.models[m.id].loras
+                  const r = ready[m.id]
+                  return (
+                    <div key={m.id} className="pm-row">
+                      <div className="pm-row-model">
+                        <span className="pm-row-name">{m.label}</span>
+                        {r.ready !== 'lora' && <span className="pink small">{r.note}</span>}
+                      </div>
+                      <div className="pm-row-loras">
+                        {loras.map((l, i) => (
+                          <div key={l.name} className="pm-lora">
+                            <span className="pm-lora-name" title={l.name}>
+                              {loraTitle(l.name)}
+                              {!hasLora(l.name) && <span className="pink small"> · not in ComfyUI</span>}
+                            </span>
+                            <label className="pm-lora-strength">
+                              <input type="range" min={0} max={1.5} step={0.05} value={l.strength} aria-label={`${loraTitle(l.name)} strength`} onChange={(e) => setLoras(m.id, loras.map((x, j) => (j === i ? { ...x, strength: Number(e.target.value) } : x)))} />
+                              <span className="mono small">{Number(l.strength).toFixed(2)}</span>
+                            </label>
+                            <label className="pm-lora-trigger">
+                              <span className="mono label">Trigger</span>
+                              <input
+                                key={`${l.name}:${l.trigger}`}
+                                className="mono"
+                                defaultValue={l.trigger}
+                                placeholder="none"
+                                aria-label={`${loraTitle(l.name)} trigger word`}
+                                onBlur={(e) => e.target.value.trim() !== (l.trigger || '') && setLoras(m.id, loras.map((x, j) => (j === i ? { ...x, trigger: e.target.value.trim() } : x)))}
+                              />
+                            </label>
+                            <button className="pm-x" title={`Take it off ${first}`} aria-label={`Take ${loraTitle(l.name)} off ${first}`} onClick={() => setLoras(m.id, loras.filter((_, j) => j !== i))}>
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                        <button className="link-btn pm-more" onClick={() => add(m.id)}>
+                          + Add another {m.label} LoRA
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="pm-pills">
+                {byLane[lane.id].map((m) => (
+                  <button key={m.id} className="pm-pill" onClick={() => add(m.id)} title={ready[m.id].note || ''} aria-label={`Add a ${m.label} LoRA for ${first}`}>
+                    <span className="pm-pill-name">{m.label}</span>
+                    <span className="pm-pill-add mono">+ LoRA</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )
       )}
     </section>
   )

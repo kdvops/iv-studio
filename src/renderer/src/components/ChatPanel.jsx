@@ -4,6 +4,10 @@ import ActivityLog from './ActivityLog'
 import { selectionFor } from '../selection'
 import { chatLines } from '../chatText'
 import { mediaUrl } from '../fileurl'
+import { useVoiceRecorder } from '../voiceRecorder'
+import Help from './Help'
+import { spendText } from '../spend'
+import ChatModelPicker from './ChatModelPicker'
 
 const fileUrl = (p) => mediaUrl(`ivfile://local/?p=${encodeURIComponent(p)}`)
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0))
@@ -17,15 +21,38 @@ const NAMES = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Lo
 const PLAN = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Ollama' }
 const RENDER = { queued: 'waiting', running: 'rendering', success: 'done', error: 'failed', cancelled: 'cancelled', unknown: '' }
 const KIND = { previews: 'Previews', finish: 'Finish', enhance: 'Enhance' }
-const IDEAS = ['What can you do in IV Studio?', 'Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?']
+const IDEAS = ['Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'Make 10 takes of my last idea overnight', 'What can you do in IV Studio?']
 // what to suggest on a page that's about one thing
 const PAGE_IDEAS = {
-  edit: ['Tighten the middle', 'Add a calm song under it', 'Put captions on'],
-  projects: ['Let’s make a short film together, one step at a time', 'Which of my films aren’t finished?', 'What can you do in IV Studio?'],
-  project: ['Take this film to a rough cut, one step at a time', 'Write the script for this film', 'What’s left to do on this film?'],
-  home: ['Make 10 variations of my last idea overnight, three takes each', 'What can you do in IV Studio?', 'Which of my shots aren’t finished yet?']
+  edit: ['Tighten the middle', 'Add a calm song under it', 'Put captions on', 'Export it as an MP4'],
+  projects: ['Let’s make a short film together, one step at a time', 'Which of my films aren’t finished?', 'Start a music video from a song', 'What can you do in IV Studio?'],
+  project: ['Take this film to a rough cut, one step at a time', 'Write the script for this film', 'Sketch the shots for this film', 'What’s left to do on this film?'],
+  home: ['Make 10 variations of my last idea overnight, three takes each', 'Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'What can you do in IV Studio?']
 }
 export const ideasFor = (page) => PAGE_IDEAS[page] || IDEAS
+// a small picture on each starter, by what it asks for
+const IDEA_ICONS = [
+  [/overnight|variations|takes of/i, 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'],
+  [/finished|left to do|which of/i, 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'],
+  [/song|music/i, 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],
+  [/caption|script|write/i, 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4'],
+  [/shot|film|cut|sketch|export|tighten/i, 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4'],
+  [/./, 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6']
+]
+const ideaIcon = (t) => IDEA_ICONS.find(([re]) => re.test(t))[1]
+// The parameters on an Allow card, in words: "previews" → "Previews", "confirm_cost" → "Confirm cost"
+const argName = (k) => k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+// Steps in a row fold into one line (StepsLine)
+function foldSteps(entries) {
+  const out = []
+  entries.forEach((e, i) => {
+    const last = out[out.length - 1]
+    if (e.kind === 'step' && last?.kind === 'steps') last.items.push(e)
+    else out.push(e.kind === 'step' ? { kind: 'steps', items: [e], key: i } : { ...e, key: i })
+  })
+  return out
+}
+const AGENT_SIDE = new Set(['agent', 'steps', 'ask', 'undo', 'spent', 'problem', 'compact', 'report'])
 
 // Anywhere in the app can hand the chat a question (App.jsx listens for iv:ask and opens the panel): about is what
 // it's about (a run, a failed render, a picture), shown above the message box and sent with the message; send: send
@@ -167,17 +194,17 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first }) 
         </div>
       </div>
     )
+  // the agent's words: plain text under its name (TurnHead), not in a box
   if (e.kind === 'agent')
     return (
-      <div className={`chat-row agent ${first ? 'first' : ''}`}>
-        <div className="chat-bubble agent">
-          {first && <span className="chat-name mono">{agentName}</span>}
+      <div className="chat-row agent">
+        <div className="chat-bubble agent" title={e.at ? timeOf(e.at) : undefined}>
           <ChatText text={e.text} />
           <CopyReply text={e.text} />
-          {e.at && <span className="chat-time mono">{timeOf(e.at)}</span>}
         </div>
       </div>
     )
+  if (e.kind === 'steps') return <StepsLine items={e.items} />
   // the agent summarised the conversation to make room in its context window (agentrun.js parseLine 'compact')
   if (e.kind === 'compact')
     return (
@@ -224,7 +251,7 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first }) 
   if (e.kind === 'spent')
     return (
       <div className="chat-spent mono small">
-        Spent {Number(e.credits).toLocaleString('en-US')} credits (${Number(e.usd).toFixed(2)}){e.auto ? ', under your limit' : ', Allowed'}
+        Spent {spendText(e)}{e.auto ? ', under your limit' : ', Allowed'}
         {e.today && <span className="dim"> · {e.today}</span>}
       </div>
     )
@@ -239,27 +266,36 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first }) 
   if (e.kind === 'ask') {
     const args = Object.entries(e.args || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
     return (
-      <div className={`chat-ask ${e.answer ? 'answered' : ''}`} role={e.answer ? undefined : 'group'} aria-label={`Allow ${e.label}?`}>
-        <div className="chat-ask-title">Allow “{e.label}”?</div>
-        <p className="small">{e.why}</p>
+      <div className={`chat-ask ${e.answer ? 'answered' : ''}`} role={e.answer ? undefined : 'group'} aria-label={`Allow ${agentName}: ${e.label}?`}>
+        <div className="chat-ask-top">
+          <div className="chat-ask-title">Allow {agentName} to go ahead?</div>
+          <div className="chat-ask-what">{e.label}</div>
+          <p className="chat-ask-why small">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7.5v5.5M12 16.5h.01" />
+            </svg>
+            <span>{e.why}</span>
+          </p>
+        </div>
         {args.length > 0 && (
-          <dl className="chat-ask-args mono small">
+          <dl className="chat-ask-args small">
             {args.slice(0, 6).map(([k, v]) => (
               <div key={k}>
-                <dt>{k}</dt>
+                <dt>{argName(k)}</dt>
                 <dd>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
               </div>
             ))}
           </dl>
         )}
         {e.answer ? (
-          <p className="mono small chat-ask-answer">{e.answer === 'allow' ? 'Allowed' : e.answer === 'deny' ? 'Not allowed' : 'Not answered'}</p>
+          <p className="small chat-ask-answer">{e.answer === 'allow' ? '✓ Allowed' : e.answer === 'deny' ? 'Not allowed' : 'Not answered'}</p>
         ) : (
           <div className="chat-ask-btns">
-            <button className="btn btn-small btn-primary" onClick={() => onAnswer(e.id, true)}>
+            <button className="btn btn-primary chat-ask-yes" onClick={() => onAnswer(e.id, true)}>
               Allow
             </button>
-            <button className="btn btn-small" onClick={() => onAnswer(e.id, false)}>
+            <button className="btn chat-ask-no" onClick={() => onAnswer(e.id, false)}>
               Don’t allow
             </button>
           </div>
@@ -269,6 +305,53 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first }) 
   }
   return null
 }
+
+// The steps the agent took in a row, as one line that opens: "Checked your setup, wrote the prompt". A step that
+// went wrong shows the line open, with why.
+function StepsLine({ items }) {
+  const bad = items.some((s) => s.error)
+  const [open, setOpen] = useState(bad)
+  const words = items.map((s, i) => (i ? s.label.charAt(0).toLowerCase() + s.label.slice(1) : s.label))
+  const said = items.length > 3 ? `${words.slice(0, 2).join(', ')} and ${items.length - 2} more` : words.join(', ')
+  return (
+    <div className={`chat-steps ${bad ? 'err' : ''} ${open ? 'open' : ''}`}>
+      <button className="chat-steps-line small" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? 'Hide the steps' : 'Show each step'}>
+        {/* the pill is drawn inside a 44 px tall button */}
+        <span className="chat-steps-pill">
+          <span className="chat-steps-tick" aria-hidden="true">
+            {bad ? '!' : '✓'}
+          </span>
+          <span className="chat-steps-said">{said}</span>
+          <span className="chat-steps-chev" aria-hidden="true">
+            ›
+          </span>
+        </span>
+      </button>
+      {open && (
+        <ul className="chat-steps-list small">
+          {items.map((s, i) => (
+            <li key={i} className={`chat-step ${s.error ? 'err' : ''}`}>
+              <span aria-hidden="true">{s.error ? '!' : '✓'}</span> {s.label}
+              {s.count > 1 && <span className="dim"> ×{s.count}</span>}
+              {s.error && <span className="chat-step-why">{s.error}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+// Who's talking, once at the start of each of the agent's turns: its first letter, its name and the time
+const TurnHead = ({ name, at }) => (
+  <div className="chat-turn-head">
+    <span className="chat-av" aria-hidden="true">
+      {(name || '?').trim().charAt(0).toUpperCase()}
+    </span>
+    <span className="chat-turn-name">{name}</span>
+    {at && <span className="chat-turn-time">{timeOf(at)}</span>}
+  </div>
+)
 
 // How full the agent's context window is (agentchat.js applyUsage), and the chat's usage when clicked. Claude Code's
 // figure is exact; Codex's is estimated from its per-turn totals. A plan's own 5-hour and weekly limits aren't given to
@@ -351,6 +434,15 @@ function ContextMeter({ usage, engine }) {
 
 // Read aloud: on or off and which voice, kept on this PC (the chat's own choice, not the app's settings)
 const SPEAK_KEY = 'iv.chatSpeak'
+// the small print under the message box, once closed with its ×, stays closed on this PC
+const FOOT_KEY = 'iv.chatFootHidden'
+const footHidden = () => {
+  try {
+    return localStorage.getItem(FOOT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 const readSpeak = () => {
   try {
     return { on: false, voiceId: null, ...JSON.parse(localStorage.getItem(SPEAK_KEY) || '{}') }
@@ -361,77 +453,8 @@ const readSpeak = () => {
 
 // The mic: press to talk, press send when done (or Esc to drop it). IV Studio's own Whisper writes it down
 // (chat:hear); talking while the agent works stops its turn and sends the new words.
-function useTalk({ onWords, notify, onStart }) {
-  const [state, setState] = useState('idle') // idle | listening | hearing
-  const [secs, setSecs] = useState(0)
-  const rec = useRef(null)
-  const dropped = useRef(false)
-  const release = () => {
-    const r = rec.current
-    rec.current = null
-    if (r) {
-      clearInterval(r.tick)
-      r.stream.getTracks().forEach((t) => t.stop())
-    }
-    return r
-  }
-  useEffect(() => () => release(), [])
-  const finish = () => {
-    const r = rec.current
-    if (r?.recorder.state === 'recording') r.recorder.stop()
-  }
-  const cancel = () => {
-    if (!rec.current) return
-    dropped.current = true
-    finish()
-  }
-  const start = async () => {
-    if (state !== 'idle') return
-    onStart?.()
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-      const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
-      const recorder = new MediaRecorder(stream, { mimeType: type })
-      const chunks = []
-      recorder.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data)
-      const t0 = Date.now()
-      const tick = setInterval(() => {
-        const s = Math.floor((Date.now() - t0) / 1000)
-        setSecs(s)
-        if (s >= 120) finish()
-      }, 250)
-      rec.current = { stream, recorder, tick }
-      recorder.onstop = async () => {
-        release()
-        if (dropped.current) {
-          dropped.current = false
-          setState('idle')
-          return
-        }
-        setState('hearing')
-        try {
-          const buf = new Uint8Array(await new Blob(chunks, { type }).arrayBuffer())
-          const { text } = await window.ivstudio.chat.hear(buf)
-          if (text) await onWords(text)
-          else notify?.('Nothing was heard. Check your microphone, then try again.')
-        } catch (err) {
-          notify?.(err.message)
-        } finally {
-          setState('idle')
-        }
-      }
-      recorder.start(250)
-      setSecs(0)
-      setState('listening')
-    } catch (err) {
-      release()
-      const m = String(err?.message || err)
-      notify?.(/denied|NotAllowed|Permission/i.test(m) ? 'IV Studio isn’t allowed to use the microphone. Allow it in Windows Settings → Privacy → Microphone, then try again.' : /NotFound|device/i.test(m) ? 'No microphone was found.' : m)
-      setState('idle')
-    }
-  }
-  return { state, secs, start, finish, cancel }
-}
+// The recording itself is shared with voice typing (voiceRecorder.js).
+const useTalk = (opts) => useVoiceRecorder({ ...opts, hear: (buf) => window.ivstudio.chat.hear(buf) })
 
 export default function ChatPanel({ status, reload, onClose, context, go, notify, ask, clearAsk, openShot, openRef, popped = false }) {
   const setup = useAgentSetup()
@@ -444,6 +467,13 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   const [speak, setSpeakState] = useState(readSpeak)
   const [voices, setVoices] = useState(null)
   const [pinned, setPinned] = useState(false)
+  const [noFoot, setNoFoot] = useState(footHidden)
+  const hideFoot = () => {
+    setNoFoot(true)
+    try {
+      localStorage.setItem(FOOT_KEY, '1')
+    } catch {}
+  }
   const setSpeak = (patch) =>
     setSpeakState((s) => {
       const next = { ...s, ...patch }
@@ -464,7 +494,6 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   const audioRef = useRef(null)
   const chat = status?.chat
   const installed = status?.installed || {}
-  const ready = ['claude', 'codex', 'hermes', 'local'].filter((e) => installed[e])
   const pick = chat?.engine || (engine && installed[engine] ? engine : status?.preferred)
   // what the agent is called: the name the person gave it (Settings → Your agent), else its app's name
   const call = (e) => status?.agentName || NAMES[e]
@@ -643,6 +672,14 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
     >
       <header className="chat-head">
         <h2>Chat</h2>
+        <span className="spacer" />
+        {pick && (
+          <button className="chat-icon chat-new-icon" disabled={busy || !chat?.entries?.length} onClick={async () => (await fresh(), setTab('chat'))} title="Start a new chat" aria-label="Start a new chat">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z" />
+            </svg>
+          </button>
+        )}
         <div className="chat-tabs" role="tablist" aria-label="Chat, history or activity">
           <button role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
             Chat
@@ -654,7 +691,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
             Activity
           </button>
         </div>
-        <span className="spacer" />
+        <Help page="chat" compact />
         {pick && tab === 'chat' && (
           <button
             className={`chat-icon chat-speak ${speak.on ? 'on' : ''}`}
@@ -720,24 +757,9 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
         />
       ) : (
         <>
+          {/* reading aloud: what's happening and the voice, only while it's on (the agent and model are in the message box) */}
+          {(reading || (speak.on && voices?.length > 0)) && (
           <div className="chat-subhead">
-            {ready.length > 1 && !chat?.entries?.length ? (
-              <div className="segmented chat-engine" role="radiogroup" aria-label="Agent">
-                {ready.map((e) => (
-                  <button key={e} role="radio" aria-checked={pick === e} className={pick === e ? 'on' : ''} onClick={() => (chat ? fresh(e) : setEngine(e))}>
-                    {NAMES[e]}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              pick && (
-                <span className="chat-who mono small">
-                  <span className="chat-who-dot" aria-hidden="true" /> {call(pick)}
-                  {status?.agentName && <span className="dim"> · {NAMES[pick]}</span>}
-                </span>
-              )
-            )}
-            <ContextMeter usage={chat?.usage} engine={chat?.engine || pick} />
             {reading && (
               <button className="chat-reading mono small" onClick={stopSpeaking} title="Stop reading aloud">
                 <span className="agent-dot live" aria-hidden="true" /> {reading === 'making' ? 'Getting the voice ready…' : 'Reading aloud'} ×
@@ -752,13 +774,8 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                 ))}
               </select>
             )}
-            <span className="spacer" />
-            {chat?.entries?.length > 0 && (
-              <button className="btn btn-small chat-new" disabled={busy} onClick={() => fresh()} title="Start a new conversation">
-                New
-              </button>
-            )}
           </div>
+          )}
           {chat?.spending?.label && (
             <div className="chat-today mono small" title="The chat's spending limit (Settings → Agents)">
               {chat.spending.label}
@@ -775,20 +792,44 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
               <div className="chat-body" ref={bodyRef} aria-live="polite">
                 {!chat?.entries?.length ? (
                   <div className="chat-empty">
-                    <p className="small">Ask {call(pick)} about IV Studio or your projects, or tell it what to make. Type, or press the mic and talk. It can use everything IV Studio does, and it knows what you’re looking at.</p>
+                    <span className="chat-av big" aria-hidden="true">
+                      {call(pick).trim().charAt(0).toUpperCase()}
+                    </span>
+                    <h3 className="chat-hello">{status?.userName ? `Hi ${status.userName}. What are we making?` : 'What are we making?'}</h3>
+                    <p className="small">
+                      Ask {call(pick)} about IV Studio or your projects, or tell it what to make. Type, or press the mic and talk. It can do anything IV Studio does, and it knows what you’re looking at.
+                      {pick === 'local' ? ' Local AI has IV Studio’s everyday tools; Claude, ChatGPT or Hermes can do more.' : ''}
+                    </p>
                     <div className="chat-ideas">
                       {ideasFor(context?.page).map((i) => (
                         <button key={i} className="chat-idea small" onClick={() => (setText(i), inputRef.current?.focus())}>
-                          {i}
+                          <span className="chat-idea-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24">
+                              <path d={ideaIcon(i)} />
+                            </svg>
+                          </span>
+                          <span>{i}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 ) : (
-                  chat.entries.map((e, i) => <Entry key={i} e={e} onAnswer={answer} onUndo={undo} onOpenShot={openShot} agentName={call(chat.engine) || 'Agent'} userName={status?.userName} first={e.kind !== chat.entries[i - 1]?.kind} />)
+                  foldSteps(chat.entries).map((e, i, all) => {
+                    const name = call(chat.engine) || 'Agent'
+                    // the agent's name and the time once, where its turn starts
+                    const starts = AGENT_SIDE.has(e.kind) && !AGENT_SIDE.has(all[i - 1]?.kind)
+                    const at = starts ? all.slice(i).find((x) => x.kind === 'agent')?.at : null
+                    return (
+                      <div key={e.key} className={`chat-item ${AGENT_SIDE.has(e.kind) ? 'side-agent' : ''}`}>
+                        {starts && <TurnHead name={name} at={at} />}
+                        <Entry e={e} onAnswer={answer} onUndo={undo} onOpenShot={openShot} agentName={name} userName={status?.userName} first={e.kind !== all[i - 1]?.kind} />
+                      </div>
+                    )
+                  })
                 )}
                 {busy && (
-                  <div className="chat-row agent">
+                  <div className="chat-row agent chat-working">
+                    {!AGENT_SIDE.has(chat.entries[chat.entries.length - 1]?.kind) && <TurnHead name={call(chat.engine) || 'Agent'} />}
                     <div className="chat-bubble agent chat-typing" aria-label={`${chat.name} is working`}>
                       <span />
                       <span />
@@ -850,11 +891,6 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     </div>
                   ) : (
                     <>
-                      <button className="chat-icon chat-attach" disabled={busy || files.length >= 10} onClick={act(async () => addFiles(await window.ivstudio.files.pick('chat')))} title="Add pictures, videos, sound or a script (or drop them on the chat)" aria-label="Add files">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
-                        </svg>
-                      </button>
                       <textarea
                         ref={inputRef}
                         rows={1}
@@ -869,32 +905,65 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                           }
                         }}
                       />
+                      <div className="chat-composer-row">
+                      <button className="chat-icon chat-attach" disabled={busy || files.length >= 10} onClick={act(async () => addFiles(await window.ivstudio.files.pick('chat')))} title="Add pictures, videos, sound or a script (or drop them on the chat)" aria-label="Add files">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
+                        </svg>
+                      </button>
+                      {/* the agent and model this chat runs on, and their options (ChatModelPicker.jsx) */}
+                      <ChatModelPicker
+                        engine={pick}
+                        hasChat={!!chat?.entries?.length}
+                        busy={busy}
+                        notify={notify}
+                        onEngine={(e) => (chat ? fresh(e) : setEngine(e))}
+                        openSettings={() => go?.('settings')}
+                        inline={popped}
+                      />
+                      <ContextMeter usage={chat?.usage} engine={chat?.engine || pick} />
+                      <span className="spacer" />
                       <button className="chat-icon chat-mic" onClick={talk.start} title={busy ? 'Talk: what you say stops the current answer and goes in next' : 'Press and talk'} aria-label="Talk">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3" />
                         </svg>
                       </button>
+                      {busy ? (
+                        <button className="chat-send-round stop" onClick={stop} title="Stop the answer (and the renders it started)" aria-label="Stop">
+                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                          </svg>
+                        </button>
+                      ) : (
+                        <button className="chat-send-round" disabled={!text.trim() && !files.length} onClick={() => send()} title="Send (Enter)" aria-label="Send">
+                          {sendIcon}
+                        </button>
+                      )}
+                      </div>
                     </>
                   )}
-                  {talk.state === 'listening' ? (
+                  {talk.state === 'listening' && (
                     <button className="chat-send-round" onClick={talk.finish} title="Send what you said" aria-label="Send what you said">
-                      {sendIcon}
-                    </button>
-                  ) : talk.state === 'hearing' ? null : busy ? (
-                    <button className="chat-send-round stop" onClick={stop} title="Stop the answer (and the renders it started)" aria-label="Stop">
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <rect x="7" y="7" width="10" height="10" rx="1.5" />
-                      </svg>
-                    </button>
-                  ) : (
-                    <button className="chat-send-round" disabled={!text.trim() && !files.length} onClick={() => send()} title="Send (Enter)" aria-label="Send">
                       {sendIcon}
                     </button>
                   )}
                 </div>
-                <p className="chat-foot small dim">
+                {/* the small print, with an × that closes it for good on this PC */}
+                {!noFoot && (
+                <div className="chat-foot small dim">
+                  <svg className="chat-foot-shield" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" />
+                  </svg>
+                  <p>
                   {pick === 'local' ? `Local AI, on ${status?.localModel || 'your Ollama model'} in Ollama on this PC: free and private. It has IV Studio’s everyday tools; Claude, ChatGPT or Hermes can do more. It asks before it deletes, spends money or changes a setting.` : pick === 'hermes' ? 'Your own Hermes, on the model you picked in Hermes. Here it uses IV Studio’s tools only, and asks before it deletes, spends money or changes a setting.' : `Your own ${NAMES[pick]}, on your ${PLAN[pick]} plan. It asks before it deletes, spends money or changes a setting.`}
-                </p>
+                  </p>
+                  <button className="chat-foot-x" onClick={hideFoot} aria-label="Hide this note" title="Hide this note">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M7 7l10 10M17 7L7 17" />
+                    </svg>
+                  </button>
+                </div>
+                )}
               </div>
             </>
           )}

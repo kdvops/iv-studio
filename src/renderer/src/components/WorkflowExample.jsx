@@ -269,7 +269,7 @@ export default function WorkflowExample({ workflow, dir, onClose, onTry }) {
           {text}
         </p>
         <div className="modal-foot">
-          <span className="small dim">Made in IV Studio on one PC.</span>
+          <span className="small dim">{ex.made || 'Made in IV Studio on one PC.'}</span>
           <span className="spacer" />
           <button className="btn btn-small" onClick={close}>
             Close

@@ -3,6 +3,7 @@
 // copied unchanged at the commit in COMMIT). IV Studio fills them in from its own windows (the editor's right-click,
 // Workflows → Effects) and its MCP tools, swaps in this PC's own builds of models it already has under other names,
 // runs the job and copies the results into the data folder.
+import { notOnIvCloud } from './ivcloudgates.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { comboOptions } from './setup.js'
@@ -232,10 +233,11 @@ export class FreefieldApps {
     fs.mkdirSync(this.dir, { recursive: true })
     fs.writeFileSync(this.runsFile(), JSON.stringify([r, ...this.runs().filter((x) => x.id !== r.id)].slice(0, 500), null, 1))
   }
-  deleteRun(id) {
+  // files: false leaves the videos to the caller (Select, then Delete, sends them to the Recycle Bin first: bulkdelete.js).
+  deleteRun(id, { files = true } = {}) {
     const r = this.runs().find((x) => x.id === id)
     if (!r) throw new Error(`No run ${id}.`)
-    for (const f of r.files || []) fs.rmSync(f.file, { force: true })
+    if (files) for (const f of r.files || []) fs.rmSync(f.file, { force: true })
     fs.writeFileSync(this.runsFile(), JSON.stringify(this.runs().filter((x) => x.id !== id), null, 1))
     return { deleted: id }
   }
@@ -353,6 +355,7 @@ export class FreefieldApps {
     if (spec.off) throw new Error(spec.off)
     if (!file || !fs.existsSync(file)) throw new Error(spec.media === 'image' ? 'Pick a picture.' : 'Pick a clip.')
     const studio = this.studio()
+    notOnIvCloud(studio.comfy, spec.label)
     if (studio.comfy.hosted) throw new Error(`${spec.label} runs on this PC’s ComfyUI or on your own cloud (RunPod, Modal).`)
     const { app, graph: raw } = loadApp(this.resourcesDir, spec.app)
     const graph = withoutPromptWriter(raw)

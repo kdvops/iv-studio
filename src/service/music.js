@@ -8,6 +8,7 @@
 // Remix: a song the person brings (or one made here) is encoded and partly re-noised, then ACE-Step redraws it
 // in a new style; strength is how much is redrawn. Core ComfyUI nodes only. Its tempo comes from Reel's beat
 // finder and its key from musickey.js; the person can change both.
+import { notOnIvCloud, notOnIvCloudSentence } from './ivcloudgates.js'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -143,6 +144,7 @@ export class Music {
 
   // Each engine's models, found on this ComfyUI by file name (the manifest's name or one of its alts).
   async status() {
+    if (this.studio.comfy?.ivCloud) return { error: notOnIvCloudSentence('Music'), ready: false, engines: MUSIC_ENGINES.map((e) => ({ ...e, ready: false, missing: [] })) }
     let info, stats
     try {
       // the person's own cloud: its saved model lists, and no GPU woken to ask for its memory
@@ -176,6 +178,7 @@ export class Music {
 
   // Queues one song. Returns the song record; it fills in as the job runs (see list()).
   async create({ engine = MUSIC_DEFAULTS.engine, name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds, seed = null, bpm = MUSIC_DEFAULTS.bpm, key = MUSIC_DEFAULTS.key, timesignature = MUSIC_DEFAULTS.timesignature, language = MUSIC_DEFAULTS.language } = {}) {
+    notOnIvCloud(this.studio.comfy, 'Music')
     const spec = MUSIC_ENGINES.find((e) => e.id === engine)
     if (!spec) throw new Error(`Unknown music engine "${engine}". Use ${MUSIC_ENGINES.map((e) => e.id).join(' or ')}.`)
     const style = String(caption || '').trim()
@@ -244,6 +247,7 @@ export class Music {
   // Queues a remix of a song: ACE-Step redraws it in the new style. strength 0.4..0.9 (REMIX.presets); the tempo
   // and key are read from the song unless given. Returns the song record (remix: what it came from).
   async remix({ source, songId, name, caption = '', strength = REMIX.default, seed = null, bpm = null, key = null, timesignature = '4', language = MUSIC_DEFAULTS.language } = {}) {
+    notOnIvCloud(this.studio.comfy, 'Music')
     const style = String(caption || '').trim()
     if (!style) throw new Error('Describe the new style first: genre, mood, instruments, tempo.')
     const amount = Number(strength)
@@ -342,11 +346,12 @@ export class Music {
 
   // Removes the song and its copy in music/. A song still rendering is cancelled first. The file ComfyUI
   // saved in its own output folder stays.
-  async delete(id) {
+  // files: false leaves the copy to the caller (Select, then Delete, sends it to the Recycle Bin first: bulkdelete.js).
+  async delete(id, { files = true } = {}) {
     const s = this.all().find((x) => x.id === id)
     if (!s) throw new Error(`No song ${id}.`)
     if (!['success', 'error', 'cancelled'].includes(s.status)) await this.studio.cancelJob(s.jobId).catch(() => {})
-    if (s.file) fs.rmSync(s.file, { force: true })
+    if (files && s.file) fs.rmSync(s.file, { force: true })
     try {
       this.studio.deleteProject(s.projectId)
     } catch {}

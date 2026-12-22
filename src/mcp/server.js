@@ -2,6 +2,8 @@ import { isHarness } from '../service/harness.js'
 // IV Studio MCP server (stdio). Same service, data folder and job records as the studio window, so an agent
 // and a person see the same projects and results. Run with the app's own binary:
 //   ELECTRON_RUN_AS_NODE=1 "IV Studio.exe" <resources>/app.asar/out/main/mcp.js
+import { ANIME_DRAWINGS, ANIME_LANGUAGES, ANIME_PALETTES, ANIME_STYLES, ANIME_TEMPOS } from '../service/anime.js'
+import { SEEDANCE_26_ON, SEEDANCE_26_TIERS } from '../service/seedance.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
@@ -17,7 +19,13 @@ import { GUIDE_SOURCE, loadGuide } from '../service/h3guide'
 import { blocking, lintPrompt } from '../service/lint'
 import { cleanStretchFile, Ranker } from '../service/ranking'
 import { exportInterchange } from '../service/interchange'
+import { estimatePack } from '../service/projectfile'
+import { cleanerFor } from '../service/cleanexport'
+import { IncognitoVault } from '../service/incogvault'
+import { installLocalOnly, localOnlyOn } from '../service/localonly'
 import { ModelInstaller } from '../service/models'
+import { DEROPE_ID, deropeAccepted } from '../service/derope'
+import { upscalerPick } from '../service/remote'
 import { RECOMMENDED, recommendedManifest, recommendedOnDisk } from '../service/recommended'
 import { Turnarounds } from '../service/turnaround'
 import { SoftMouth } from '../service/softmouth'
@@ -25,7 +33,8 @@ import { makeDailies } from '../service/dailies'
 import { Reviewer } from '../service/review'
 import { Previs } from '../service/previs'
 import { setOllamaSource, unloadOllama } from '../service/prompter'
-import { parseHeaders, setLlmSource } from '../service/llm'
+import { parseHeaders, releaseWriterServer, setLlmSource } from '../service/llm'
+import { gpuFreeReader } from '../service/gpustat.js'
 import { openrouterLlm } from '../service/openrouter'
 import { LOOK_FIELDS, PROMPT_TOOLS, askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, setupSnippets, withSetups } from '../service/filmcraft'
 import { CAMERA_MOVES, lineCheck } from '../service/staging'
@@ -44,6 +53,8 @@ import { Reframes } from '../service/reframe'
 import { MediaTools } from '../service/media'
 import { applyFinishSpeed, applySaved, savedEnhancer, savedPreviewMp, savedSpeed, SPEED_IDS, SPEEDS } from '../service/speed'
 import { comfyFolders, contentDir, dataLocation, readSettings, resourcesDir, videosFolderOf, writerOf, writeSettings } from '../service/paths'
+import { MCP_LOCKED, mcpLockedOut } from '../service/incognitoguard'
+import { processAlive } from '../service/incognitopin'
 import { H3_TERMS_NEEDED, setH3Gate, termsAccepted } from '../service/terms'
 import { ASPECTS, FRAME_GEN_FPS, MODES } from '../service/plan'
 import { keepUndo, readActivity, record as activityRecord, whoOf } from '../service/activity'
@@ -52,6 +63,9 @@ import { Studio } from '../service/studio'
 import { getBalance } from '../service/comfyaccount'
 import { infoFor, priceGraph, usdToCredits } from '../service/pricing'
 import { decideSpend, spendDeskClient } from '../service/spending'
+import { FAL_FAMILIES, falFamilyOf, falPicturePrice } from '../service/fal'
+import { HiggsfieldPlan } from '../service/higgsfieldcli'
+import { NB3_HF, nb3CliPriceParams } from '../service/nanobanana3'
 import { captionEdit, clipAudio, peakDb, QUIET_DB } from '../service/captions'
 import { listRecipes, removeRecipe, saveRecipe } from '../service/recipes'
 import { Batches, batchReport, batchState, MAX_BATCH } from '../service/batches'
@@ -71,16 +85,18 @@ import { rebuildHost, RemakeVoice, VoiceSwap } from '../service/remakevoice'
 import { VOICE_ENGINES, Voices } from '../service/voices'
 import { ACE_KEYS, monoDecoder, Music, MUSIC_DEFAULTS, MUSIC_ENGINES, REMIX } from '../service/music'
 import { SOUND_KINDS, SOUND_LIMITS, Sounds } from '../service/sounds'
+import { STRETCH, landPlaced, soundForStretch } from '../service/soundhere'
 import { offeredFx, CLIP_FX, FreefieldApps } from '../service/freefield'
 import { CODEX_FAMILY, IMAGE_ASPECTS, IMAGE_FAMILIES, Images } from '../service/images'
 import { CODEX_MODEL } from '../service/codeximages'
 import { RefMods } from '../service/refmods'
 import { Civitai, LORA_FAMILIES, LORA_SORTS, LORA_TAGS } from '../service/civitai'
 import { Comfy } from '../service/comfy'
+import { DEFAULT_DAYS, Space } from '../service/space'
 import { SCENE_KINDS, SIZZLE_FORMATS, Sizzles } from '../service/sizzle'
 import { Reader } from '../service/reader'
 import { KINDS as REBUILD_KINDS, Rebuilds, ROUTES as REBUILD_ROUTES, WHERE as REBUILD_WHERE } from '../service/rebuild'
-import { faceOf, MODELS as BIBLE_MODELS, ROLES, showFor } from '../service/bible'
+import { faceOf, MODELS as BIBLE_MODELS, PICTURE_MODELS, ROLES, showFor } from '../service/bible'
 
 // Settings in BASE; what's made in DATA (BASE\incognito while the app is in Incognito; see contentDir).
 // The same data folder the app uses (paths.js): IV_STUDIO_DATA, the portable "data" folder beside IV Studio.exe,
@@ -97,26 +113,34 @@ setH3Gate(async () => {
 })
 const INCOGNITO = !!readSettings(BASE).incognito
 const DATA = contentDir(BASE)
+// Local only in Incognito (Settings → Incognito, localonly.js): this server's web requests stay on this PC too
+installLocalOnly({ isActive: () => localOnlyOn(readSettings(BASE), INCOGNITO) })
 // the writer's Ollama: the address in Settings → Prompt writer, else OLLAMA_HOST, else this PC (prompter.js)
 setOllamaSource(() => readSettings(BASE).ollamaUrl)
 // the OpenAI-compatible writer (llm.js): address and model from Settings; its key and headers from this server's
 // environment (IV_STUDIO_LLM_KEY or OPENAI_API_KEY, IV_STUDIO_LLM_HEADERS as "Name: value" lines), since only the app
 // can unseal the ones saved in Settings. A server that needs no key works without them.
-setLlmSource(() => {
-  const s = readSettings(BASE)
-  // OpenRouter's key comes from this server's environment too (IV_STUDIO_OPENROUTER_KEY or OPENROUTER_API_KEY)
-  if (s.promptEngine === 'openrouter') return openrouterLlm(s, process.env.IV_STUDIO_OPENROUTER_KEY || process.env.OPENROUTER_API_KEY || '')
+function openaiServerOf(s) {
   let headers = {}
   try {
     headers = parseHeaders(process.env.IV_STUDIO_LLM_HEADERS || '')
   } catch {}
-  return { provider: s.promptEngine === 'openai' ? 'openai' : 'ollama', url: s.openaiUrl, model: s.openaiModel, vision: !!s.openaiVision, key: process.env.IV_STUDIO_LLM_KEY || process.env.OPENAI_API_KEY || '', headers }
+  return { provider: s.promptEngine === 'openai' ? 'openai' : 'ollama', url: s.openaiUrl, model: s.openaiModel, vision: !!s.openaiVision, key: process.env.IV_STUDIO_LLM_KEY || process.env.OPENAI_API_KEY || '', headers, unload: !!s.openaiUnload }
+}
+setLlmSource(() => {
+  const s = readSettings(BASE)
+  // OpenRouter's key comes from this server's environment too (IV_STUDIO_OPENROUTER_KEY or OPENROUTER_API_KEY)
+  if (s.promptEngine === 'openrouter') return openrouterLlm(s, process.env.IV_STUDIO_OPENROUTER_KEY || process.env.OPENROUTER_API_KEY || '')
+  return openaiServerOf(s)
 })
 const studio = new Studio({ dataDir: DATA, resourcesDir: resourcesDir(), comfyUrl: readSettings(BASE).comfyUrl, models: readSettings(BASE).models })
 // step pictures follow the window's Live preview switch
 studio.livePreview = () => !!readSettings(BASE).livePreview
 // ComfyUI lets go of its models and the run's memory after a render (Settings → Your PC → Free memory after a render)
 studio.freeAfterRender = () => readSettings(BASE).freeAfterRender !== false
+// ComfyUI frees its memory before each H3 render on Windows with an AMD card (Settings → Your PC → AMD crash guard, GitHub #94)
+studio.amdCrashGuard = () => readSettings(BASE).amdCrashGuard !== false
+studio.upscalerPick = () => upscalerPick(readSettings(BASE))
 // Setup → Not used (GitHub #53): check_setup marks those items notUsed and leaves them out of toFix
 studio.notUsed = () => readSettings(BASE).setupNotUsed || []
 studio.previewSize = () => savedPreviewMp(readSettings(BASE))
@@ -125,15 +149,35 @@ studio.enhancerPrefs = () => {
   const s = readSettings(BASE)
   return { enhancer: savedEnhancer(s, process.platform), resolution: s.shotPrefs?.enhanceResolution ?? null }
 }
+// deroping only once the person turned it on in the window (its non-commercial licence, derope.js); agents can't
+studio.optInOk = (name) => (name === DEROPE_ID ? deropeAccepted(readSettings(BASE)) : false)
+// Incognito renders move out of ComfyUI's folders as they finish (Settings → Incognito, incogvault.js), here as in the app
+if (INCOGNITO)
+  studio.attachVault(
+    new IncognitoVault({
+      dataDir: DATA,
+      comfy: () => studio.comfy,
+      isActive: () => readSettings(BASE).incognitoVault !== false,
+      privateFolder: () => readSettings(BASE).privateFolder,
+      folder: () => readSettings(BASE).comfyFolder,
+      cached: () => readSettings(BASE).comfyOutputDir,
+      remember: (dir) => readSettings(BASE).comfyOutputDir !== dir && writeSettings({ comfyOutputDir: dir }, BASE)
+    })
+  )
 const server = new McpServer({ name: 'iv-studio', version: '0.1.0' }, { instructions: INSTRUCTIONS })
 // Codex runs only tools marked read-only when its approvals are off (issue #44): mark every tool that only looks
 const registerTool = server.registerTool.bind(server)
+// While IV Studio's Incognito is locked (or its app isn't running unlocked), no tool answers from Incognito's data, so an
+// agent can't get what the lock screen keeps from a person (incognitoguard.js mcpLockedOut). Every tool comes through here.
+const unlessLocked = (cb) => (...a) => (mcpLockedOut(readSettings(BASE), { incognito: INCOGNITO, alive: processAlive }) ? { isError: true, content: [{ type: 'text', text: MCP_LOCKED }] } : cb(...a))
 server.registerTool = (name, config, cb) =>
-  registerTool(name, READ_ONLY_TOOLS.test(name) ? { ...config, annotations: { readOnlyHint: true, ...config.annotations } } : config, cb)
+  registerTool(name, READ_ONLY_TOOLS.test(name) ? { ...config, annotations: { readOnlyHint: true, ...config.annotations } } : config, unlessLocked(cb))
 // Where the app puts downloads and exports (Electron's videos folder; this process has no Electron app).
 const VIDEOS = () => videosFolderOf(readSettings(BASE), { incognito: INCOGNITO, dataDir: DATA, videos: path.join(process.env.USERPROFILE || os.homedir(), 'Videos') })
 // Packaged, the ffmpeg binaries sit outside the asar archive.
 const unpacked = (p) => p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
+// Clean exports (Settings → Incognito, cleanexport.js): no prompt or settings in files leaving Incognito
+const cleanExport = cleanerFor({ settings: () => readSettings(BASE), incognito: INCOGNITO, ffmpeg: unpacked(ffmpegStatic.ffmpegPath) })
 
 // MCP structured results must be objects, so lists go out as { items }.
 const ok = (value) => {
@@ -187,7 +231,33 @@ async function askPerson(name, args, why) {
 // way the step then runs on IV Studio's own price as its confirm_cost, with the key the app lends, and is recorded.
 const spendDesk = AGENT_CHAT ? spendDeskClient() : null
 let chatKey = null
+// Pictures on the person's Higgsfield plan or fal.ai key (2026-12-14), in IV Studio's own chat only: the app says
+// which are set up for this turn. The Higgsfield route is the CLI the window uses, signed in in its own folder (no key
+// comes here); the fal.ai key is lent by the spend desk after the person Allows the step. Every such picture asks
+// first, with its price (cli.cost or IV Studio's fal price list), whatever the spending limit says: the limit is in
+// Comfy.org credits. An outside agent never gets either route.
+const CHAT_HF_CLI = AGENT_CHAT && spendDesk ? process.env.IV_STUDIO_CHAT_HF_CLI || '' : ''
+const CHAT_FAL = !!(AGENT_CHAT && spendDesk && process.env.IV_STUDIO_CHAT_FAL === '1')
+let chatFalKey = null
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`
+async function pictureChatPrice(args) {
+  const n = Math.max(1, Math.min(4, Math.round(Number(args.count) || 1)))
+  if (args.model === 'hf-nano-banana-3') {
+    const cli = studio.higgsfieldPlan?.()
+    if (!cli) return null
+    const aspect = IMAGE_ASPECTS[args.aspect] ? args.aspect : '1:1'
+    const credits = Math.round((await cli.cost(nb3CliPriceParams({ aspect }), NB3_HF)) * n * 100) / 100
+    return { paid: true, provider: 'higgsfield-plan', credits, why: `This makes ${plural(n, 'Nano Banana 3 picture')} on your Higgsfield plan: ${credits} credits.` }
+  }
+  const fam = falFamilyOf(args.model)
+  if (fam && CHAT_FAL) {
+    const p = falPicturePrice(fam, { count: n, refs: (args.refs || []).length, mode: args.mode || 'generate' })
+    return { paid: true, provider: 'fal', usd: p.usd, about: !!p.about, why: `This makes ${plural(n, `${fam.label} picture`)} on your fal.ai key: ${p.about ? 'about ' : ''}$${p.usd.toFixed(2)}.` }
+  }
+  return null
+}
 async function chatPrice(name, args) {
+  if (name === 'make_image') return pictureChatPrice(args)
   if (name === 'generate_previews' && args.engine === 'seedance') return studio.priceRender(args)
   if (name === 'finish_candidate' && args.jobId) {
     const source = studio.getJob(args.jobId)
@@ -206,6 +276,16 @@ async function chatPaid(name, args, settings) {
     return { args, spend: null }
   }
   if (!price?.paid) return null
+  if (price.provider) {
+    // a Higgsfield plan or fal.ai picture: always the Allow card with its price
+    await askPerson(name, args, price.why)
+    if (price.provider === 'fal') {
+      chatFalKey = await spendDesk.key('fal').catch(() => null)
+      if (!chatFalKey) throw new Error('IV Studio couldn’t lend the fal.ai key for this picture, so nothing was started. Ask the person to check Settings → Providers → fal.ai.')
+    }
+    const spend = { tool: name, provider: price.provider, credits: price.credits || 0, usd: price.usd || 0, about: !!price.about, auto: false }
+    return { args: { ...args, spend: price.provider === 'fal' ? { approvedUsd: price.usd } : { approvedCredits: price.credits } }, spend }
+  }
   const credits = usdToCredits(price.max)
   const step = { tool: name, credits, usd: price.max, unknown: price.unknown.length > 0 }
   let d = null
@@ -281,7 +361,7 @@ const tool = (name, description, shape, fn) =>
         const after = editSnapshot(before.editId)
         if (!after || JSON.stringify(after.fields) !== JSON.stringify(before.fields)) undoId = keepUndo(DATA, before)
       }
-      logStep(name, args, { value, t0, spend: spend && { credits: spend.credits, usd: spend.usd }, undo: undoId })
+      logStep(name, args, { value, t0, spend: spend && { credits: spend.credits, usd: spend.usd, ...(spend.provider ? { provider: spend.provider, about: spend.about } : {}) }, undo: undoId })
       // a paid step counts once it has started, whatever happens to the render after
       if (spend && spendDesk) await spendDesk.record(spend).catch(() => {})
       const started = AGENT_RUN && startedJobId(name, value)
@@ -301,9 +381,22 @@ const media = z
   .optional()
   .describe('frames mode: 1-2 pictures (first, last). reference mode: pictures, videos, audio, named <Picture 1>, <Video 1>, <Audio 1> in the prompt. continue mode: 1 video.')
 const SPEED_HELP = SPEED_IDS.map((id) => `${id}: ${SPEEDS[id].say}`).join(' ')
+// an Anime scene's look (anime.js): the same for every scene of an anime
+const anime = z
+  .object({
+    style: z.enum(ANIME_STYLES.map((x) => x.id)).default('tv-cel'),
+    palette: z.enum(ANIME_PALETTES.map((x) => x.id)).default('auto'),
+    drawings: z.union(ANIME_DRAWINGS.map((d) => z.literal(d.fps))).default(12),
+    tempo: z.enum(ANIME_TEMPOS.map((x) => x.id)).default('auto'),
+    language: z.enum(ANIME_LANGUAGES.map(([c]) => c)).default('auto'),
+    sound: z.boolean().default(true)
+  })
+  .optional()
+  .describe(`An anime scene's look, the same for every scene of one anime (online models only: engine seedance here). style: ${ANIME_STYLES.map((x) => `${x.id} (${x.about})`).join(', ')}. palette: ${ANIME_PALETTES.map((x) => x.id).join(', ')}. drawings: new drawings a second, ${ANIME_DRAWINGS.map((d) => `${d.fps} (${d.about})`).join(', ')}; each take is re-timed on this PC. tempo: ${ANIME_TEMPOS.map((x) => x.id).join(', ')}. language: the dialogue's. sound false drops the take's sound. The look is added to the prompt; write the prompt with write_prompt and the same anime.`)
 const request = {
+  anime,
   engine: z.enum(['h3', 'ltx', 'seedance']).default('h3').describe('h3: MiniMax H3 on this PC (free). ltx: LTX 2.5 on this PC (free, quicker, good for cartoons and animation; text or frames mode only, 2 to 20 s; no characters, LoRAs, RefMods or voice lines; write the prompt as one plain paragraph, write_prompt target ltx; a take is half size, finish_candidate makes it again with its seed and LTX\'s own 2x upscale). seedance: Seedance 2.5 through ComfyUI\'s partner nodes, on the person\'s Comfy.org credits (needs COMFY_ORG_API_KEY in this server\'s environment and confirm_cost; price it first with price_shot). Seedance takes no LoRAs, RefMods or sampler settings; a character comes in as their face picture.'),
-  tier: z.enum(['draft', 'flash480', 'flash720', '720p', '1080p']).optional().describe('seedance: flash480 / flash720 (Seedance 2.5 Flash, cheaper and quicker, its takes are finals; needs a ComfyUI newer than 0.45.0), draft (480p, cheap, for hunting; finish the pick at 1080p with way seedance, or use it as it is with way take), 720p or 1080p (final quality)'),
+  tier: z.enum(['draft', 'flash480', 'flash720', '720p', '1080p', ...(SEEDANCE_26_ON ? SEEDANCE_26_TIERS : [])]).optional().describe((SEEDANCE_26_ON ? 'seedance: s26_720 / s26_1080 / s26_4k (Seedance 2.6: final takes at 720p, 1080p or 4K; on a fal.ai key now, on the Higgsfield plan once Higgsfield\'s CLI lists it), ' : 'seedance: ') + 'flash480 / flash720 (Seedance 2.5 Flash, cheaper and quicker, its takes are finals; needs a ComfyUI newer than 0.45.0), draft (Seedance 2.5 480p, cheap, for hunting; finish the pick at 1080p with way seedance, or use it as it is with way take), 720p or 1080p (Seedance 2.5, final quality)'),
   audio: z.boolean().optional().describe('seedance: generate sound (default true)'),
   mode: z.enum(Object.keys(MODES)).default('text').describe('text, frames (first/last frame), reference (ref2va), continue (extend a video)'),
   prompt: z.string().describe('H3 prompt. Write {char} where the character trigger word goes, e.g. "{char} (S1) says: <d>[English] Hi.</d>". For seedance: plain sentences, references named @image1, @video1, @audio1 in attach order (write_prompt with target seedance writes them)'),
@@ -342,7 +435,8 @@ const finish = {
   dlssStrength: z.number().min(0).max(2).optional().describe("DLSS 5's strength (its noise reduction), 0-2; 0.8 is IV Studio's tested default. Higher adds contrast and skin texture; lower stays closest to the take"),
   dlssStyle: z.enum(['Default', 'Natural', 'Cinematic']).optional().describe("DLSS 5's look"),
   continueFinish: z.enum(['full', 'single']).optional().describe('A continue shot hunted with continueFull: full (default) refines the take at megapixels and joins the source back on; single finishes in one DLSS pass at preview size'),
-  secondPass: z.boolean().optional().describe('false: no MiniMax latent upscale; the take is the final at its own size and only the enhancer runs. Default: how the shot was made (its secondPass), else true')
+  secondPass: z.boolean().optional().describe('false: no MiniMax latent upscale; the take is the final at its own size and only the enhancer runs. Default: how the shot was made (its secondPass), else true'),
+  derope: z.boolean().optional().describe('H3 on this PC: derope the finish (cleans fast motion and faces far away; the take\'s own sound is kept). Only works once the person has turned deroping on in the window: its model is non-commercial (CC BY-NC 4.0), so don\'t use it for paid client work, ads or anything sold, and ask the person first')
 }
 
 // The full how-to, as plain markdown (resources/agent-guide.md, also the Claude Code skill), or MiniMax's own H3
@@ -381,7 +475,7 @@ tool('update_comfy', "Update this PC's ComfyUI through ComfyUI-Manager: saves a 
   return studio.updateComfy({ folder: s.comfyFolder || null, launcher: launcherFor(s) })
 })
 tool('undo_comfy_update', "Undo the last update_comfy (or Update all in Settings → ComfyUI updates): restores the snapshot it saved and restarts ComfyUI. Afterwards it switches back on any pack ComfyUI-Manager's restore switched off (plain folders a snapshot can't track, IV Studio's own pack among them) and restarts again; reenabled lists them. If ComfyUI isn't running, the snapshot is set to restore at its next start (startNeeded: true): start ComfyUI, then call this again to finish.", {}, () => studio.undoComfyUpdate({ folder: readSettings(BASE).comfyFolder || null }))
-tool('list_characters', 'Characters (bibles): name, who they are, their H3 LoRA or RefMod, pictures, and per model (h3, seedance) what that model uses to show them (LoRA, RefMod, pictures or words). get_character has the whole bible.', {}, async () => {
+tool('list_characters', 'Characters (bibles): name, who they are, their H3 LoRA or RefMod, pictures, and per model (h3, seedance, and each open picture model: flux3, flux2, krea2, moss, qwen21, zimage, sdxl, h3image) what that model uses to show them (LoRA, RefMod, pictures or words). get_character has the whole bible.', {}, async () => {
   const loras = await studio.loraNames().catch(() => null)
   return studio.characters().map((c) => ({ ...c, models: whatModelsUse(c, loras?.length ? loras : null) }))
 })
@@ -443,6 +537,7 @@ tool('make_dailies', "An overnight batch's dailies: one reel of every take (the 
 tool('list_cast', 'Who and what a prompt can mention with @: character presets (@Tess: the picked character becomes {char}; anyone else with a face picture is attached as a reference) and places (@BusStop: attached as the place). A shot that mentions a member with a picture renders in References mode with the pictures attached, as <Subject N>.', {}, () => ({ items: studio.cast.members().map(({ handle, kind, name, picture, description, film }) => ({ mention: `@${handle}`, kind, name, hasPicture: !!picture, description, film })) }))
 tool('save_place', 'Save a place to mention as @Name in any prompt: a name, a picture (an image file path) and a short description of the room or setting.', { name: z.string(), picture: z.string().describe('An image file path'), description: z.string().default(''), id: z.string().optional().describe('To change a saved place') }, (args) => studio.cast.savePlace(args))
 tool('enhance_final', "Enhance a finished shot: engine seedvr2 (SeedVR2 3B restores detail and upscales to a short side of resolution, sound kept), dlss (DLSS 5 with the finish's own noise reduction, at scale 1 or 2) or faces (Refine faces: each face tracked, redrawn by H3 at full size against the shot's character, their face picture and LoRA, or the face picture given, and stitched back; best on wide shots with small faces; about 5 minutes for 5 seconds; needs the H3 FaceRefine node pack and face_yolov8m from Setup). A new job in the same shot; follow with get_job. On this PC's ComfyUI only. jobId is the finish job.", { jobId: z.string(), engine: z.enum(['seedvr2', 'dlss', 'faces']).default('seedvr2'), face: z.string().optional().describe('faces: a face picture to match instead of the character\'s (a path on this PC)'), resolution: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).default(1080).describe('seedvr2: the short side'), scale: z.union([z.literal(1), z.literal(2)]).default(1).describe('dlss: 1 cleans up at the same size, 2 doubles it'), strength: z.number().min(0).max(2).optional().describe("dlss: its strength (noise reduction), 0-2, default 0.8. faces: how much of the face H3 redraws, 0.2-0.6, default 0.4"), style: z.enum(['Default', 'Natural', 'Cinematic']).optional().describe('dlss: its look'), detail: z.number().min(0).max(1).optional().describe('seedvr2: how much it redraws (its latent noise), 0 restores faithfully (default); 0.1-0.3 smooths skin and can change faces') }, async (args) => (readSettings(BASE).target === 'cloud' || (await voices.release()), studio.enhanceFinal(args)))
+tool('continuation_only', "Continuation only: cut the new part out of a continued shot's final (the overlap removed), saved next to it as <name>_new.mp4, so continuations can be laid end to end in an editor after the full source. jobId: the finish (or an enhanced copy of it) of a Continue shot finished as the whole video. This PC only.", { jobId: z.string() }, ({ jobId }) => studio.continuationOnly({ jobId }))
 tool('check_prompt', "Check an H3 prompt before rendering: the prompt checker lists what H3 is likely to misread (wrong opening line for frames, cut times past the end, more lines than fit the time, quotes or names inside <d>, missing speaker IDs, references attached but never named, describing a LoRA character's face, filler words, too many camera moves). Each finding has a level (error blocks generate_previews unless force), a message and sometimes fix: the whole prompt mended.", { ...request }, (args) => ({ findings: checkRequest(args) }))
 tool('generate_previews', 'Start preview candidates (takes). Returns a job at once; follow with get_job. The prompt checker runs first: errors stop it (fix them, or pass force: true when you mean it). engine seedance renders on the person\'s Comfy.org credits: get the price with price_shot, tell the person, and pass confirm_cost (at least the top of the price) only after they agree.', { ...request, projectId: z.string().optional(), projectName: z.string().optional(), force: z.boolean().default(false), confirm_cost: z.number().optional().describe('seedance: the dollars the person agreed to (price_shot\'s maxUsd)') }, async ({ force, confirm_cost, ...args }) => {
   if (args.engine === 'seedance') {
@@ -458,7 +553,7 @@ tool('generate_previews', 'Start preview candidates (takes). Returns a job at on
   if (args.mode === 'continue' && args.continueFull === undefined) args.continueFull = true
   return studio.generatePreviews(applySaved(args, readSettings(BASE)))
 })
-tool('finish_candidate', "Finish one preview candidate (2 MP pass, then DLSS 5 with optional RTX 2x and frame generation, or SeedVR2 with enhancer seedvr2) from its recorded settings. Reuses the candidate's saved latent. A Seedance take: way seedance (a draft only) renders it again at 1080p on the person's Comfy.org credits (price_shot with jobId gives the price; pass confirm_cost after they agree); way local finishes it free on this PC, with refiner seedvr2 (the default: SeedVR2 to resolution 1080 or 1440, keeps faces, about 4 minutes), dlss (DLSS 5 to the same size, about 15 s, adds a little skin texture) or h3 (H3 refines it at megapixels, strength light or medium, then DLSS 5; faces shift a little; useLora adds the character's LoRA); way take uses it as it is.", { jobId: z.string().describe('The previews job id'), ...finish, way: z.enum(['seedance', 'local', 'take']).optional().describe('Seedance takes only'), refiner: z.enum(['seedvr2', 'dlss', 'h3', 'h3seedvr2']).optional().describe('way local: seedvr2 (default, cleanest), dlss (DLSS 5, quickest), h3 (H3 pass then DLSS 5) or h3seedvr2 (H3 pass then SeedVR2 to resolution; follow the enhanceJob of the finish job)'), resolution: z.union([z.literal(1080), z.literal(1440)]).optional().describe('way local, seedvr2, dlss or h3seedvr2: the short side'), strength: z.union([z.enum(['light', 'medium']), z.number().min(0.05).max(0.5)]).optional().describe('way local, h3 or h3seedvr2: light (0.1), medium (0.2) or a number 0.05-0.5; above 0.2 faces change clearly'), detail: z.number().min(0).max(1).optional().describe('way local, seedvr2 or h3seedvr2: added detail, 0 (default) to about 0.3'), useLora: z.boolean().optional().describe('way local, h3'), confirm_cost: z.number().optional() }, async ({ confirm_cost, ...args }) => {
+tool('finish_candidate', "Finish one preview candidate (2 MP pass, then DLSS 5 with optional RTX 2x and frame generation, or SeedVR2 with enhancer seedvr2) from its recorded settings. Reuses the candidate's saved latent. A Seedance take: way seedance (a draft only) renders it again at 1080p on the person's Comfy.org credits (price_shot with jobId gives the price; pass confirm_cost after they agree); way local finishes it free on this PC, with refiner seedvr2 (the default: SeedVR2 to resolution 1080 or 1440, keeps faces, about 4 minutes), dlss (DLSS 5 to the same size, about 15 s, adds a little skin texture) or h3 (H3 refines it at megapixels, strength light or medium, then DLSS 5; faces shift a little; useLora adds the character's LoRA); way take uses it as it is.", { jobId: z.string().describe('The previews job id'), ...finish, way: z.enum(['seedance', 'local', 'take']).optional().describe('Seedance takes only'), refiner: z.enum(['seedvr2', 'dlss', 'h3', 'h3seedvr2']).optional().describe('way local: seedvr2 (default, cleanest), dlss (DLSS 5, quickest), h3 (H3 pass then DLSS 5) or h3seedvr2 (H3 pass then SeedVR2 to resolution; follow the enhanceJob of the finish job)'), resolution: z.union([z.literal(1080), z.literal(1440)]).optional().describe('way local, seedvr2, dlss or h3seedvr2: the short side'), strength: z.union([z.enum(['light', 'medium']), z.number().min(0.05).max(0.5)]).optional().describe('way local, h3 or h3seedvr2: light (0.1), medium (0.2) or a number 0.05-0.5; above 0.2 faces change clearly'), detail: z.number().min(0).max(1).optional().describe('way local, seedvr2 or h3seedvr2: added detail, 0 (default) to about 0.3'), useLora: z.boolean().optional().describe('way local, h3'), stopRest: z.boolean().optional().describe('H3 takes: the hunt is still running and this take is wanted now; stop the hunt first (its finished takes are kept) so the finish runs next'), confirm_cost: z.number().optional() }, async ({ confirm_cost, ...args }) => {
   const source = studio.getJob(args.jobId)
   if (source.plan?.engine === 'seedance' && (args.way || (source.plan.resolved.draft ? 'seedance' : 'take')) === 'seedance') return studio.finishCandidate({ ...args, way: 'seedance', spend: await agreed(studio.priceFinish({ jobId: args.jobId, way: 'seedance' }), confirm_cost) })
   if (source.plan?.engine === 'seedance' && args.way === 'local') {
@@ -529,10 +624,11 @@ tool('write_prompt', "Write a MiniMax H3 prompt from a plain-words idea, using t
   sequence: z.boolean().default(false).describe('Write it as one shot of a continuous sequence (join rules)'),
   previous: z.string().optional().describe('sequence: the prompt of the previous shot'),
   engine: z.enum(['local', 'claude', 'codex', 'hermes', 'contextir']).optional().describe('Defaults to the choice in Settings → Prompt writer'),
-  target: z.enum(['h3', 'ltx', 'seedance']).default('h3').describe('ltx: an LTX 2.5 prompt, one plain present-tense paragraph. seedance: a Seedance 2.5 prompt from IV Studio\'s Seedance guide, with references named @image1, @video1, @audio1 (a character\'s face comes after your pictures)'),
-  voiceLine: z.string().optional().describe('seedance: a voice recording that goes along as @audio')
+  target: z.enum(['h3', 'ltx', 'seedance', 'magi2', 'happywan', 'kling45', 'muse2']).default('h3').describe('ltx: an LTX 2.5 prompt, one plain present-tense paragraph. seedance: a Seedance 2.5 prompt from IV Studio\'s Seedance guide. magi2: a MAGI-2 prompt (reference lines, an overview, then a timed plan). happywan: a HappyWan prompt (Alibaba\'s forms for shots, speech and sound). kling45: a Kling 4.5 prompt (director mode). muse2: a Meta Muse Video 2 prompt. The online models name references @image1, @video1, @audio1 (a character\'s face comes after your pictures); IV Studio sends them in each provider\'s own form.'),
+  voiceLine: z.string().optional().describe('seedance, magi2, happywan: a voice recording that goes along as @audio'),
+  anime: anime.describe('seedance, magi2, happywan, kling45, muse2: an anime scene; the writer weaves this look into the prompt')
 }, ({ engine, target, ...request }) => {
-  if (target === 'seedance' || target === 'ltx') request = { ...request, engine: target }
+  if (target !== 'h3') request = { ...request, engine: target }
   const s = readSettings(BASE)
   const chosen = engine || (s.promptEngine === 'contextir' && !process.env.COMFY_ORG_API_KEY ? 'local' : s.promptEngine || 'local')
   const w = writerOf({ ...s, promptEngine: chosen })
@@ -609,6 +705,18 @@ tool('delete_sequence', 'Delete a sequence and its record of versions. Rendered 
 // ---------- renders library ----------
 tool('list_renders', 'Every IV Studio render (shot finals and previews, sequence versions and finals), newest first. Pass a key to add_media to put one on a timeline.', { limit: z.number().int().min(1).max(500).default(50) }, ({ limit }) =>
   studio.library().slice(0, limit).map(({ key, label, group, at, file }) => ({ key, label, group, at, path: file.path || null, url: file.url || null }))
+)
+// Settings → Space (space.js), read-only for agents: totals only, no clearing (the person clears from the page, which
+// lists every file first and moves them to the Recycle Bin). A cloud ComfyUI is never asked; the report says so.
+const space = new Space({ studio: () => studio, baseDir: BASE, settings: () => readSettings(BASE), incognito: INCOGNITO })
+tool(
+  'get_space',
+  "Where IV Studio's disk space went on this PC, read-only: the data folder's parts (records, voices, character trainings, the voice engine, Shinobi...), IV Studio's renders by kind (previews, finals, enhanced copies, other) and by shot, files left behind by deleted shots and sequences, and what each of the Space page's clean-ups would free (old previews of finished shots, left-behind files, losing takes). Sizes in bytes. It clears nothing: to clear, the person uses Settings → Space, which lists every file first and moves them to the Recycle Bin. Renders on a cloud ComfyUI aren't counted (note says so). Walking a big folder can take a minute.",
+  { days: z.number().int().min(1).max(3650).default(DEFAULT_DAYS).describe('How old a preview must be to count as an old preview of a finished shot') },
+  async ({ days }) => {
+    const r = await space.measure({ days })
+    return { ...r, renders: { ...r.renders, shots: r.renders.shots.slice(0, 25) } }
+  }
 )
 
 // ---------- edits (the timeline editor) ----------
@@ -764,22 +872,28 @@ tool('grab_frame', 'A picture of one moment, to check an edit or a render by eye
 
 // ---------- Projects: a short film from script to rough cut (the app's Projects page; "films" here, because
 // list_projects already means shots) ----------
-const films = new Productions({ oneAtATime: () => !!readSettings(BASE).oneAtATime, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy: (f) => studio.localCopy(f, VIDEOS()), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(readSettings(BASE)) })
+const films = new Productions({ oneAtATime: () => !!readSettings(BASE).oneAtATime, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, loras: () => civitai, previs: () => previs, catalog: () => catalog, edits, localCopy: (f) => studio.localCopy(f, VIDEOS()), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(readSettings(BASE)) })
 const stageSchema = z
   .object({
     people: z.array(z.object({ name: z.string(), x: z.number(), y: z.number(), facing: z.number().describe('degrees on the floor: 0 into the room (away from a camera at the front), 90 to the room\'s right, 180 toward the front'), to: z.object({ x: z.number(), y: z.number() }).nullable().optional().describe('where they walk to'), lookAt: z.string().nullable().optional() })).max(4),
     camera: z.object({ x: z.number(), y: z.number(), facing: z.number(), lens: z.enum(['wide', 'normal', 'long']).default('normal'), move: z.enum(Object.keys(CAMERA_MOVES)).default('static'), height: z.enum(['eye', 'low', 'high']).default('eye') })
   })
   .describe('A staging board plan in metres on an 8 x 8 m floor centred on 0,0 (x to the right, y into the room; the camera usually at y -3 facing 0). Its words fill staging and camera unless those are given too.')
-const shotPatch = { stage: stageSchema.optional(), action: z.string().optional(), staging: z.string().optional().describe('Who stands where by screen side at the start, facing, eyelines, distance, movement'), camera: z.string().optional(), ends: z.string().optional().describe('How the shot leaves things: positions, facing, hands and props, gaze, direction of travel; the next shot opens on it'), characters: z.array(z.string()).optional(), speaker: z.string().optional(), line: z.string().optional(), seconds: z.number().min(1).max(15).optional(), prompt: z.string().optional(), character: z.string().optional().describe('Character preset id or none'), continues: z.boolean().optional().describe("Film on from the end of the previous shot's take as one unbroken take (Continue mode); film and pick the previous shot first"), seed: z.number().int().min(0).nullable().optional().describe('The shot keeps this seed: filming it again gives the same takes. null: a new one each time') }
-tool('list_films', 'Short-film projects (the app\'s Projects page): name, logline, aspect, scenes and shots.', {}, () => ({ items: films.list() }))
+const shotPatch = { stage: stageSchema.optional(), action: z.string().optional(), staging: z.string().optional().describe('Who stands where by screen side at the start, facing, eyelines, distance, movement'), camera: z.string().optional(), ends: z.string().optional().describe('How the shot leaves things: positions, facing, hands and props, gaze, direction of travel; the next shot opens on it'), characters: z.array(z.string()).optional(), speaker: z.string().optional(), line: z.string().optional(), seconds: z.number().min(1).max(15).optional(), prompt: z.string().optional(), character: z.string().optional().describe('Character preset id or none'), continues: z.boolean().optional().describe("Film on from the end of the previous shot's take as one unbroken take (Continue mode); film and pick the previous shot first"), seed: z.number().int().min(0).nullable().optional().describe('The shot keeps this seed: filming it again gives the same takes. null: a new one each time'), lineMode: z.enum(['locked', 'sample']).nullable().optional().describe("How the shot's line is used: locked (its recording is locked into the sound, the default), sample (the speaker's voice sample goes in as <Audio 1>, the line stays in the prompt and nothing is locked), null for the film's choice (settings.lineMode)"), sketchLoras: z.array(z.object({ name: z.string(), strength: z.number().default(1) })).nullable().optional().describe("This shot's own picture LoRAs for its sketch, instead of the film's settings.pictureLoras: [] draws it with none, null goes back to the film's. A change marks its sketch to redraw") }
+tool('list_films', 'Film, commercial and empty projects (the app\'s Projects page): kind (short, ad or open), name, logline, aspect, scenes, shots and how many files each holds.', {}, () => ({ items: films.list() }))
+// a project's own files (Projects → Files): what the person added from this PC or the Library, and what each is for
+tool('list_project_files', "A project's own files (the Files tab): pictures, videos and sounds added from this PC or the Library, each with id, path, kind (picture, video, sound), source (pc, library, render), label, missing (moved or deleted) and uses (cover, face with role, place or prop with id and name, product, music, cut).", { filmId: z.string() }, ({ filmId }) => ({ files: films.files(filmId) }))
+tool('add_project_files', "Add files to a project's Files tab: absolute paths on this PC (a picture, video or sound each, for example from list_renders or the Library). Only the path is kept; nothing is copied or moved. A file already in the project is skipped. To start a project that is only a folder of files, create_film with kind open.", { filmId: z.string(), files: z.array(z.object({ path: z.string(), label: z.string().optional(), source: z.enum(['pc', 'library', 'render']).optional() })).min(1).max(50) }, ({ filmId, files }) => films.addFiles(filmId, files))
+tool('use_project_file', "Use one of a project's files: as cover (a picture), face (a picture, for the made-up role named in role; copied into the film as its face), place or prop (a picture, for placeId/propId, or a new one called name), product (a commercial's product picture), music (a sound under the cut) or cut (into the cut's media, ready to drag onto the timeline in Edit). Ask the person before changing a face, place or the music they chose.", { filmId: z.string(), fileId: z.string(), as: z.enum(['cover', 'face', 'place', 'prop', 'product', 'music', 'cut']), role: z.string().optional(), placeId: z.string().optional(), propId: z.string().optional(), name: z.string().optional() }, ({ filmId, fileId, ...use }) => films.useFile(filmId, fileId, use))
+tool('remove_project_file', "Take a file off a project's Files tab. The file stays where it is, and whatever it was used for keeps it.", { filmId: z.string(), fileId: z.string() }, ({ filmId, fileId }) => films.removeFile(filmId, fileId))
 tool('create_film', `Start a short-film project. script (optional) is screenplay text: a scene starts with a heading like "INT. POTTERY STUDIO - DAY", a name in capitals on its own line with words under it is dialogue, other paragraphs are action. ${LIVE_FILM}`, {
   name: z.string().default('Untitled film'),
   logline: z.string().default(''),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   targetSeconds: z.number().min(10).max(3600).default(120),
-  script: z.string().optional()
-}, (args) => films.create(args))
+  script: z.string().optional(),
+  kind: z.enum(['short', 'open']).default('short').describe('open: an empty project, a folder of files (add_project_files) that becomes a film or commercial later with update_film kind')
+}, ({ kind, ...args }) => films.create({ ...args, kind, ...(kind === 'open' && args.name === 'Untitled film' ? { name: 'Untitled project' } : {}) }))
 tool('get_film', 'A short-film project with its brief, cast, locations, props, look, scenes and every shot (what we see, camera, speaker and line, seconds, prompt, character) and where each shot is: state.status draft, ready, rendering, pick (previews to choose from, in state.candidates), finishing, finished (state.final) or error. Totals add it up.', { filmId: z.string() }, ({ filmId }) => films.view(filmId))
 tool('update_film', `Change a film's brief or assets: name, logline, aspect, targetSeconds, look {notes, loras:[{name, strength}]}, cast [{characterId, as, outfit}] (a made-up person no preset plays is {characterId: null, as, description, face, outfit}; outfit is what they wear in every sketch and shot of the film, and changing it marks their sketches to redraw and their prompts to write again), locations and props [{name, description, pictures:[paths]}]. Lists replace the old ones whole. ${LIVE_FILM}`, {
   filmId: z.string(),
@@ -788,11 +902,12 @@ tool('update_film', `Change a film's brief or assets: name, logline, aspect, tar
   aspect: z.enum(Object.keys(ASPECTS)).optional(),
   targetSeconds: z.number().min(10).max(3600).optional(),
   step: z.enum(['idea', 'story', 'cast', 'board', 'film', 'watch']).optional().describe('The wizard step the person sees'),
+  kind: z.enum(['short', 'ad']).optional().describe('Only for an empty project (kind open): make it a short film or a commercial; its files stay'),
   look: z.object({ notes: z.string().optional(), loras: z.array(z.object({ name: z.string(), strength: z.number() })).optional() }).optional(),
   cast: z.array(z.object({ characterId: z.string().nullable(), as: z.string().optional(), description: z.string().optional(), face: z.string().nullable().optional(), outfit: z.string().optional().describe('What they wear in this film: garments, colours, materials') })).optional(),
   locations: z.array(z.object({ id: z.string().optional(), name: z.string(), description: z.string().optional(), pictures: z.array(z.string()).optional() })).optional(),
   props: z.array(z.object({ name: z.string(), description: z.string().optional(), pictures: z.array(z.string()).optional() })).optional(),
-  settings: z.object({ picture: z.string().optional().describe("The picture family that draws this film's sketches, places and faces (list_image_models ids), or auto"), speed: z.enum(['quality', 'balanced', 'fast', 'low']).nullable().optional().describe("Create's speed preset for every shot's previews and finish; null keeps 0.4 MP previews and a 2 MP finish"), video: z.enum(['h3', 'ltx']).optional().describe('The video model that films every shot: h3 (MiniMax H3, the default) or ltx (LTX 2.5: quicker, for animation; films from each shot\'s sketch; prompts must be written again for it: write_film_outfits rewritePrompts, or write_film_shot_prompt per shot)') }).optional().describe("The film's own models and speed.")
+  settings: z.object({ picture: z.string().optional().describe("The picture family that draws this film's sketches, places and faces (list_image_models ids), or auto"), speed: z.enum(['quality', 'balanced', 'fast', 'low']).nullable().optional().describe("Create's speed preset for every shot's previews and finish; null keeps 0.4 MP previews and a 2 MP finish"), video: z.enum(['h3', 'ltx']).optional().describe('The video model that films every shot: h3 (MiniMax H3, the default) or ltx (LTX 2.5: quicker, for animation; films from each shot\'s sketch; prompts must be written again for it: write_film_outfits rewritePrompts, or write_film_shot_prompt per shot)'), pictureModel: z.string().nullable().optional().describe("One checkpoint of the picked picture family (list_image_models lists each family's models) instead of its first, for example a fine-tune next to the original. Needs settings.picture set to that family; null goes back to the first. Changing it marks drawn sketches to redraw"), pictureLoras: z.array(z.object({ name: z.string(), strength: z.number().default(1) })).optional().describe("LoRAs for every picture drawn for the film: shot sketches, made-up faces, places and their angles, the look book's props (list_my_loras names; use the person's favourite strength). Only LoRAs of the picture model's family are sent; others stay on the list unsent. Changing it marks drawn sketches to redraw. [] clears it") }).optional().describe("The film's own models (picture family and checkpoint), speed and picture LoRAs.")
 }, ({ filmId, ...patch }) => films.update(filmId, patch))
 tool('set_film_script', `Replace a film's script (screenplay text, see create_film). Scenes are read from it; scenes that didn't change keep their shots, changed ones are marked stale. Speakers who share a first name with a character preset join the cast, and the scene headings add locations. ${LIVE_FILM}`, { filmId: z.string(), script: z.string().min(1) }, ({ filmId, script }) => films.setScript(filmId, script))
 tool('write_film_script', `Draft a film's script with the writer chosen in Settings → Prompt writer from its idea (idea, else the film's logline), its cast and its target length. It replaces the script, so ask before writing over one the person wrote. Takes a minute or two. ${LIVE_FILM}`, { filmId: z.string(), idea: z.string().optional() }, ({ filmId, idea }) => films.writeScript(filmId, { idea }))
@@ -888,6 +1003,11 @@ tool('export_shot_list', "A film's shot list: md (Markdown, a table per scene) o
   format: z.enum(['md', 'csv']).default('md'),
   prompts: z.boolean().optional().describe('Include each shot prompt (csv has them unless false)')
 }, ({ filmId, format, prompts }) => ({ text: films.shotList(filmId, format, { prompts }) }))
+tool('estimate_project_file', "What saving a film as one .ivproject file would hold, without saving it: about how big it is, the files that go in (chosen finals, the edit's media, sketches, faces, place pictures, music; takes and voices only when asked), the LoRAs and models it needs by name (never packed) and anything left out. Saving and opening a project file are done in the IV Studio window (Projects), so the person picks where it goes and what it carries.", {
+  filmId: z.string(),
+  previews: z.boolean().optional().describe('Also each shot\'s newest takes'),
+  voices: z.boolean().optional().describe('Also its voices and spoken lines (a voice is someone\'s own)')
+}, ({ filmId, previews, voices }) => estimatePack(filmId, { dataDir: DATA, films, edits }, { previews: !!previews, voices: !!voices }))
 tool('edit_film_shot', `Change a shot (any of action, staging, camera, ends, characters, speaker, line, seconds, prompt, character, stage), add one after it (add: true, with the new shot's fields), remove it (remove: true) or move it within its scene (move: -1 or 1). stage is the staging board's plan: its exact screen-side words become staging and camera, and lineWarnings says when two people swap sides from the scene's previous staged shot. After changing what happens, write_film_shot_prompt rewrites its prompt. A change to action, staging, camera or stage marks an existing sketch sketchStale: filming starts without it until sketch_film_shots redraws it. ${LIVE_FILM}`, {
   filmId: z.string(),
   sceneId: z.string(),
@@ -916,7 +1036,9 @@ tool('render_film_shot', 'Hunt previews for one shot (3 by default; an ordinary 
 })
 tool('render_film_scene', 'Hunt previews for every shot in a scene (or, without sceneId, the whole film) that has a prompt and nothing rendered yet. Ask the person first: each shot is minutes of GPU time.', { filmId: z.string(), sceneId: z.string().optional(), previews: z.number().int().min(1).max(3).default(3), fromSketch: z.boolean().default(true), room: z.boolean().default(true), previs: z.boolean().default(true) }, async ({ filmId, sceneId, ...opts }) => {
   if (readSettings(BASE).target !== 'cloud') await voices.release()
-  return { items: await films.renderScene(filmId, sceneId, opts) }
+  const items = await films.renderScene(filmId, sceneId, opts)
+  // the AMD crash guard (GitHub #94): one shot at a time here, so ComfyUI can be freed before each
+  return films.heldBack ? { items, note: `The AMD crash guard is on, so one shot goes to ComfyUI at a time. ${films.heldBack} more shot${films.heldBack === 1 ? ' waits' : 's wait'}: call render_film_scene again when this one has finished.` } : { items }
 })
 tool('finish_film_shot', 'Finish take n of a shot\'s latest previews at 2 MP (with its spoken line as the sound when it has one).', { filmId: z.string(), shotId: z.string(), candidate: z.number().int().min(1).max(3), megapixels: z.number().min(0.5).max(4).default(2), upscale2x: z.boolean().default(false) }, ({ filmId, shotId, candidate, ...opts }) => films.finish(filmId, shotId, candidate, opts))
 tool('make_animatic', `The storyboard as a film before anything is filmed: each sketch held for its shot's length with a slow push-in, the shot's spoken line where it has one, and the words on screen (a shot with no sketch shows its action on a dark card). A few seconds on this PC, free. voice: first say every line whose character has a voice (the voice engine, about 5-40 s a line). Returns the file, its length and how many shots have sketches and spoken lines; show it to the person before filming. ${LIVE_FILM}`, { filmId: z.string(), voice: z.boolean().default(false) }, ({ filmId, voice }) => films.animatic(filmId, { voice }))
@@ -1221,12 +1343,12 @@ tool('export_edit', `Render the whole edit to one MP4 (H.264 + AAC) in Videos\\I
   exporting.set(editId, st)
   edits
     .export(editId, outDir || path.join(VIDEOS(), 'Edits'), (p) => (st.progress = +p.toFixed(3)))
-    .then((f) => Object.assign(st, { state: 'done', progress: 1, file: f }))
+    .then(async (f) => (await cleanExport(f), Object.assign(st, { state: 'done', progress: 1, file: f })))
     .catch((err) => Object.assign(st, { state: /cancel/i.test(err.message) ? 'cancelled' : 'failed', error: err.message }))
   return st
 })
 tool('export_edit_for_editors', "Hand an edit to a real editor: writes the timeline as FCP 7 XML (Premiere Pro and DaVinci Resolve import it), FCPXML 1.10 (Resolve, Final Cut Pro) and a CMX3600 EDL of V1, with every file it uses copied into a Media folder beside them and the folder zipped to send (zip false to skip). Carries every track, clip timing and trims, pictures, clip volume, hidden, muted and locked tracks, markers, and titles (as markers, and as text in the FCPXML). Fades and title styling don't carry over. Into Videos\IV Studio\Edits, or outDir.", { editId: z.string(), outDir: z.string().optional(), zip: z.boolean().optional() }, ({ editId, outDir, zip }) =>
-  exportInterchange(edits.get(editId), outDir || path.join(VIDEOS(), 'Edits'), { zip: zip !== false })
+  exportInterchange(edits.get(editId), outDir || path.join(VIDEOS(), 'Edits'), { zip: zip !== false, clean: cleanExport })
 )
 tool('get_edit_export', 'Progress of an export started with export_edit (state running, done, failed or cancelled; file when done).', { editId: z.string() }, ({ editId }) => {
   const st = exporting.get(editId)
@@ -1319,7 +1441,8 @@ tool('list_character_trainings', `Characters being designed or trained (the Char
 tool('get_character_training', 'A character training: face candidates, scene stills, clips (with render status and files), the cost estimate, training progress, checkpoints and tests.', { trainingId: z.string() }, ({ trainingId }) => trainingView(trainingId))
 tool('create_character_training', `Start designing a new invented character. ${TRAIN_HOW}`, {
   name: z.string().min(1),
-  who: z.string().default('a woman in her thirties').describe('Kind of person, e.g. "a man in his fifties" (no face details here)')
+  who: z.string().default('a woman in her thirties').describe('Kind of person, e.g. "a man in his fifties" (no face details here)'),
+  kind: z.enum(['character', 'style']).default('character').describe('style: a style LoRA from the person\'s own pictures (add_training_files, then start_training); no face or clips steps')
 }, (args) => trainingView(trainings.create(args).id))
 tool('update_character_training', 'Change the name, trigger word (3-12 letters/numbers, made up), who, face description, consent (true only if the person confirmed their pictures/clips are of an invented person or someone who agreed), or the voice sample path.', {
   trainingId: z.string(),
@@ -1557,7 +1680,7 @@ tool('set_workflow_model', 'Choose the H3 model one workflow uses (Settings -> M
   return { chosen: studio.models }
 })
 tool('list_choices', 'Character LoRAs and RefMods the ComfyUI can load (for save_character and the refmods of a request).', {}, () => studio.choices())
-tool('save_character', 'Add a character, or update one by id. A character is a bible (bible.js): name, who they are (about), their look and manner in words, their voice, pictures (add_character_pictures) and what each model uses: an H3 LoRA (lora from list_choices, with its trigger word; more H3 LoRAs in h3Loras) or a RefMod. A new character needs a name and at least one of: a LoRA with its trigger, a RefMod, or a look in words (add pictures right after). Each model then picks what it can use (get_character shows it). Only invented characters, or real people who agreed to it.', {
+tool('save_character', 'Add a character, or update one by id. A character is a bible (bible.js): name, who they are (about), their look and manner in words, their voice, pictures (add_character_pictures) and what each model uses: an H3 LoRA (lora from list_choices, with its trigger word; more H3 LoRAs in h3Loras) or a RefMod, and their own LoRAs for any open picture model (pictureLoras: make_image and film sketches load them when that model draws them). A new character needs a name and at least one of: a LoRA with its trigger, a RefMod, or a look in words (add pictures right after). Each model then picks what it can use (get_character shows it). Only invented characters, or real people who agreed to it.', {
   id: z.string().regex(/^[a-z0-9_-]{2,32}$/).describe('Short id, e.g. "tess"'),
   name: z.string().min(1).optional(),
   about: z.string().optional().describe('One line: who they are, e.g. "a jazz singer in her thirties"'),
@@ -1569,11 +1692,15 @@ tool('save_character', 'Add a character, or update one by id. A character is a b
   strength: z.number().min(0).max(1.5).optional(),
   trigger: z.string().min(2).optional().describe('The trigger word the LoRA was trained on; prompts write {char} for it'),
   h3Loras: z.array(z.object({ name: z.string(), strength: z.number().min(0).max(1.5).default(0.8) })).optional().describe('More H3 LoRAs loaded with the main one (a style, an outfit), replacing the list'),
+  pictureLoras: z
+    .record(z.enum(PICTURE_MODELS.map((m) => m.id)), z.array(z.object({ name: z.string(), strength: z.number().min(0).max(1.5).default(0.8), trigger: z.string().optional().describe('The word(s) the LoRA was trained on') })))
+    .optional()
+    .describe("The character's LoRAs for open picture models, by model (flux3, flux2, krea2, moss, qwen21, zimage, sdxl, h3image): each replaces that model's list, [] takes them off. Names from list_loras for that family"),
   pictureRoles: z.record(z.enum(ROLES)).optional().describe('Picture id -> role (face, three-quarter, profile, full body, expression, outfit, other); ids from get_character'),
   voiceRefmod: z.string().nullable().optional(),
   visualRefmod: z.string().nullable().optional(),
   voiceId: z.string().nullable().optional().describe('A voice from list_voices: the voice speak_line uses for this character; null for none')
-}, async ({ id, h3Loras, pictureRoles, ...fields }) => {
+}, async ({ id, h3Loras, pictureLoras, pictureRoles, ...fields }) => {
   if (fields.voiceId) voices.get(fields.voiceId)
   if (fields.voiceId === null) fields.voiceDeclined = true
   const list = studio.characters()
@@ -1582,12 +1709,16 @@ tool('save_character', 'Add a character, or update one by id. A character is a b
   if (!next.name) throw new Error('A new character needs a name.')
   if (!old && !(next.lora && next.trigger) && !next.refmod && !next.look && !next.about) throw new Error('A new character needs a LoRA with its trigger word, a RefMod, or their look in words (then add pictures with add_character_pictures).')
   if (next.lora && !next.trigger) throw new Error('A LoRA needs its trigger word.')
-  const { loras, refmods } = fields.refmod || fields.lora || h3Loras ? await studio.choices() : { loras: [], refmods: [] }
+  const { loras, refmods } = fields.refmod || fields.lora || h3Loras || pictureLoras ? await studio.choices() : { loras: [], refmods: [] }
   const has = (l) => loras.some((x) => x.replace(/\\/g, '/') === l.replace(/\\/g, '/'))
   if (fields.refmod && !refmods.includes(fields.refmod)) throw new Error(`ComfyUI has no RefMod "${fields.refmod}". list_choices shows them.`)
   if (fields.lora && !has(fields.lora)) throw new Error(`ComfyUI has no LoRA "${fields.lora}". list_choices shows them.`)
   for (const l of h3Loras || []) if (!has(l.name)) throw new Error(`ComfyUI has no LoRA "${l.name}". list_choices shows them.`)
   if (h3Loras) next.models = { ...(next.models || {}), h3: { ...(next.models?.h3 || {}), loras: h3Loras } }
+  for (const [fam, list] of Object.entries(pictureLoras || {})) {
+    for (const l of list) if (!has(l.name)) throw new Error(`ComfyUI has no LoRA "${l.name}". list_loras shows them.`)
+    next.models = { ...(next.models || {}), [fam]: { ...(next.models?.[fam] || {}), loras: list.map((l) => ({ name: l.name, strength: l.strength, trigger: l.trigger || '' })) } }
+  }
   if (pictureRoles) {
     for (const pid of Object.keys(pictureRoles)) if (!(next.pictures || []).some((p) => p.id === pid)) throw new Error(`${next.name} has no picture ${pid} (get_character lists them).`)
     next.pictures = (next.pictures || []).map((p) => (pictureRoles[p.id] ? { ...p, role: pictureRoles[p.id] } : p))
@@ -1599,10 +1730,8 @@ tool('save_character', 'Add a character, or update one by id. A character is a b
 // What each model uses of a character (bible.js showFor), with whether their LoRA is in ComfyUI when that's known.
 const whatModelsUse = (c, loras) => {
   const exists = loras ? (n) => loras.some((l) => l.replace(/\\/g, '/').toLowerCase() === String(n).replace(/\\/g, '/').toLowerCase()) : () => true
-  return Object.fromEntries(Object.entries(BIBLE_MODELS).map(([k, m]) => {
-    const s = showFor(m.engines[0], c, { exists })
-    return [k, { model: m.label, uses: s.way, label: s.label, pictures: (s.pictures || []).map((p) => ({ file: p.file, role: p.role })), words: s.words || null, note: s.note || null }]
-  }))
+  const row = (label, s) => ({ model: label, uses: s.way, label: s.label, ...(s.loras && s.way === 'lora' ? { loras: s.loras, ...(s.trigger ? { trigger: s.trigger } : {}) } : {}), pictures: (s.pictures || []).map((p) => ({ file: p.file, role: p.role })), words: s.words || null, note: s.note || null })
+  return Object.fromEntries([...Object.entries(BIBLE_MODELS).map(([k, m]) => [k, row(m.label, showFor(m.engines[0], c, { exists }))]), ...PICTURE_MODELS.map((m) => [m.id, row(m.label, showFor(m.id, c, { exists }))])])
 }
 tool('get_character', "One character's whole bible: who they are, their look and manner in words, voice, pictures (with ids and roles) and, per model, what that model uses to show them (H3: its LoRA or RefMod, else their face picture as a reference, else words; Seedance 2.5 and Flash: up to 3 pictures, face, three-quarter and full body first, plus their look in words).", { id: z.string() }, async ({ id }) => {
   const c = studio.characters().find((x) => x.id === id)
@@ -1647,9 +1776,20 @@ tool('review_take', "Review one take against its prompt, as a director would: th
 })
 process.on('exit', () => voices.release())
 studio.beforeRender = () => voices.release()
+// Unload before renders (GitHub #98): the OpenAI-compatible writer's server lets its model go, if the person asked.
+// The Unload address comes from Settings; its own key from this server's environment (IV_STUDIO_UNLOAD_KEY), since
+// only the app can unseal the one saved in Settings. The unload is checked against this PC's free GPU memory.
+const unloadGpuFree = gpuFreeReader({ comfy: () => studio.comfy })
+studio.releaseWriter = () => releaseWriterServer({ ...openaiServerOf(readSettings(BASE)), unloadUrl: readSettings(BASE).openaiUnloadUrl || '', unloadKey: process.env.IV_STUDIO_UNLOAD_KEY || '' }, { gpuFree: unloadGpuFree })
 // Seedance and other partner nodes run on the key in this server's environment (the app keeps its own sealed); in
 // IV Studio's chat, the key the app lends for a paid step (chatPaid)
 studio.partnerKey = () => process.env.COMFY_ORG_API_KEY || chatKey || null
+// in IV Studio's chat: the Higgsfield plan and fal.ai picture routes the app set up for this turn (chatPaid)
+if (CHAT_HF_CLI) studio.higgsfieldCli = () => new HiggsfieldPlan(CHAT_HF_CLI)
+if (CHAT_FAL) {
+  studio.falKey = () => chatFalKey
+  studio.falReady = () => true
+}
 tool('voice_status', `Whether IV Studio's voice engine is set up (${VOICE_ENGINES.map((e) => `${e.label}: ${e.note}`).join(' ')} Whisper large-v3 turbo, MIT, reads the words in recordings). installed false: ask the person to press Set up voices on Audio > Voices, or run setup_voices with their OK.`, {}, () => voices.status())
 tool('setup_voices', "Set up IV Studio's voice engine once: a Python environment with PyTorch and VoxCPM, plus the VoxCPM2 and Whisper models, about 12 GB of free downloads into IV Studio's data folder (roughly 5-15 minutes). Ask the person first. Returns when done.", {}, () => voices.setup())
 tool('list_voices', 'Every saved voice: id, name, kind (designed, clone, ready), engine, seed, reference recording and its words, and which characters use it.', {}, async () => {
@@ -1731,16 +1871,27 @@ tool('get_music', 'One song, brought up to date: status (queued, running, succes
 const sounds = new Sounds({ studio, dataDir: DATA, probe: (f) => edits.probe(f) })
 tool('sound_status', "Whether this PC's ComfyUI can make sounds: its two models and nodes. The person downloads missing ones on Audio > Sounds.", {}, () => sounds.status())
 tool('write_sound', 'Turn a few words into a full sound description and a length, with the person\'s prompt writer (Settings).', { idea: z.string(), kind: z.enum(SOUND_KINDS.map((k) => k.id)).default('sfx') }, (args) => sounds.write(args))
-tool('make_sound', `Make a sound effect, ambience, one-shot or short music loop on this PC (free, local). Kinds: ${SOUND_KINDS.map((k) => `${k.id} (${k.label.toLowerCase()}, about ${k.seconds} s)`).join(', ')}. Describe the source, material, space and how it moves over time. takes makes 1-${SOUND_LIMITS.takes} variations at once. Returns the sound at once; follow with get_sound until status is success, then each take's file goes on an edit with add_media (A2 under the music).`, {
+tool('make_sound', `Make a sound effect, ambience, one-shot or short music loop on this PC (free, local). Kinds: ${SOUND_KINDS.map((k) => `${k.id} (${k.label.toLowerCase()}, about ${k.seconds} s)`).join(', ')}. Describe the source, material, space and how it moves over time. takes makes 1-${SOUND_LIMITS.takes} variations at once. Returns the sound at once; follow with get_sound until status is success, then each take's file goes on an edit with add_media (A2 under the music). For part of an edit (the editor's Sound for this stretch): give editId, from and to (timeline seconds, a stretch of ${STRETCH.min} to ${STRETCH.max} s) and kind sfx, ambience or both; it is made to the stretch's length as one take, and get_sound puts it on a free audio track at from once it's finished (a new track if none is free; the clips' own sound is never changed). An H3 clip's prompt holds its overall_soundscape, a good start for the description. ${LIVE}`, {
   description: z.string(),
-  kind: z.enum(SOUND_KINDS.map((k) => k.id)).default('sfx'),
+  kind: z.enum([...SOUND_KINDS.map((k) => k.id), 'both']).default('sfx').describe('both: effects and ambience in one sound, only with editId'),
   seconds: z.number().min(SOUND_LIMITS.min).max(SOUND_LIMITS.max).optional(),
   takes: z.number().int().min(1).max(SOUND_LIMITS.takes).default(1),
   name: z.string().optional(),
-  seed: z.number().int().min(0).optional()
-}, async (args) => (readSettings(BASE).target === 'cloud' || (await voices.release()), sounds.create(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)))))
+  seed: z.number().int().min(0).optional(),
+  editId: z.string().optional().describe('Make it for part of this edit (get_edit)'),
+  from: z.number().optional().describe('With editId: where the stretch starts, timeline seconds'),
+  to: z.number().optional().describe('With editId: where it ends')
+}, async ({ editId, from, to, ...args }) => {
+  const release = () => (readSettings(BASE).target === 'cloud' ? null : voices.release())
+  const opts = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined))
+  // the same as the editor's Sound for this stretch (main/index.js soundForEdit); get_sound lands it
+  if (editId != null) return soundForStretch({ sounds, edits, release }, { ...opts, editId, from, to })
+  if (opts.kind === 'both') throw new Error('kind both is for part of an edit: give editId, from and to, or make the effect and the ambience as two sounds.')
+  await release()
+  return sounds.create(opts)
+})
 tool('list_sounds', 'Every sound made in IV Studio, newest first: status, kind, description, length, seed and its takes (files) once finished.', {}, async () => ({ items: await sounds.list() }))
-tool('get_sound', 'One sound, brought up to date: status, progress, and its takes (files) once finished.', { soundId: z.string() }, ({ soundId }) => sounds.get(soundId))
+tool('get_sound', 'One sound, brought up to date: status, progress, and its takes (files) once finished. A sound made for part of an edit lands on its audio track here once finished (place.landed is the clip id, place.track its track).', { soundId: z.string() }, async ({ soundId }) => (await landPlaced({ sounds, edits }, soundId)).sound)
 tool('delete_sound', 'Delete a sound and its files (a sound still being made is stopped).', { soundId: z.string() }, ({ soundId }) => sounds.delete(soundId))
 tool('cancel_music', 'Stop a song that is still being made. Never touches other ComfyUI work.', { songId: z.string() }, ({ songId }) => music.cancel(songId))
 tool('rename_music', 'Rename a song.', { songId: z.string(), name: z.string().min(1) }, ({ songId, name }) => music.rename(songId, name))
@@ -1838,15 +1989,16 @@ tool('save_recipe', "Save something that worked as a recipe: a button on IV Stud
 }, (args) => saveRecipe(BASE, args))
 tool('list_recipes', 'The recipes on the Dashboard: name, instruction, note.', {}, () => ({ items: listRecipes(BASE) }))
 tool('delete_recipe', 'Remove a recipe from the Dashboard. Ask the person first.', { id: z.string() }, ({ id }) => removeRecipe(BASE, id))
-tool('list_image_models', `The image models on this PC's ComfyUI, by family: ${IMAGE_FAMILIES.map((f) => f.label).join(', ')}; plus ${CODEX_FAMILY.label} (family chatgpt, model "${CODEX_MODEL}"), made by ChatGPT through the person's own Codex on their ChatGPT plan, ready when Codex is installed and signed in, even with ComfyUI off. Each family lists its checkpoints (pass one as make_image model), whether it is ready (and what's missing), whether it can edit, its licence, its sizes (megapixels it works at) and, where the maker gives them, tips for writing its prompt: follow a family's tips when you write for it.`, {}, () => images.status())
-tool('make_image', "Make pictures on this PC (free, local), or with ChatGPT through the person's Codex (model \"chatgpt-images\": their ChatGPT plan, no ComfyUI, about half a minute a picture; up to 4 refs; no LoRAs, seed, steps or size, and aspect is the shape). mode generate: from the prompt. mode edit: change refs (local picture paths) with the prompt as the instruction; only families with edit true can. loras: the family's LoRAs (list_loras, model-only). Returns the set at once; follow with get_image until status is success, then use its files (use one as a shot's first frame: generate_previews mode frames with a media picture).", {
-  mode: z.enum(['generate', 'edit']).default('generate'),
-  model: z.string().describe('A checkpoint from list_image_models, or "chatgpt-images" for ChatGPT Images'),
-  prompt: z.string().describe('generate: describe the picture. edit: what to change, and what to keep.'),
+tool('list_image_models', `The image models on this PC's ComfyUI, by family: ${IMAGE_FAMILIES.map((f) => f.label).join(', ')}; plus ${CODEX_FAMILY.label} (family chatgpt, model "${CODEX_MODEL}"), made by ChatGPT through the person's own Codex on their ChatGPT plan, ready when Codex is installed and signed in, even with ComfyUI off. In IV Studio's own chat it also lists the paid picture routes the person has set up: Nano Banana 3 on their Higgsfield plan (model "hf-nano-banana-3", priced in Higgsfield plan credits) when Higgsfield's CLI is on this PC, and the fal.ai models on their fal.ai key (${FAL_FAMILIES.map((f) => `${f.label} "${f.id}"`).join(', ')}; priced in dollars) when a fal.ai key is saved. A route that isn't listed isn't set up yet: tell the person to set it up in Settings → Providers in the IV Studio window, never that IV Studio can't do it. Each family lists its checkpoints (pass one as make_image model), whether it is ready (and what's missing), whether it can edit, whether it can make a new picture from references (reference, referenceMax, referenceNote when it can't), its licence, its sizes (megapixels it works at) and, where the maker gives them, tips for writing its prompt: follow a family's tips when you write for it.`, {}, () => images.status())
+tool('make_image', "Make pictures on this PC (free, local), or with ChatGPT through the person's Codex (model \"chatgpt-images\": their ChatGPT plan, no ComfyUI, about half a minute a picture; up to 4 refs; no LoRAs, seed, steps or size, and aspect is the shape). mode generate: from the prompt. mode edit: change refs (local picture paths) with the prompt as the instruction; the result keeps the first picture's shape; only families with edit true can. mode reference: a NEW picture made from refs (each one a person, an object, a place or a look; say which in roles), in the aspect and megapixels asked for, whatever the pictures' own shapes; only families with reference true can, up to their referenceMax pictures; name the pictures in the prompt the family's way (MiniMax H3 Image <Picture 1>, Qwen Image 2.1 <image1>, Nano Banana \"the first image\", Seedream \"Image 1\", the others \"image 1\"). loras: the family's LoRAs (list_loras, model-only). Paid routes (IV Studio's chat only, when list_image_models lists them): \"hf-nano-banana-3\" on the person's Higgsfield plan and the fal.ai models (fal-...) on their fal.ai key; each shows the person an Allow card with its exact price first, and runs only if they Allow it (don't ask them in words as well). Returns the set at once; follow with get_image until status is success (stay with it: a ChatGPT, Higgsfield or fal.ai set stops if the chat's turn ends first), then use its files (use one as a shot's first frame: generate_previews mode frames with a media picture).", {
+  mode: z.enum(['generate', 'edit', 'reference']).default('generate'),
+  model: z.string().describe('A checkpoint from list_image_models, "chatgpt-images" for ChatGPT Images, or (in IV Studio\'s chat, when listed) "hf-nano-banana-3" for Nano Banana 3 on the person\'s Higgsfield plan or a fal.ai model\'s id (fal-...) on their fal.ai key'),
+  prompt: z.string().describe('generate: describe the picture. edit: what to change, and what to keep. reference: the new picture, bringing each reference in by its name.'),
   negative: z.string().optional(),
-  refs: z.array(z.string()).optional().describe('edit: absolute paths of the pictures to edit (Qwen Image 2.1: up to 3; Krea 2: 1; Flux: up to 6; MiniMax H3 Image: up to 16, called <Picture 1>, <Picture 2>... in the prompt)'),
+  refs: z.array(z.string()).optional().describe('edit: absolute paths of the pictures to edit (Qwen Image 2.1: up to 3; Krea 2: 1; Flux: up to 6; MiniMax H3 Image: up to 16, called <Picture 1>, <Picture 2>... in the prompt). reference: absolute paths of the reference pictures (list_image_models referenceMax per family; Krea 2 takes 2, the place first)'),
+  roles: z.array(z.enum(['person', 'object', 'place', 'style', 'outfit'])).optional().describe('reference: what each picture in refs is, in the same order (person, object, place, style or outfit); kept with the set'),
   loras: z.array(z.object({ name: z.string(), strength: z.number().min(0).max(2).default(1) })).optional(),
-  aspect: z.enum(Object.keys(IMAGE_ASPECTS)).default('1:1'),
+  aspect: z.enum(Object.keys(IMAGE_ASPECTS)).default('1:1').describe("generate and reference: the picture's shape. edit keeps the first picture's shape"),
   megapixels: z.number().min(0.25).max(20).default(1).describe('Most families 0.25 to 4; MiniMax H3 Image 4 to 16 (best at 16, weak below 4)'),
   count: z.number().int().min(1).max(4).default(1),
   seed: z.number().int().min(0).optional(),
@@ -1856,14 +2008,17 @@ tool('make_image', "Make pictures on this PC (free, local), or with ChatGPT thro
   scheduler: z.string().optional().describe("One of list_image_models' schedulers; leave out for the family's own"),
   textEncoder: z.string().optional().describe("One of list_image_models' textEncoders (the family's fits.textEncoders are made for it); leave out for the family's own (its te field). Not for SDXL"),
   vae: z.string().optional().describe("One of list_image_models' vaes (the family's fits.vaes are made for it); leave out for the family's own (its vae field)"),
+  character: z.string().optional().describe("A character's id (list_characters): the model loads that character's own LoRAs for it (get_character models.<family>) and {char} in the prompt becomes their trigger word and name. With no LoRA for this model, a family that can make a picture from references is shown their face picture (a generate becomes a reference), else their look in words. Cloud models get their name and look in words"),
   name: z.string().optional()
-}, async (args) => (readSettings(BASE).target === 'cloud' || (await voices.release()), images.create(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)))))
+}, async ({ roles, ...args }) => (readSettings(BASE).target === 'cloud' || (await voices.release()), images.create({ ...Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)), ...(roles?.length ? { cards: roles } : {}) })))
 tool('picture_tools_status', 'Which one-step picture tools this PC\'s ComfyUI can run (inpaint, relight, removebg, upscale, depth) and what each still needs; also the relight presets and depth outputs.', {}, () => images.toolsStatus())
-tool('picture_tool', 'Run a one-step tool on a picture on this PC (free, local); the result joins the picture gallery (follow with get_image). inpaint: mask is a picture, white where to change, and prompt says what that part becomes (Flux 3 Klein). relight: light is one of the relight presets\' words (picture_tools_status), with optional direction, quality, brightness, color (their words too) and details (Qwen Image Edit 2509 + Relight LoRA). removebg: the subject on transparency, a PNG (BiRefNet). upscale: scale 2 or 4 with restored detail (SeedVR2). depth: output depth_colored, depth, normal_opengl or normal_directx (MoGe-2).', {
+tool('picture_tool', 'Run a one-step tool on a picture on this PC (free, local); the result joins the picture gallery (follow with get_image). inpaint: mask is a picture, white where to change, and prompt says what that part becomes; a close-up of it is redrawn and blended back, so the rest stays pixel for pixel. model picks the picture model (picture_tools_status lists the ready ones; leave out for the best one) and way is change (it sees what is there and alters it) or fill (the part is wiped first: something new there, or to take something out). relight: light is one of the relight presets\' words (picture_tools_status), with optional direction, quality, brightness, color (their words too) and details (Qwen Image Edit 2509 + Relight LoRA). removebg: the subject on transparency, a PNG (BiRefNet). upscale: scale 2 or 4 with restored detail (SeedVR2). depth: output depth_colored, depth, normal_opengl or normal_directx (MoGe-2).', {
   tool: z.enum(['inpaint', 'relight', 'removebg', 'upscale', 'depth']),
   image: z.string().describe('Absolute path of the picture'),
   mask: z.string().optional().describe('inpaint: absolute path of the mask picture, white where to change'),
   prompt: z.string().optional().describe('inpaint: what the painted part becomes'),
+  model: z.enum(['flux3', 'qwen21', 'flux2', 'krea2', 'h3image']).optional().describe('inpaint: which picture model; leave out for the best ready one'),
+  way: z.enum(['change', 'fill']).optional().describe('inpaint: change what is there (default), or fill the part with something new'),
   light: z.string().optional(),
   direction: z.string().optional(),
   quality: z.string().optional(),

@@ -11,13 +11,22 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, pow
 import { attachContextMenu } from './contextmenu'
 import { Higgsfield, KEYS_PAGE as HIGGSFIELD_KEYS_PAGE, normalizeKey as normalizeHiggsfieldKey } from '../service/higgsfield.js'
 import { CLI_PAGE as HIGGSFIELD_CLI_PAGE, findHiggsfieldCli, HiggsfieldPlan } from '../service/higgsfieldcli.js'
+import { DriverGpu, gpuFreeReader, gpuReading, isLocalComfy } from '../service/gpustat.js'
+import { ProviderLibrary } from '../service/providerlib.js'
+import { onDisk, posterable, Posters } from '../service/posters.js'
+import { vtHear, vtStatus, vtWarm } from '../service/voicetype.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { writeImagePrompt } from '../service/imagewriter'
-import { comfyFolders, dataLocation, incognitoDir, readSettings, resourcesDir, videosFolderOf, PROMPT_WRITERS, writerFor, writerOf, writeSettings } from '../service/paths'
+import { guessCard } from '../service/refguess'
+import { readSwap } from '../service/swapread'
+import { comfyFolders, dataLocation, incognitoArgs, incognitoDir, newIncognitoTicket, readSettings, startIncognito, resourcesDir, videosFolderOf, PROMPT_WRITERS, writerFor, writerOf, writeSettings } from '../service/paths'
 import { cleanTopBar } from '../renderer/src/topbar'
+// the Incognito guard: hidden from screen capture, the lock, the panic key, leaving when idle (incognitoguard.js)
+import { createGuard } from './incognitoguard'
+import { GUARD_KEYS, publicGuard } from '../service/incognitoguard'
 // the settings as one tool sees them: its own writer (settings.writers[tool]) in place of Settings → Prompt writer's
 const toolSettings = (s, tool) => (s.writers?.[tool] ? { ...s, promptEngine: s.writers[tool] } : s)
 // a saved quick final keeps only these, and the list at most 8
@@ -36,7 +45,7 @@ import { applyChatEvent, applyUsage, spokenText as spoken, ATTACH_EXTENSIONS, at
 import { pasteMessage, skillMarkdown, readGuide } from '../service/agent'
 import { Cloud, GPUS, MODAL_VERSION } from '../service/cloud'
 import { SetupProgress, about } from '../service/setupprogress'
-import { RunPod, GPUS as RUNPOD_GPUS, VOLUME_PER_GB_MONTH } from '../service/runpod'
+import { RunPod, GPUS as RUNPOD_GPUS, VOLUME_PER_GB_MONTH, diskFullWords } from '../service/runpod'
 import { CloudPrep, cloudCatalog, roomOnVolume } from '../service/cloudprep'
 import { CloudVoiceEngine } from '../service/cloudvoice'
 import { MODEL_GROUPS, recommend, scanHardware } from '../service/hardware'
@@ -52,34 +61,44 @@ import { frameOf } from '../service/covers.js'
 import { Productions } from '../service/productions'
 import { Reels } from '../service/reel'
 import { MusicVideos } from '../service/musicvideo'
+import { TEXT_SIZES, UI_SIZES, zoomFor } from '../service/uisize'
 import { Keyframes } from '../service/keyframes'
 import { AnimalCams } from '../service/animalcam'
 import { Cutouts } from '../service/cutout'
+import { FrameRepair } from '../service/framerepair'
+
 import { Reframes } from '../service/reframe'
 import { offeredFx, CLIP_FX, FreefieldApps } from '../service/freefield'
 import { DEFAULT_TRACKS } from '../service/timeline'
 import { SCENE_KINDS, SIZZLE_FORMATS, Sizzles } from '../service/sizzle'
 import { captureSite } from '../service/sitecapture'
 import { initUpdater, updateState, MANUAL as UPDATE_MANUAL } from './updater'
+import { incognitoData } from './incognitodata'
+import { loraFinderHandlers } from './lorafind'
 import { AppUpdate, ComfyChecker, FIRST_CHECK_MS, TICK_MS } from '../service/appupdate'
 import { MediaTools } from '../service/media'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { ModelInstaller, hfLoginFrom, setSavedHfToken } from '../service/models'
-import { CONTEXT_IR_PRICE, localChat, localWriterModel, normalizeOllamaUrl, ollamaExe, ollamaIsLocal, ollamaStatus, pullModel, setOllamaSource, unloadOllama } from '../service/prompter'
-import { normalizeApiBase, openaiStatus, parseHeaders, setLlmSource } from '../service/llm'
+import { DEROPE_ID, DEROPE_LICENCE, DEROPE_MODEL_ID, deropeAccepted } from '../service/derope'
+import { UPSCALER_2D_ID, upscalerPick } from '../service/remote'
+import { bootLocalWriter, CONTEXT_IR_PRICE, localChat, localWriterModel, normalizeOllamaUrl, ollamaExe, ollamaIsLocal, ollamaLoaded, ollamaStatus, pullModel, setOllamaSource, unloadOllama } from '../service/prompter'
+import { normalizeApiBase, normalizeUnloadUrl, openaiStatus, parseHeaders, releaseWriterServer, setLlmSource } from '../service/llm'
 import { checkOpenrouterKey, openrouterLlm, openrouterModels, OPENROUTER_KEYS_PAGE } from '../service/openrouter'
 import { Fal, FAL_KEYS_PAGE, normalizeFalKey } from '../service/fal'
 import { askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, writerName } from '../service/filmcraft'
-import { Studio } from '../service/studio'
+import { Studio, jobInFlight } from '../service/studio'
+import { IV_CLOUD_ON } from '../service/ivcloudswitch.js'
 import { cleanStretchFile, Ranker } from '../service/ranking'
 import { exportInterchange } from '../service/interchange'
+import { EXT as PROJECT_EXT, estimatePack, missingFrom, openProjectFile, pack as packProject } from '../service/projectfile'
 import { RECOMMENDED, recommendedManifest, recommendedOnDisk } from '../service/recommended'
 import { Turnarounds } from '../service/turnaround'
 import { Describer } from '../service/describe'
 import { SoftMouth } from '../service/softmouth'
 import { Reviewer } from '../service/review'
 import { Previs } from '../service/previs'
-import { findFizgig, LOCAL_TRAIN, RUNPOD_TRAIN_GPUS, SCENES, TALKS, TRAIN_DEFAULTS, TRAIN_GPUS, Trainings } from '../service/training'
+import { findFizgig, LOCAL_TRAIN, RUNPOD_TRAIN_GPUS, SCENES, TALKS, TRAIN_DEFAULTS, TRAIN_GPUS, TRAIN_PRESETS, Trainings } from '../service/training'
+import { TrainQueue } from '../service/trainqueue'
 import { Shinobi } from '../service/shinobi'
 import { CharacterCatalog } from '../service/characters'
 import { Replace, RESOLUTIONS, MAX_CHARACTERS, DEFAULT_TONE, OPENJUTSU } from '../service/replace'
@@ -92,8 +111,9 @@ import { Rebuilds } from '../service/rebuild'
 import { Voices } from '../service/voices'
 import { ACE_KEYS, monoDecoder, Music, MUSIC_DEFAULTS, MUSIC_ENGINES, REMIX } from '../service/music'
 import { SOUND_ENGINE, SOUND_KINDS, SOUND_LIMITS, Sounds } from '../service/sounds'
-import { STRETCH, STRETCH_KINDS, checkStretch, placeSound } from '../service/soundhere'
+import { STRETCH, STRETCH_KIND_WORDS, checkStretch, landPlaced, placeSound, promptForMedia, soundForStretch, soundWordsFromPrompt } from '../service/soundhere'
 import { Images } from '../service/images'
+import { lineFacts, pictureFacts, songFacts, soundFacts } from '../service/libraryfacts'
 import { RefMods } from '../service/refmods'
 import { Civitai, CIVITAI_SITES, LORA_FAMILIES, LORA_SORTS, LORA_TAGS } from '../service/civitai'
 import { Comfy } from '../service/comfy'
@@ -102,12 +122,20 @@ import { budgetOf, readLedger, spentToday, startSpendDesk, todayLabel } from '..
 import { listRecipes, removeRecipe } from '../service/recipes'
 import { Batches, batchReport, batchState } from '../service/batches'
 import { planLimit, Queue } from '../service/queue'
+import { clockWords, isFinal, OPEN as QUEUE_OPEN } from '../service/queuemath'
+import { finalLabel, rerunBlock, rerunRequest } from '../service/finals'
 import { makeDailies } from '../service/dailies'
 import { infoFor, priceGraph } from '../service/pricing'
 import { checkKey as checkComfyCloudKey, COMFY_CLOUD, summarise as summariseComfyCloud } from '../service/comfycloud'
+import { ivCloudAsker } from './ivcloudspend'
+import { checkIvCloudUse, isIvCloudLink, ivCloudApi, ivCloudApiFor, ivCloudEstimator, IvCloudSignIn, ivCloudSignOut, onIvCloud, readSamples, withoutIvCloudLinks } from './ivcloudauth'
 import { Usage } from '../service/usage'
+import { bulkDeleter, trashTo } from '../service/bulkdelete'
+import { Space } from '../service/space'
 import { createNewsletter, fileStore, NEWSLETTER_PAGE } from '../service/newsletter'
 import { estimate, estimateLine, samples, shapeOfPlan } from '../service/timing'
+import { makeReport, REPORT_ISSUES_URL, reportFileName } from '../service/report'
+import { chatChoice, chatModelGroups, choicePatch } from '../service/chatmodels'
 
 // An app opened from Finder gets a short PATH (/usr/bin:/bin:/usr/sbin:/sbin), so the tools IV Studio runs (Claude
 // Code, Codex, Ollama, git) and what they need (node) would not be found; add the usual install folders.
@@ -176,28 +204,37 @@ const agentsStatus = () => {
 }
 // Settings and keys live in BASE. Everything made lives in DATA: BASE itself, or BASE\incognito while
 // Incognito is on (see incognitoDir). The switch takes a restart, so one run never mixes the two.
+// IV Studio always opens in the normal space: only the switch's own restart, carrying its one-use ticket, opens
+// in Incognito (startIncognito), so nobody opening the app sees what was made in private.
 // A moved data folder that isn't there (its drive unplugged) is asked about first thing (below); until then
 // this run reads the default folder and writes nothing.
 const BASE = LOCATION.missing ? LOCATION.defaultDir : LOCATION.dir
 // the writer's Ollama: Settings → Prompt writer → Ollama address (prompter.js)
 setOllamaSource(() => readSettings(BASE).ollamaUrl)
-const INCOGNITO = !!readSettings(BASE).incognito
+const INCOGNITO = startIncognito(BASE, process.argv, { write: !LOCATION.missing })
 const DATA = INCOGNITO ? incognitoDir(BASE) : BASE
 let ivWorkspace
 let pendingWorkspaceArgs = process.argv
-app.on('open-url',(event,url)=>{event.preventDefault();pendingWorkspaceArgs=[url];ivWorkspace?.capture([url])})
+// IV Workspace handoffs from a link or a second launch. IV Cloud's sign-in page links back here too
+// (iv-studio://ivcloud/...): those only bring the window forward, never a handoff.
+const captureWorkspace=(args)=>{args=withoutIvCloudLinks(args);pendingWorkspaceArgs=args;ivWorkspace?.capture(args)}
+app.on('open-url',(event,url)=>{event.preventDefault();if(isIvCloudLink(url)){win?.show();win?.focus();return}captureWorkspace([url])})
 // Downloads and exports: Videos\IV Studio, or a folder inside the Incognito data
 const videosDir = () => videosFolderOf(readSettings(BASE), { incognito: INCOGNITO, dataDir: DATA, videos: app.getPath('videos') })
 let win = null
 let studio = null
-// Settings → Accessibility → Text size: the whole window scales, like browser zoom
-const TEXT_SIZES = { normal: 1, large: 1.15, larger: 1.3 }
+let guard = null // the Incognito guard (incognitoguard.js), made just before the main window
+// Settings → Incognito: renders kept out of ComfyUI, Local only, clean exports, Shred and auto-delete (incognitodata.js)
+let incogData = null
+let busyNow = () => []
+// Settings → Accessibility → Text size and Interface size: the whole window scales, like browser zoom (uisize.js)
 let refitZoom = () => {}
 let stopWatch = null
 let installer = null
 let recInstaller = null // the Recommended LoRAs shelf (recommended.js), into this PC's ComfyUI
 let turnarounds = null // turnaround sheets (turnaround.js)
 let describer = null // Library search by what's in a file (describe.js)
+let providerLib = null // renders made on a provider outside IV Studio, in the Library (providerlib.js)
 let softMouth = null // a reference video's mouths blurred (softmouth.js)
 let trainings = null
 let replace = null
@@ -209,6 +246,7 @@ let sounds = null
 let images = null
 let civitai = null
 let runpodWake = null // starts a RunPod pod when the last one idled off (set up with the cloud handlers)
+let ivCloudAsk = null // asks the window IV Cloud's price before a render (cloud:ask; set up with the cloud handlers)
 let cloudPrepFor = null // (provider, comfy) => the CloudPrep for the person's own cloud (set up with the cloud handlers)
 let cloudVoice = null // () => the voice engine on the person's own cloud while rendering there, else null (cloud handlers)
 const pending = new Set() // job ids the window is waiting on
@@ -230,11 +268,16 @@ function noteJob(before, job) {
   }
 }
 let ranker = null // ranks finished previews (ranking.js), set up with the services it reads
+// Finals (GitHub #86): before the window closes, whether to say that Finals only run while IV Studio is open
+let finalsOnClose = null
+let closingAnyway = false
 let reviewer = null // reviews a take against its brief (review.js)
 let webBridge = null // the browser door, opened only when IV_STUDIO_WEB is on (webbridge.js)
 
 function send(channel, payload) {
-  broadcast(channel, payload)
+  // a locked Incognito window hears nothing but the guard's own events; the desktop sink applies the same rule
+  if (guard?.sendBlocked(channel)) return
+  broadcast(channel, payload) // every sink: the desktop windows and the browser (src/service/webbridge.js)
 }
 
 // ---------- the chat in its own window ----------
@@ -271,7 +314,7 @@ function openChatWindow() {
     title: 'IV Studio · Chat',
     icon: path.join(resourcesDir(path.join(app.getAppPath(), 'resources')), 'icon.png'),
     titleBarStyle: 'hidden',
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: BG, symbolColor: '#f1ede5', height: 40 } }),
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: BG, symbolColor: '#f1ede5', height: 39 } }),
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
   attachContextMenu(chatWin.webContents, { Menu, clipboard, shell })
@@ -317,14 +360,21 @@ const keyStore = createKeyStore({ dataDir: DATA, safeStorage, headless: envFlag(
 const seal = keyStore.seal
 const unseal = keyStore.unseal
 // the OpenAI-compatible prompt writer (llm.js): its address and model, with the key and headers unsealed here
-const llmOf = (s) => {
-  // OpenRouter (Settings → Providers holds its key) writes through the same OpenAI-compatible code
-  if (s.promptEngine === 'openrouter') return openrouterLlm(s, unseal(s.openrouterKey))
+const openaiServerOf = (s) => {
   let headers = {}
   try {
     headers = parseHeaders(unseal(s.openaiHeaders) || '')
   } catch {}
-  return { provider: s.promptEngine === 'openai' ? 'openai' : 'ollama', url: s.openaiUrl, model: s.openaiModel, vision: !!s.openaiVision, key: unseal(s.openaiKey) || '', headers }
+  return { provider: s.promptEngine === 'openai' ? 'openai' : 'ollama', url: s.openaiUrl, model: s.openaiModel, vision: !!s.openaiVision, key: unseal(s.openaiKey) || '', headers, unload: !!s.openaiUnload }
+}
+// Unload before renders (GitHub #98): the writer's settings plus the optional Unload address and its own key, and
+// this PC's free GPU memory to check the unload with (gpustat.js: the driver's count, else a local ComfyUI's)
+const writerUnloadOf = (s) => ({ ...openaiServerOf(s), unloadUrl: s.openaiUnloadUrl || '', unloadKey: unseal(s.openaiUnloadKey) || '' })
+const unloadGpuFree = gpuFreeReader({ comfy: () => studio?.comfy })
+const llmOf = (s) => {
+  // OpenRouter (Settings → Providers holds its key) writes through the same OpenAI-compatible code
+  if (s.promptEngine === 'openrouter') return openrouterLlm(s, unseal(s.openrouterKey))
+  return openaiServerOf(s)
 }
 setLlmSource(() => llmOf(readSettings(BASE)))
 
@@ -347,8 +397,12 @@ function makeStudio() {
   const s = readSettings(BASE)
   const onRunPod = s.target === 'cloud' && s.cloudProvider === 'runpod'
   const onComfyCloud = s.target === 'cloud' && s.cloudProvider === 'comfycloud'
+  // IV Cloud (ivcloud.js): IV's own GPUs through the IV Cloud API, signed in with this PC's sealed token
+  const ivc = onIvCloud(s) ? ivCloudApiFor(s, { unseal, testCopy: TEST_COPY }) : null
   // a RunPod pod's address changes with every pod; until one is up the waker (below) starts one on first use
-  const cloud = onComfyCloud
+  const cloud = ivc
+    ? { ivCloud: ivc }
+    : onComfyCloud
     ? { comfyUrl: COMFY_CLOUD, comfyApiKey: comfyCloudKey(s) }
     : onRunPod
     ? { comfyUrl: s.runpod?.url || 'https://iv-studio-pod-asleep.proxy.runpod.net', comfyToken: unseal(s.runpodToken) }
@@ -361,6 +415,10 @@ function makeStudio() {
   studio.freeAfterRender = () => readSettings(BASE).freeAfterRender !== false
   // Settings — ComfyUI — Manage its ComfyUI remotely: models and packs are that PC’s job, not this one’s
   studio.remoteManage = () => remoteManageOn(studio.comfy.url)
+  // Settings → Your PC → AMD crash guard (GitHub #94, amdcrash.js): on unless turned off; only acts on Windows with an AMD card
+  studio.amdCrashGuard = () => readSettings(BASE).amdCrashGuard !== false
+  // Settings → Your PC → Latent upscaler (remote.js upscalerPick): 2D when its model is here, else 3D
+  studio.upscalerPick = () => upscalerPick(readSettings(BASE))
   // Setup → Not used (GitHub #53)
   studio.notUsed = () => readSettings(BASE).setupNotUsed || []
   // Settings → Your PC → First renders: the size every hunt uses when it names none of its own
@@ -370,13 +428,27 @@ function makeStudio() {
     const s = readSettings(BASE)
     return { enhancer: savedEnhancer(s, process.platform), resolution: s.shotPrefs?.enhanceResolution ?? null }
   }
+  // opt-ins the person accepted the terms of in this window (deroping's non-commercial licence, derope.js)
+  studio.optInOk = (name) => (name === DEROPE_ID ? deropeAccepted(readSettings(BASE)) : false)
   if (onRunPod) studio.comfy.waker = () => runpodWake?.()
+  // IV Cloud holds credits for a run by how long it should take: from this person's own cloud renders like it
+  if (ivc) studio.comfy.estimator = ivCloudEstimator(() => readSamples(path.join(DATA, 'jobs')))
+  // and asks before each run what it would hold (ivcloudspend.js): the window, or the spending limit for tonight's Finals
+  if (ivc) studio.comfy.askSpend = ivCloudAsker({ me: () => ivc.me(), ask: (d) => (ivCloudAsk ? ivCloudAsk(d) : Promise.resolve(false)), settings: () => readSettings(BASE), dataDir: DATA })
+  if (INCOGNITO && incogData) studio.attachVault(incogData.vaultFor(() => studio))
   // the person's own cloud: model lists without a GPU, and a render's models and LoRAs put there first (cloudprep.js)
   if (s.target === 'cloud' && (onRunPod || ((s.cloudProvider || 'modal') === 'modal' && s.cloud?.url))) {
     const comfy = studio.comfy
     let prep = null
     const get = () => (prep ||= cloudPrepFor?.(onRunPod ? 'runpod' : 'modal', comfy) || null)
-    comfy.prep = { objectInfo: (cls) => (get() ? get().objectInfo(cls) : comfy.realObjectInfo(cls)), prepare: (g) => get()?.prepare(g) }
+    // live: whether a cloud GPU is up right now (asked without starting one); recheck: the model lists asked for again
+    // when one is (Check again on Characters, #111)
+    comfy.prep = {
+      objectInfo: (cls) => (get() ? get().objectInfo(cls) : comfy.realObjectInfo(cls)),
+      prepare: (g) => get()?.prepare(g),
+      live: async () => (get()?.provider.live ? !!(await get().provider.live()) : true),
+      recheck: () => (get()?.provider.live ? get().freshen({ force: true }) : null)
+    }
   }
   studio.comfy.folders = comfyFolders(s, INCOGNITO)
   if (trainings) trainings.studio = studio
@@ -390,6 +462,8 @@ function makeStudio() {
   if (civitai) civitai.comfy = new Comfy(s.comfyUrl)
   // nothing of IV Studio's own holds the GPU while ComfyUI renders (see Studio.makeRoom)
   studio.beforeRender = () => (describer?.pause(), voices?.release())
+  // Unload before renders (GitHub #98): the OpenAI-compatible writer's server (Strata) lets its model go, if asked
+  studio.releaseWriter = () => releaseWriterServer(writerUnloadOf(readSettings(BASE)), { gpuFree: unloadGpuFree })
   // Seedance and other partner nodes: the person's Comfy.org key, read when a render needs it (never sent to the window)
   studio.partnerKey = () => unseal(readSettings(BASE).comfyApiKey)
   // MAGI-2 (magi.js): the person's Higgsfield API key, read only here when a render needs it (never sent to the window,
@@ -403,10 +477,10 @@ function makeStudio() {
   }
   // soft mouth on video references (softmouth.js), with Shinobi's Python and the face models
   studio.softMouth = (file) => (softMouth ? softMouth.make(file) : Promise.reject(new Error('Soft mouth isn’t ready yet.')))
-  if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, remoteManage: () => remoteManageOn(studio.comfy.url), onUpdate: (u) => send('models:update', u) })
+  if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, remoteManage: () => remoteManageOn(studio.comfy.url), onUpdate: (u) => send('models:update', u), optInOk: (n) => !!studio.optInOk?.(n) })
   if (!recInstaller?.running) recInstaller = new ModelInstaller({ comfy: new Comfy(s.comfyUrl), manifest: recommendedManifest(), remoteManage: () => remoteManageOn(s.comfyUrl), onUpdate: (u) => send('recommended:update', u) })
   stopWatch = studio.watch((msg) => {
-    if (msg.type === 'progress' || msg.type === 'executing' || msg.type === 'execution_success' || msg.type === 'execution_error') pump()
+    if (msg.type === 'progress' || msg.type === 'executing' || msg.type === 'executed' || msg.type === 'execution_success' || msg.type === 'execution_error') pump()
     // a live preview step: to the window, keyed by the prompt (the shot page and the queue match it to their job)
     if (msg.type === 'iv_live') send('jobs:live', msg.data)
   })
@@ -467,7 +541,7 @@ function createWindow() {
     titleBarStyle: 'hidden',
     // Windows and Linux draw their window buttons on the right over the bar; a Mac its traffic lights on the
     // left, centred in the 40 px bar (the bar leaves room for them)
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: BG, symbolColor: '#f1ede5', height: 40 } }),
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: BG, symbolColor: '#f1ede5', height: 39 } }),
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
   // right-click: Cut, Copy, Paste and the rest, as in any other program (contextmenu.js)
@@ -504,31 +578,61 @@ function createWindow() {
     app.on('child-process-gone', (_e, d) => d.type === 'GPU' && d.reason !== 'clean-exit' && recover(`graphics process gone: ${d.reason} (exit ${d.exitCode}); reloading`))
   }
   // A bigger window gets a bigger interface, so a full-screen window on a large monitor isn't a small laptop-sized
-  // layout in one corner. Pages are laid out for about 1600 x 1000; past that everything scales up together (like
-  // browser zoom, so the layout's own breakpoints still apply), to 150% at most.
+  // layout in one corner; Settings → Accessibility → Interface size can hold it at 100% or make it smaller instead
+  // (GitHub #115, ultrawide screens), and Text size scales on top (uisize.js zoomFor).
   let zoomTimer = null
   const fitZoom = () => {
     if (!win || win.isDestroyed()) return
     const [w, h] = win.getContentSize()
-    // Settings → Accessibility → Text size scales on top
-    const scale = TEXT_SIZES[readSettings(BASE).textSize] || 1
-    const z = Math.round(Math.min(1.5, Math.max(1, Math.min(w / 1600, h / 1000))) * scale * 20) / 20
+    const { textSize, uiSize } = readSettings(BASE)
+    const z = zoomFor({ w, h, textSize, uiSize })
     if (Math.abs(win.webContents.getZoomFactor() - z) < 0.01) return
     win.webContents.setZoomFactor(z)
-    // the window buttons are drawn by the system over the 40 px bar: keep them the bar's (scaled) height
+    // the window buttons are drawn by the system over the 40 px bar: keep them the bar's (scaled) height less its
+    // 1 px bottom line, so the line under the title bar runs under the buttons too (the buttons are a solid block)
     try {
       if (process.platform === 'darwin') win.setWindowButtonPosition({ x: 14, y: Math.round(20 * z - 7) })
-      else win.setTitleBarOverlay({ color: BG, symbolColor: '#f1ede5', height: Math.round(40 * z) })
+      else win.setTitleBarOverlay({ color: BG, symbolColor: '#f1ede5', height: Math.round(39 * z) })
     } catch {}
   }
   for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(ev, () => (clearTimeout(zoomTimer), (zoomTimer = setTimeout(fitZoom, 120))))
   win.webContents.on('did-finish-load', fitZoom)
   refitZoom = fitZoom
   if (TEST_COPY) win.on('page-title-updated', (e) => e.preventDefault())
-  win.on('close', () => writeSettings({ window: win.getBounds() }, BASE))
+  win.on('close', (e) => {
+    writeSettings({ window: win.getBounds() }, BASE)
+    // Finals waiting for tonight, or running, only run while IV Studio is open: ask once (GitHub #86)
+    const why = !closingAnyway ? finalsOnClose?.() : null
+    if (!why) return
+    const pick = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Keep IV Studio open', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Finals', message: why, detail: 'Finals run only while IV Studio is open. Nothing is lost if you quit: they wait for the next time it is open at their start time, or for Start now.' })
+    if (pick === 0) {
+      e.preventDefault()
+      win.minimize()
+    } else closingAnyway = true
+  })
   if (process.env.IV_STUDIO_SMOKE) smokeTest(win, process.env.IV_STUDIO_SMOKE)
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else win.loadFile(path.join(__dirname, '../renderer/index.html'))
+  loadPage(win, !!guard?.locked)
+}
+
+// The app's page, or the Incognito lock page (?guard=lock: a fresh page that loads nothing of Incognito). A new query is
+// a new document, so going between the two never keeps the page that was there before.
+// The lock page and the app page (the Incognito guard). The lock page also moves itself on once it hears the lock is
+// gone, so two page changes can meet and cancel each other (ERR_ABORTED): look again a moment later and load the right
+// page once more if the window was left on the wrong one.
+const lastPage = new WeakMap() // window -> the page it was last sent to (lock or not), so an old retry never wins
+function loadPage(w, lock, again = true) {
+  lastPage.set(w, !!lock)
+  const p = process.env.ELECTRON_RENDERER_URL
+    ? w.loadURL(lock ? `${process.env.ELECTRON_RENDERER_URL}?guard=lock` : process.env.ELECTRON_RENDERER_URL)
+    : w.loadFile(path.join(__dirname, '../renderer/index.html'), lock ? { query: { guard: 'lock' } } : {})
+  p?.catch?.(() => {
+    if (!again) return
+    setTimeout(() => {
+      if (w.isDestroyed() || lastPage.get(w) !== !!lock) return
+      const onLock = /[?&]guard=lock/.test(w.webContents.getURL())
+      if (onLock !== !!lock || w.webContents.getURL() === '') loadPage(w, lock, false)
+    }, 400)
+  })
 }
 
 // IV_STUDIO_SMOKE=<folder> (the Linux build check): once the window has loaded, opens each sidebar page, saves a
@@ -566,7 +670,11 @@ const localCopy = (file) => studio.localCopy(file, videosDir())
 // desktop window (Electron IPC) and a browser (the web bridge's POST /api/call).
 function handle(channel, fn) {
   registerChannel(channel, fn)
-  ipcMain.handle(channel, async (_e, ...args) => invokeChannel(channel, args))
+  ipcMain.handle(channel, async (_e, ...args) => {
+    // while Incognito is locked, only the guard's own calls (and the app's basics) are answered
+    if (guard?.blocks(channel)) return { ok: false, error: 'Incognito is locked.' }
+    return invokeChannel(channel, args)
+  })
 }
 
 // Whether a key can be kept safely here, and what to say when it cannot: the keystore answers both, and it knows
@@ -630,12 +738,40 @@ function missingDataFolder() {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   if (!missingDataFolder()) return
+  incogData = incognitoData({
+    BASE,
+    DATA,
+    INCOGNITO,
+    readSettings,
+    writeSettings,
+    handle,
+    send,
+    studio: () => studio,
+    ffmpeg: ffmpegStatic.ffmpegPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`),
+    videosDir,
+    busy: () => [...busyNow(), pending.size && 'a render is running'].filter(Boolean),
+    restartNormal: () => (writeSettings({ incognito: false, incognitoTicket: null }, BASE), app.relaunch({ args: incognitoArgs(process.argv.slice(1), null) }), app.exit(0))
+  })
+  incogData.setup()
   makeStudio()
   protocol.handle('ivfile', serveFile)
-  protocol.handle('ivmedia', (req) => {
+  const posters = new Posters({ ffmpeg: ffmpegStatic.ffmpegPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`) })
+  let outputLookup = null
+  protocol.handle('ivmedia', async (req) => {
     const u = new URL(req.url)
+    // ivmedia://poster/?...: a small still of a video (posters.js). None for a cloud: the tile then loads the video
+    if (u.hostname === 'poster') {
+      if (studio.comfy.ivCloud || studio.comfy.remote || !isLocalComfy(studio.comfy.url) || !posterable(u.search)) return new Response('No still', { status: 404 })
+      const file = onDisk(readSettings(BASE).comfyOutputDir, u.search)
+      // the first one that has to go through ComfyUI also finds its output folder, so the next launch reads from disk
+      if (!file) outputLookup ||= incogData.outputRoot().catch(() => null)
+      const jpg = await posters.get(file || `${studio.comfy.url}/view${u.search}`)
+      return jpg ? new Response(jpg, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } }) : new Response('No still', { status: 404 })
+    }
     if (u.hostname !== 'view') return new Response('Not found', { status: 404 })
     const range = req.headers.get('range')
+    // IV Cloud: the file through a fresh signed link, never with the sign-in token (ivcloud.js fetchView)
+    if (studio.comfy.ivCloud) return studio.comfy.fetchView(u.search, range ? { Range: range } : {}).catch(() => new Response('Not reachable', { status: 502 }))
     return fetch(`${studio.comfy.url}/view${u.search}`, { headers: studio.comfy.headers(range ? { Range: range } : {}) })
   })
 
@@ -660,13 +796,14 @@ app.whenReady().then(async () => {
   })()
   // examplesDir: the Workflows cards' Example videos (resources/examples), played through ivfile://
   const examplesDir = path.join(resourcesDir(path.join(app.getAppPath(), 'resources')), 'examples')
-  handle('app:info', () => ({ examplesDir, version: app.getVersion(), platform: process.platform, dataDir: DATA, dataSource: LOCATION.missing ? 'default' : LOCATION.source, portable: PORTABLE, mcp: mcpCommand(), testCopy: TEST_COPY, incognito: INCOGNITO, links }))
+  handle('app:info', () => ({ examplesDir, version: app.getVersion(), platform: process.platform, dataDir: DATA, dataSource: LOCATION.missing ? 'default' : LOCATION.source, portable: PORTABLE, mcp: mcpCommand(), testCopy: TEST_COPY, incognito: INCOGNITO, localOnly: incogData.localOnly(), links }))
   // The window never sees the Comfy.org or Civitai key, only whether one is saved.
   // CIVITAI_API_KEY in the environment (the container's .env) works when no key was saved in Settings
   const civitaiEnvKey = () => String(process.env.CIVITAI_API_KEY || '').trim() || null
   const publicSettings = (s) => {
-    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, higgsfieldKey, openrouterKey, falKey, ...rest } = s
-    return { ...rest, hasOpenrouterKey: !!openrouterKey, hasFalKey: !!falKey, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey || !!civitaiEnvKey(), civitaiKeyFromEnv: !civitaiKey && !!civitaiEnvKey(), hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
+    // IV Cloud's sign-in token stays here too: the window sees only hasIvCloudToken
+    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, ivCloudToken, openaiKey, openaiHeaders, openaiUnloadKey, higgsfieldKey, openrouterKey, falKey, incognitoTicket: _it, ...rest } = s
+    return publicGuard({ ...rest, hasIvCloudToken: !!ivCloudToken, hasOpenrouterKey: !!openrouterKey, hasFalKey: !!falKey, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey || !!civitaiEnvKey(), civitaiKeyFromEnv: !civitaiKey && !!civitaiEnvKey(), hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders, hasOpenaiUnloadKey: !!openaiUnloadKey })
   }
   const comfyKey = () => unseal(readSettings(BASE).comfyApiKey)
   // Anonymous usage counting and the cloud beta signup (usage.js): both off until the person says yes. A test copy
@@ -738,8 +875,9 @@ app.whenReady().then(async () => {
     refreshAccount()
     return saved
   })
-  // Settings → Prompt writer → OpenAI-compatible: { key?, headers? } ('' removes one). Headers are "Name: value" lines.
-  handle('settings:setOpenaiSecrets', ({ key, headers } = {}) => {
+  // Settings → Prompt writer → OpenAI-compatible: { key?, headers?, unloadKey? } ('' removes one). Headers are "Name: value"
+  // lines. unloadKey: the Unload address's own key (GitHub #98), sent only there.
+  handle('settings:setOpenaiSecrets', ({ key, headers, unloadKey } = {}) => {
     const patch = {}
     if (key !== undefined) {
       const k = String(key || '').trim()
@@ -751,6 +889,11 @@ app.whenReady().then(async () => {
       parseHeaders(h)
       if (h && !keysSafe()) throw new Error(KEY_STORE_MISSING)
       patch.openaiHeaders = seal(h)
+    }
+    if (unloadKey !== undefined) {
+      const k = String(unloadKey || '').trim()
+      if (k && !keysSafe()) throw new Error(KEY_STORE_MISSING)
+      patch.openaiUnloadKey = seal(k)
     }
     return publicSettings(writeSettings(patch, BASE))
   })
@@ -933,6 +1076,22 @@ app.whenReady().then(async () => {
     const main = r.files.find((f) => f.kind === 'video') || r.files[0]
     return { ...r, media: main ? await edits.addMedia(main.file, { type: 'clipfx', fx, from: file, label: r.title }) : null }
   })
+  // Repair a small area of selected source frames. Both scans run locally.
+  const repairs = new FrameRepair(edits, DATA)
+  handle('frameRepair:open', async opts => ({ ...await repairs.open(opts), localOnly: incogData.localOnly() }))
+  handle('frameRepair:scan', async (id, opts) => {
+    if (opts?.mode === 'vision' && await studio.gpuBusy().catch(() => false)) throw new Error('Wait for your current render to finish before checking anatomy.')
+    return repairs.scan(id, opts, readSettings(BASE).ollamaModel)
+  })
+  handle('frameRepair:progress', id => repairs.progress(id))
+  handle('frameRepair:stop', id => repairs.stop(id))
+  handle('frameRepair:quote', (id, engine, refs) => engine ? repairs.quoteFor(id, images, incogData.localOnly(), engine, refs) : repairs.quote(id, images, incogData.localOnly()))
+  // which redraw providers this PC has set up (the panel lists only those; each still prices and asks before sending)
+  handle('frameRepair:engines', () => ({ localOnly: incogData.localOnly(), codex: true, hf: !!studio.higgsfieldPlan?.(), fal: !!studio.falKey?.(), comfy: !!studio.partnerKey?.() }))
+  handle('frameRepair:prepare', (id, plan) => repairs.prepare(id, plan))
+  handle('frameRepair:apply', (id, choices) => repairs.apply(id, choices))
+  handle('frameRepair:redraw', (id, request) => repairs.redraw(id, request, images, incogData.localOnly()))
+  handle('frameRepair:close', id => repairs.close(id))
   // Reframe: a shot or picture in a new frame shape, with what lies beyond its edges drawn (H3 / Qwen outpaint).
   const reframes = new Reframes({ dataDir: DATA, studio: () => studio, edits, images: () => images })
   handle('reframes:make', async (opts) => {
@@ -999,7 +1158,7 @@ app.whenReady().then(async () => {
   })
   // ---------- Audio: sounds (Stable Audio 3 on this PC's ComfyUI) ----------
   sounds = new Sounds({ studio, dataDir: DATA, probe: (f) => edits.probe(f) })
-  handle('sounds:meta', () => ({ kinds: SOUND_KINDS, limits: SOUND_LIMITS, engine: SOUND_ENGINE, stretch: STRETCH }))
+  handle('sounds:meta', () => ({ kinds: SOUND_KINDS, limits: SOUND_LIMITS, engine: SOUND_ENGINE, stretch: { ...STRETCH, kinds: STRETCH_KIND_WORDS } }))
   handle('sounds:status', () => sounds.status())
   handle('sounds:write', (opts) => sounds.write(opts))
   handle('sounds:create', async (opts) => {
@@ -1020,30 +1179,19 @@ app.whenReady().then(async () => {
   // Edit → right-click a clip → Sound for this stretch… (issue #60, soundhere.js): one take, made to the stretch's
   // length, that lands on a free audio track at the stretch's start when it's done, even if Edit is closed by then.
   const landSound = async (id) => {
-    const s = await sounds.get(id)
-    if (!s.place || s.place.landed || s.place.error) return s
-    if (['error', 'cancelled'].includes(s.status)) return sounds.setPlace(id, { error: s.error || 'It stopped.' })
-    const f = s.files?.[0]
-    if (s.status !== 'success' || !f) return s
-    try {
-      const e = edits.get(s.place.editId)
-      const m = { ...(await edits.addMedia(f.file, { type: 'sound', label: s.name })), name: s.name }
-      const { clip, clips } = placeSound(e, m, { ...s.place, soundId: s.id, kind: s.kind })
-      edits.save(e.id, { media: { ...e.media, [m.id]: m }, clips })
-      // an open Edit window saves its own copy half a second after each change; if that copy, made before it saw
-      // the sound, lands just after ours, the sound is put back once
+    const { sound, clip, media } = await landPlaced({ sounds, edits }, id)
+    // an open Edit window saves its own copy half a second after each change; if that copy, made before it saw
+    // the sound, lands just after ours, the sound is put back once
+    if (clip)
       setTimeout(() => {
         try {
-          const now = edits.get(e.id)
+          const now = edits.get(sound.place.editId)
           if (now.clips.some((c) => c.id === clip.id)) return
-          const again = placeSound(now, m, { ...s.place, soundId: s.id, kind: s.kind })
-          edits.save(now.id, { media: { ...now.media, [m.id]: m }, clips: again.clips })
+          const again = placeSound(now, media, { ...sound.place, soundId: sound.id, kind: sound.place.kind || sound.kind })
+          edits.save(now.id, { media: { ...now.media, [media.id]: media }, clips: again.clips })
         } catch {}
       }, 2500)
-      return sounds.setPlace(id, { landed: clip.id, track: clip.track })
-    } catch (err) {
-      return sounds.setPlace(id, { error: err.message })
-    }
+    return sound
   }
   const landing = new Set()
   const watchLanding = (id) => {
@@ -1054,14 +1202,41 @@ app.whenReady().then(async () => {
       if (!s || !s.place || s.place.landed || s.place.error) clearInterval(t), landing.delete(id)
     }, 4000)
   }
-  handle('sounds:forEdit', async ({ editId, from, to, description, kind = 'sfx', name } = {}) => {
-    if (!STRETCH_KINDS.includes(kind)) throw new Error('Pick a sound effect or an ambience.')
-    edits.get(editId)
-    const { from: at, length } = checkStretch(from, to)
-    await voices.release()
-    const s = await sounds.create({ description, kind, seconds: length, takes: 1, name, place: { editId, at, length } })
+  // kind: sfx, ambience or both. The name says which and where ("Ambience: rain on a roof (at 12.0 s)"), so the clip
+  // on the timeline and the sound on the Sounds page read as what they are. The clip's own sound stays as it is.
+  const soundForEdit = async (opts) => {
+    const s = await soundForStretch({ sounds, edits, release: () => voices.release() }, opts)
     watchLanding(s.id)
     return s
+  }
+  handle('sounds:forEdit', (opts) => soundForEdit(opts))
+  // Sounds → For part of a video: the video goes on V1 of a new edit, and the sound lands under the stretch there
+  handle('sounds:forVideo', async ({ file, from, to, ...opts } = {}) => {
+    if (!file || !fs.existsSync(file)) throw new Error('Pick a video file first.')
+    const { to: end } = checkStretch(from, to)
+    const info = await edits.probe(file).catch(() => null)
+    if (info?.duration && end > info.duration + 0.05) throw new Error(`The video is ${info.duration.toFixed(1)} s long, so the stretch has to end by then.`)
+    const label = path.basename(file).replace(/\.[^.]+$/, '')
+    const e = await edits.fromFiles(`${label} with sound`, [{ file, label }])
+    try {
+      return { edit: { id: e.id, name: e.name }, sound: await soundForEdit({ ...opts, editId: e.id, from, to }) }
+    } catch (err) {
+      // no sound on its way (the engine isn't set up, an empty description): no empty edit left behind either
+      edits.remove(e.id)
+      throw err
+    }
+  })
+  // What the clip's own render says it sounds like, to start the form from: an H3 render's soundscape fills the
+  // description; any other prompt gives a few words for Write it for me. Nothing for a file IV Studio didn't make.
+  handle('sounds:wordsFor', async ({ editId, clip, file } = {}) => {
+    let media = file ? { path: file } : null
+    if (editId && clip) {
+      const e = edits.get(editId)
+      media = e.media[e.clips.find((c) => c.id === clip)?.media] || null
+    }
+    if (!media) return null
+    const prompt = promptForMedia(studio.library(), media)
+    return prompt ? soundWordsFromPrompt(prompt) : null
   })
   // sounds asked for in an edit that were still being made when IV Studio last closed
   for (const s of sounds.all()) if (s.place && !s.place.landed && !s.place.error) watchLanding(s.id)
@@ -1103,6 +1278,8 @@ app.whenReady().then(async () => {
   })
   handle('loras:recommendedDownload', (id) => recInstaller.enqueue([id]))
   handle('loras:recommendedCancel', (id) => recInstaller.cancel(id))
+  // Find LoRAs with AI (lorafind.js): the person's writer plans the search and ranks what it finds
+  loraFinderHandlers({ handle, send, civitai, settings: () => readSettings(BASE), writerOf, localOnly: () => incogData.localOnly(), incognito: INCOGNITO, gpuBusy: () => studio.gpuBusy().catch(() => false), recommended: async () => ({ list: RECOMMENDED, onDisk: recommendedOnDisk(await new Comfy(readSettings(BASE).comfyUrl).objectInfo('LoraLoaderModelOnly').then((i) => i.LoraLoaderModelOnly?.input?.required?.lora_name?.[0] || [], () => [])) }) })
   // turnaround sheets: five views of a character from one picture
   turnarounds = new Turnarounds({ dataDir: DATA, studio: () => studio })
   handle('turnaround:status', () => turnarounds.status())
@@ -1110,20 +1287,54 @@ app.whenReady().then(async () => {
   handle('turnaround:make', (opts) => turnarounds.make(opts))
   handle('turnaround:delete', (id) => turnarounds.remove(id))
   // ---------- Library: everything made in IV Studio, in one place ----------
+  // Renders made on a provider outside IV Studio (providerlib.js): listed every 10 minutes and when the Library opens,
+  // while the person has the source on (Settings → Providers → Higgsfield plan). Listing and downloading are free.
+  providerLib = new ProviderLibrary({
+    dataDir: DATA,
+    settings: () => readSettings(BASE).providerLibrary || {},
+    higgsfieldCli: () => {
+      const exe = higgsfieldCliExe()
+      return exe ? new HiggsfieldPlan(exe) : null
+    },
+    onChange: (st) => send('library:providers', st)
+  })
+  handle('providers:status', () => providerLib.status())
+  handle('providers:sync', () => providerLib.sync({ force: true }))
+  handle('providers:download', (arg) => providerLib.download(arg))
+  handle('providers:hide', (key) => providerLib.hide(key))
+  // { on, auto } for one source; turning auto on downloads what's made from then on (the rest keep a Download button)
+  handle('providers:setPrefs', (id, patch = {}) => {
+    const all = { ...(readSettings(BASE).providerLibrary || {}) }
+    const was = all[id] || {}
+    const next = { ...was }
+    if ('on' in patch) next.on = !!patch.on
+    if ('auto' in patch) next.auto = !!patch.auto
+    if (next.auto && !was.auto) next.autoSince = new Date().toISOString()
+    all[id] = next
+    writeSettings({ providerLibrary: all }, BASE)
+    if (next.on) providerLib.sync({ force: true }).catch(() => {})
+    return providerLib.status()
+  })
+  setTimeout(() => providerLib.sync().catch(() => {}), 30000)
+  setInterval(() => providerLib.sync().catch(() => {}), 10 * 60 * 1000)
   // every Library item; each video and picture carries its description (describe.js) when it has one
   const libraryItems = () => {
     const items = studio.library().map((i) => ({ ...i, type: 'video' }))
+    items.push(...providerLib.libraryItems())
     for (const e of edits.list()) {
       for (const x of edits.get(e.id).exports || []) if (x.file && fs.existsSync(x.file)) items.push({ key: `export:${x.file}`, type: 'video', group: 'Edit exports', label: `${e.name} · ${x.format || ''} ${x.fps || ''} fps`.trim(), at: x.at, file: { path: x.file }, set: `edit:${e.id}`, setName: e.name, variant: `${x.format || 'Export'} · ${x.fps || ''} fps`, rank: 0, editId: e.id })
     }
-    for (const s of music.all()) if (s.file && fs.existsSync(s.file)) items.push({ key: `music:${s.id}`, type: 'music', group: 'Music', label: s.name, detail: `${s.engine === 'minimax' ? 'MiniMax Music 3' : 'ACE-Step 1.5'}${s.instrumental ? ' · instrumental' : ''}`, duration: s.duration, at: s.finishedAt || s.createdAt, file: { path: s.file }, set: `music:${s.id}`, setName: s.name, variant: 'Song', rank: 0 })
+    for (const s of music.all()) if (s.file && fs.existsSync(s.file)) items.push({ key: `music:${s.id}`, type: 'music', group: 'Music', label: s.name, detail: `${s.engine === 'minimax' ? 'MiniMax Music 3' : 'ACE-Step 1.5'}${s.instrumental ? ' · instrumental' : ''}`, duration: s.duration, at: s.finishedAt || s.createdAt, file: { path: s.file }, set: `music:${s.id}`, setName: s.name, variant: 'Song', rank: 0, ...songFacts(s) })
     for (const r of clipfx.runs()) if (r.status === 'success') (r.files || []).forEach((f, i) => f.kind === 'video' && fs.existsSync(f.file) && items.push({ key: `clipfx:${r.id}:${i}`, type: 'video', group: 'Effects', label: r.title, detail: `${r.label} · ${f.label}`, at: r.finishedAt || r.createdAt, file: { path: f.file }, set: `clipfx:${r.id}`, setName: r.title, variant: f.label, rank: i }))
-    for (const s of sounds.all()) (s.files || []).forEach((f, i) => fs.existsSync(f.file) && items.push({ key: `sound:${s.id}:${i}`, type: 'music', group: 'Sounds', label: s.name, detail: `Sound · ${SOUND_KINDS.find((k) => k.id === s.kind)?.label || 'Sound'}`, duration: f.duration, at: s.finishedAt || s.createdAt, file: { path: f.file }, set: `sound:${s.id}`, setName: s.name, variant: s.files.length > 1 ? `Take ${i + 1}` : 'Sound', rank: i }))
-    for (const r of images.all()) (r.files || []).forEach((f, i) => fs.existsSync(f) && items.push({ key: `image:${r.id}:${i}`, type: 'image', group: 'Images', label: r.name, detail: r.mode === 'frame' ? 'Last frame of a video' : `${r.familyLabel} · ${r.mode === 'edit' ? 'edit' : 'generate'}`, at: r.finishedAt || r.createdAt, file: { path: f }, set: `image:${r.id}`, setName: r.name, variant: `Picture ${i + 1}`, rank: i, imageId: r.id }))
-    for (const l of voices.lines()) if (fs.existsSync(l.file)) items.push({ key: `line:${l.id}`, type: 'voice', group: 'Voice lines', label: l.text, detail: l.voice, duration: l.duration, at: l.createdAt, file: { path: l.file }, set: `line:${l.id}`, setName: l.text, variant: `Seed ${l.seed}`, rank: 0 })
+    for (const s of sounds.all()) (s.files || []).forEach((f, i) => fs.existsSync(f.file) && items.push({ key: `sound:${s.id}:${i}`, type: 'music', group: 'Sounds', label: s.name, detail: `Sound · ${SOUND_KINDS.find((k) => k.id === s.kind)?.label || 'Sound'}`, duration: f.duration, at: s.finishedAt || s.createdAt, file: { path: f.file }, set: `sound:${s.id}`, setName: s.name, variant: s.files.length > 1 ? `Take ${i + 1}` : 'Sound', rank: i, ...soundFacts(s, SOUND_KINDS.find((k) => k.id === s.kind)?.label) }))
+    for (const r of images.all()) (r.files || []).forEach((f, i) => fs.existsSync(f) && items.push({ key: `image:${r.id}:${i}`, type: 'image', group: 'Images', label: r.name, detail: r.mode === 'frame' ? 'Last frame of a video' : `${r.familyLabel} · ${r.mode === 'edit' ? 'edit' : r.mode === 'reference' ? 'from references' : 'generate'}`, at: r.finishedAt || r.createdAt, file: { path: f }, set: `image:${r.id}`, setName: r.name, variant: `Picture ${i + 1}`, rank: i, imageId: r.id, imageMode: r.mode, ...pictureFacts(r, i) }))
+    for (const l of voices.lines()) if (fs.existsSync(l.file)) items.push({ key: `line:${l.id}`, type: 'voice', group: 'Voice lines', label: l.text, detail: l.voice, duration: l.duration, at: l.createdAt, file: { path: l.file }, set: `line:${l.id}`, setName: l.text, variant: `Seed ${l.seed}`, rank: 0, ...lineFacts(l) })
     return items.sort((a, b) => String(b.at).localeCompare(String(a.at)))
   }
-  handle('library:all', () => libraryItems().map((i) => (i.file?.path && describer ? { ...i, about: describer.about(i.file.path) } : i)))
+  handle('library:all', () => {
+    providerLib.sync().catch(() => {}) // a provider's newest renders arrive a moment later (library:providers)
+    return libraryItems().map((i) => (i.file?.path && describer ? { ...i, about: describer.about(i.file.path) } : i))
+  })
   // Library search by what's in a file: the local writer describes new videos and pictures while nothing renders
   describer = new Describer({
     dataDir: DATA,
@@ -1141,6 +1352,41 @@ app.whenReady().then(async () => {
   })
   describer.start()
   handle('library:describeStatus', () => describer.status())
+  // Delete from the Library (the viewer's Delete): found again here by its key, so the window never names a file to
+  // delete. all: the whole tile (every picture of a set) rather than just this version. A shot or a sequence goes the
+  // way Shots and Sequences delete one: out of IV Studio, its video files left in ComfyUI's output folder. Pictures,
+  // songs, sounds, voice lines, effect runs and edit exports take their files with them. Never while it renders.
+  handle('library:delete', async ({ key, all = false } = {}) => {
+    const item = libraryItems().find((i) => i.key === key)
+    if (!item) throw new Error('That isn’t in your Library any more.')
+    const [kind, id] = String(item.set || '').split(':')
+    // a render left queued by a ComfyUI that restarted no longer blocks it after a day (jobInFlight), as Shots shows
+    const busy = (jobs) => jobs.some((j) => j && ['queued', 'running'].includes(j.status) && jobInFlight(j, Date.now(), studio.running))
+    const jobsOf = (read) => {
+      try {
+        return read()
+      } catch {
+        return []
+      }
+    }
+    if (kind === 'project') {
+      if (busy(jobsOf(() => studio.listJobs(id)))) throw new Error('This shot is rendering. Delete it when it’s done.')
+      studio.deleteProject(id)
+    } else if (kind === 'sequence') {
+      const sq = studio.getSequence(id)
+      if (busy([...(sq.jobs || []).flatMap((j) => jobsOf(() => [studio.getJob(j, { refresh: false })])), ...(sq.projectId ? jobsOf(() => studio.listJobs(sq.projectId)) : [])])) throw new Error('This sequence is rendering. Delete it when it’s done.')
+      studio.deleteSequence(id)
+    } else if (kind === 'image') {
+      if (all) await images.delete(id)
+      else await images.deleteFile(id, item.file.path)
+    } else if (kind === 'music') await music.delete(id)
+    else if (kind === 'sound') await sounds.delete(id)
+    else if (kind === 'line') voices.deleteLine(id)
+    else if (kind === 'clipfx') clipfx.deleteRun(id)
+    else if (kind === 'edit' && item.key.startsWith('export:')) edits.removeExport(id, item.file.path)
+    else throw new Error('This can’t be deleted from the Library.')
+    return { deleted: item.key }
+  })
   handle('library:toEdit', async (item, editId = null) => putOnEdit(await localCopy(item.file), item.label.slice(0, 60), editId, item.type === 'video' ? 'iv' : item.type))
   // ---------- characters: design, clips, training on Modal, pick ----------
   // ---------- Shinobi: the agent-driven editor (OpenKatana engine), and face likeness ----------
@@ -1188,6 +1434,16 @@ app.whenReady().then(async () => {
   handle('replace:check', (mode) => replace.check(mode))
   handle('replace:run', (input) => replace.run({ ...input, character: input.characterId ? studio.characters().find((c) => c.id === input.characterId) : null }))
   handle('replace:history', () => replace.history())
+  // H3 edit (Replace → Swap people): the person's writer looks at the new person's picture and frames of the video and
+  // describes both (swapread.js). The person pressed the button, so a local writer that's off is started first.
+  // request: { video, duration, picture, who }
+  handle('replace:readSwap', async (request) => {
+    const s = readSettings(BASE)
+    const w = writerFor(s, {})
+    const writer = w.engine === 'contextir' ? writerOf({ ...s, promptEngine: 'local' }) : w
+    if (writer.engine === 'local') await bootLocalWriter(s.ollamaModel)
+    return readSwap({ writer, ...request, cpu: writer.engine === 'local' && (await studio.gpuBusy()) })
+  })
   // Remake (remake.js): Replace's engine for swapping people and changing the scene
   remake = new Remake({ studio, images, faces: shinobi, dataDir: DATA, resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')), ffmpeg: edits.ffmpeg, ffprobe: edits.ffprobe, writer: () => writerOf(readSettings(BASE)) })
   replace.remake = remake
@@ -1267,9 +1523,13 @@ app.whenReady().then(async () => {
     ffprobe: edits.ffprobe,
     onLog: (line, id) => send('training:log', { id, line }),
     onChange: (id) => send('training:changed', { id }),
-    voices
+    voices,
+    // captions for the training pictures: the local writer only (Settings -> Prompt writer), never a paid one
+    captioner: { writer: () => localWriterModel(readSettings(BASE).ollamaModel || undefined), chat: localChat },
+    // a trained style LoRA's trigger word and strength, on the LoRAs page
+    setLoraPrefs: (name, patch) => civitai.setPrefs(name, patch)
   })
-  handle('training:meta', () => ({ gpus: TRAIN_GPUS, gpusBy: { modal: TRAIN_GPUS, runpod: RUNPOD_TRAIN_GPUS, local: [LOCAL_TRAIN] }, scenes: SCENES, talks: TALKS, trainDefaults: TRAIN_DEFAULTS }))
+  handle('training:meta', () => ({ gpus: TRAIN_GPUS, gpusBy: { modal: TRAIN_GPUS, runpod: RUNPOD_TRAIN_GPUS, local: [LOCAL_TRAIN] }, scenes: SCENES, talks: TALKS, trainDefaults: TRAIN_DEFAULTS, presets: TRAIN_PRESETS }))
   // training on this PC: Fizgig's folder and the five H3 files
   handle('training:localCheck', async () => {
     const fiz = findFizgig(readSettings(BASE).fizgigFolder || '')
@@ -1321,6 +1581,16 @@ app.whenReady().then(async () => {
     return r.canceled ? trainings.get(id) : trainings.addClips(id, r.filePaths, caption)
   })
   handle('training:setCaption', (id, kind, itemId, text) => trainings.setCaption(id, kind, itemId, text))
+  handle('training:writeCaptions', (id, opts) => trainings.writeCaptions(id, opts))
+  // which local writer would write captions, and whether it can see pictures (asked before writing them on its own)
+  handle('training:captionWriter', async () => {
+    try {
+      const w = await localWriterModel(readSettings(BASE).ollamaModel || undefined)
+      return { name: w.name, vision: !!w.vision }
+    } catch (err) {
+      return { error: err.message }
+    }
+  })
   handle('training:removeItem', (id, kind, itemId) => trainings.removeItem(id, kind, itemId))
   handle('training:makeClips', (id, opts) => trainings.makeClips(id, opts))
   handle('training:remakeClips', (id, clipIds) => trainings.remakeClips(id, clipIds))
@@ -1336,7 +1606,21 @@ app.whenReady().then(async () => {
   handle('training:fetch', (id, epochs) => trainings.fetchCheckpoints(id, epochs))
   handle('training:test', (id, opts) => trainings.testCheckpoints(id, opts))
   handle('training:adopt', (id, epoch) => trainings.adopt(id, epoch))
+  // checkpoints for renders on the person's own cloud GPU go into this PC's LoRA folders, which a render uploads from
+  trainings.localLoras = () => localFolders('loras')
   handle('training:score', (id) => trainings.scoreCheckpoints(id))
+  // The training queue (GitHub #86): trainings lined up, one after another. A paid one runs only with its own OK,
+  // given in the window's confirm with its price (trainqueue.js).
+  const trainQueue = new TrainQueue({ dir: path.join(DATA, 'training-queue'), trainings, onChange: (v) => send('trainqueue:changed', v) })
+  const queueTick = () => trainQueue.tick().catch(() => {})
+  setInterval(queueTick, 15000)
+  handle('trainqueue:list', () => trainQueue.view())
+  handle('trainqueue:add', (id, run, ok) => (trainQueue.add(id, run, { ok }), queueTick(), trainQueue.view()))
+  handle('trainqueue:approve', (entryId, dollars) => (trainQueue.approve(entryId, dollars), queueTick(), trainQueue.view()))
+  handle('trainqueue:move', (entryId, dir) => trainQueue.move(entryId, dir))
+  handle('trainqueue:remove', (entryId) => trainQueue.remove(entryId))
+  handle('trainqueue:clearDone', () => trainQueue.clearDone())
+  handle('trainqueue:pause', (paused) => (trainQueue.pause(paused), queueTick(), trainQueue.view()))
 
   handle('media:probe', (file) => mediaTools.probe(file))
   handle('media:prepare', (opts) => mediaTools.prepare(opts))
@@ -1403,10 +1687,15 @@ app.whenReady().then(async () => {
   })
   handle('edits:library', () => studio.library())
   handle('edits:addOutput', async (item) => edits.addMedia(await localCopy(item.file), { type: 'iv', label: item.label }))
-  handle('edits:export', (id) => edits.export(id, path.join(videosDir(), 'Edits'), (p) => send('edits:progress', { id, progress: p })))
+  handle('edits:export', async (id) => {
+    const out = await edits.export(id, path.join(videosDir(), 'Edits'), (p) => send('edits:progress', { id, progress: p }))
+    // Clean exports (Settings → Incognito): no prompt or settings left in the file
+    await incogData.cleanExport(typeof out === 'string' ? out : out?.file)
+    return out
+  })
   handle('edits:cancelExport', (id) => edits.cancelExport(id))
   // the timeline for Premiere, Resolve and Final Cut: XML, FCPXML and an EDL, with the media copied beside them, zipped
-  handle('edits:interchange', (id, opts = {}) => exportInterchange(edits.get(id), path.join(videosDir(), 'Edits'), { zip: opts.zip !== false }))
+  handle('edits:interchange', (id, opts = {}) => exportInterchange(edits.get(id), path.join(videosDir(), 'Edits'), { zip: opts.zip !== false, clean: incogData.cleanExport }))
   handle('edits:filmstrip', (file, duration) => edits.filmstrip(file, duration))
   handle('edits:peaks', (file) => edits.peaks(file))
   // New footage from inside an edit (extend, fill/bridge, retake): placeholders on the timeline until each lands.
@@ -1442,7 +1731,7 @@ app.whenReady().then(async () => {
   // ---------- Projects (a short film from script to rough cut) ----------
   // the queue (runQueue, made further down) for paid shots and scenes; null until it exists
   const queueRef = { q: null }
-  const productions = new Productions({ oneAtATime: () => !!readSettings(BASE).oneAtATime, queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }), jobStarted: (j) => j?.id && pending.add(j.id) })
+  const productions = new Productions({ oneAtATime: () => !!readSettings(BASE).oneAtATime, queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, loras: () => civitai, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }), jobStarted: (j) => j?.id && pending.add(j.id) })
   // a film whose director was on when the app closed carries on (agentic phase 3)
   setTimeout(() => productions.resumeDirectors(), 15000)
   ivWorkspace = workspaceHost({appId:'studio',dataDir:DATA,disabled:INCOGNITO,receive:(h,w)=>receiveStudio(h,w,productions)})
@@ -1452,6 +1741,11 @@ app.whenReady().then(async () => {
   // the cover the person picks for a film (Projects' Continue posters)
   handle('productions:coverChoices', (id) => productions.coverChoices(id))
   handle('productions:setCover', (id, file) => productions.setCover(id, file))
+  // a project's own files (Projects → Files): add from this PC or the Library, take out, use as cover, face, place...
+  handle('productions:files', (id) => productions.files(id))
+  handle('productions:addFiles', (id, items) => productions.addFiles(id, items))
+  handle('productions:removeFile', (id, fileId) => productions.removeFile(id, fileId))
+  handle('productions:useFile', (id, fileId, use) => productions.useFile(id, fileId, use))
   handle('productions:get', (id) => productions.view(id))
   handle('productions:create', (opts) => productions.create(opts))
   handle('productions:update', (id, patch) => productions.update(id, patch))
@@ -1470,15 +1764,22 @@ app.whenReady().then(async () => {
   handle('productions:speak', (id, shotId, opts) => productions.speak(id, shotId, opts))
   handle('productions:render', async (id, shotId, opts) => {
     const j = await productions.render(id, shotId, opts)
-    pending.add(j.id)
+    // (a shot waiting in the queue, GitHub #94, has no job yet: the queue's own run is followed)
+    if (j?.id) pending.add(j.id)
     return j
   })
   // Film it's paid shots, priced and lined up in the queue for the window's one confirm (nothing sent or spent here)
   handle('productions:queuePaid', (id, opts) => productions.queuePaid(id, opts))
   handle('productions:renderScene', async (id, sceneId, opts) => {
     const jobs = await productions.renderScene(id, sceneId, opts)
-    for (const j of jobs) pending.add(j.id)
+    for (const j of jobs) if (j?.id) pending.add(j.id)
     return jobs
+  })
+  // GitHub #86: every failed shot of a scene (or the film) sent again as it was; paid shots are never resent here
+  handle('productions:retryFailed', async (id, sceneId) => {
+    const r = await productions.retryFailed(id, sceneId)
+    for (const j of r.jobs) if (j?.id) pending.add(j.id)
+    return r
   })
   handle('productions:finish', async (id, shotId, candidate, opts) => {
     const j = await productions.finish(id, shotId, candidate, opts)
@@ -1488,11 +1789,15 @@ app.whenReady().then(async () => {
   handle('productions:roughCut', (id) => productions.roughCut(id))
   handle('productions:animatic', (id, opts) => productions.animatic(id, opts))
   handle('productions:useRecording', (id, shotId, file) => productions.useRecording(id, shotId, file))
+  handle('productions:useVoiceSample', (id, role, file) => productions.useVoiceSample(id, role, file))
+  handle('productions:pickVoice', (id, role, voiceId) => productions.pickVoice(id, role, voiceId))
+  handle('productions:cutAfterLine', (id, shotId) => productions.cutAfterLine(id, shotId))
   handle('productions:drawFace', async (id, role, opts) => {
     await voices.release()
     return productions.drawFace(id, role, opts)
   })
   handle('productions:useFace', (id, role, file) => productions.useFace(id, role, file))
+  handle('productions:leaveOut', (id, role) => productions.leaveOut(id, role))
   handle('productions:drawAngles', async (id, locationId, opts) => {
     await voices.release()
     return productions.drawAngles(id, locationId, opts)
@@ -1546,6 +1851,28 @@ app.whenReady().then(async () => {
     if (r.canceled || !r.filePath) return null
     fs.writeFileSync(r.filePath, (ext === 'csv' ? '\ufeff' : '') + productions.shotList(id, format))
     return r.filePath
+  })
+  // Take a project with you (projectfile.js): a film as one .ivproject file, and opening one as a new film
+  const projectDeps = () => ({ dataDir: DATA, films: productions, edits, appVersion: app.getVersion() })
+  handle('projectfile:estimate', (id, opts = {}) => estimatePack(id, projectDeps(), { previews: !!opts.previews, voices: !!opts.voices }))
+  handle('projectfile:save', async (id, opts = {}) => {
+    // Incognito's work stays in Incognito: a project file would carry its pictures and videos out
+    if (INCOGNITO) throw new Error('Project files aren’t saved in Incognito. Leave Incognito to save this film as one file.')
+    const p = productions.get(id)
+    const safe = String(p.name || 'film').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'film'
+    const r = await dialog.showSaveDialog(win, { title: 'Save the project as one file', defaultPath: path.join(app.getPath('documents'), `${safe}.${PROJECT_EXT}`), filters: [{ name: 'IV Studio project', extensions: [PROJECT_EXT] }] })
+    if (r.canceled || !r.filePath) return null
+    return packProject(id, r.filePath, projectDeps(), { previews: !!opts.previews, voices: !!opts.voices })
+  })
+  handle('projectfile:open', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Open a project file', properties: ['openFile'], filters: [{ name: 'IV Studio project', extensions: [PROJECT_EXT] }] })
+    if (r.canceled || !r.filePaths?.[0]) return null
+    const out = openProjectFile(r.filePaths[0], projectDeps())
+    // which LoRAs and RefMods this ComfyUI doesn't have; unchecked (null) when it doesn't answer in a few seconds, and
+    // never asked of a cloud ComfyUI (asking could wake a GPU)
+    out.missing = studio.comfy.remote ? null : await Promise.race([studio.choices().then((have) => missingFrom(out.needs, have)), new Promise((res) => setTimeout(() => res(null), 4000))]).catch(() => null)
+    send('productions:changed', { id: out.filmId })
+    return out
   })
   handle('window:fullScreen', (on) => {
     win.setFullScreen(!!on)
@@ -1607,23 +1934,39 @@ app.whenReady().then(async () => {
     }
   }
   const saveCloud = (patch) => writeSettings({ cloud: { ...(readSettings(BASE).cloud || {}), ...patch } }, BASE)
+  // IV Cloud's device sign-in (ivcloudauth.js): one at a time; its code goes to the window, the token is sealed
+  const ivCloudSignIn = new IvCloudSignIn({
+    makeApi: (token) => ivCloudApi(token, { testCopy: TEST_COPY }),
+    keysSafe,
+    keyStoreMissing: KEY_STORE_MISSING,
+    seal,
+    save: (patch) => writeSettings(patch, BASE),
+    openExternal: (url) => shell.openExternal(url),
+    onCode: (code) => send('cloud:ivcloudCode', code),
+    deviceName: `IV Studio on ${os.hostname()}`,
+    testCopy: TEST_COPY
+  })
   const provider = () => readSettings(BASE).cloudProvider || 'modal'
   handle('cloud:status', async () => {
     const s = readSettings(BASE)
     const { url, podId, ...rp } = s.runpod || {}
     return {
       provider: s.cloudProvider || 'modal',
+      // whether the window offers IV Cloud at all (ivcloudswitch.js)
+      ivcloudOn: IV_CLOUD_ON,
       toolkit: cloud.toolkitReady(),
       // an install from an older IV Studio: Modal's client is updated before the next setup, render or training
       toolkitVersion: cloud.toolkitReady() ? cloud.toolkitVersion() : null,
       toolkitUpdate: cloud.toolkitReady() && !cloud.toolkitCurrent() ? MODAL_VERSION : null,
-      workspace: s.cloudProvider === 'runpod' || s.cloudProvider === 'comfycloud' ? null : await cloud.workspace(),
+      workspace: s.cloudProvider === 'runpod' || s.cloudProvider === 'comfycloud' || s.cloudProvider === 'ivcloud' ? null : await cloud.workspace(),
       // while Modal's sign-in waits: its page, for when no browser opened
       signInUrl: cloud.signInUrl || null,
       signingIn: !!cloud.signing,
       cloud: s.cloud,
       runpod: { ...rp, hasKey: !!s.runpodKey, ready: !!(rp.modelsAt && s.runpodToken) },
       comfycloud: { ...(s.comfycloud || {}), hasKey: !!(s.comfyCloudKey || s.comfyApiKey), ownKey: !!s.comfyCloudKey },
+      // IV Cloud: whether this PC is signed in, and the code waiting while a sign-in waits (never the token)
+      ivcloud: { signedIn: !!unseal(s.ivCloudToken), email: s.ivcloud?.email || null, signedInAt: s.ivcloud?.signedInAt || null, signingIn: ivCloudSignIn.running, code: ivCloudSignIn.code },
       target: s.target,
       gpus: GPUS,
       runpodGpus: RUNPOD_GPUS,
@@ -1636,9 +1979,48 @@ app.whenReady().then(async () => {
   })
   handle('cloud:provider', (p) => {
     if (readSettings(BASE).target === 'cloud') throw new Error('Switch rendering to My PC first.')
-    writeSettings({ cloudProvider: ['runpod', 'comfycloud'].includes(p) ? p : 'modal' }, BASE)
+    if (p === 'ivcloud' && !IV_CLOUD_ON) throw new Error('IV Cloud isn’t open yet.')
+    writeSettings({ cloudProvider: ['runpod', 'comfycloud', 'ivcloud'].includes(p) ? p : 'modal' }, BASE)
     return p
   })
+  // ---------- IV Cloud (ivcloud.js, ivcloudauth.js): IV's own GPUs, paid with IV Cloud credits ----------
+  // Sign in: a code shown in the window (cloud:ivcloudCode) and approved on infinitevariance.ai in the browser. The
+  // token is sealed here and never goes to the window.
+  handle('cloud:ivcloudSignIn', async () => {
+    // its sign-in page isn't live while IV Cloud is switched off (ivcloudswitch.js)
+    if (!IV_CLOUD_ON) throw new Error('IV Cloud isn’t open yet.')
+    const r = await ivCloudSignIn.start()
+    // signed in again while rendering on IV Cloud: renders use the new sign-in from now on
+    if (r.email !== undefined && onIvCloud(readSettings(BASE))) makeStudio()
+    return r
+  })
+  handle('cloud:ivcloudCancelSignIn', () => ivCloudSignIn.cancel())
+  handle('cloud:ivcloudSignOut', async () => {
+    ivCloudSignIn.cancel()
+    const r = await ivCloudSignOut({ settings: readSettings(BASE), unseal, makeApi: (token) => ivCloudApi(token, { testCopy: TEST_COPY }), save: (patch) => writeSettings(patch, BASE) })
+    if (r.switchedToLocal) makeStudio()
+    return r
+  })
+  // the account (credits, plan, what a run would hold) and the plans, for the Cloud page
+  const signedInIvCloud = () => {
+    const token = unseal(readSettings(BASE).ivCloudToken)
+    if (!token) throw new Error('Sign in to IV Cloud first.')
+    return ivCloudApi(token, { testCopy: TEST_COPY })
+  }
+  handle('cloud:ivcloudAccount', async () => {
+    const api = signedInIvCloud()
+    const [me, plans] = await Promise.all([api.me(), api.plans().catch(() => null)])
+    return { me, plans }
+  })
+  handle('cloud:ivcloudPlans', () => ivCloudApi(null, { testCopy: TEST_COPY }).plans())
+  // buying credits and managing the plan happen on Stripe's pages in the browser
+  const openIvCloudPage = (url) => {
+    if (!/^https:\/\//.test(String(url || '')) && !TEST_COPY) throw new Error("IV Cloud didn't give a page to open.")
+    shell.openExternal(url)
+    return { opened: true }
+  }
+  handle('cloud:ivcloudCheckout', async (planId) => openIvCloudPage((await signedInIvCloud().checkout(planId))?.url))
+  handle('cloud:ivcloudPortal', async () => openIvCloudPage((await signedInIvCloud().portal())?.url))
   // ---------- Comfy Cloud (comfycloud.js): Comfy's hosted ComfyUI, on the person's Comfy account ----------
   handle('cloud:comfyCloudKey', async (key) => {
     const k = String(key || '').trim()
@@ -1843,6 +2225,7 @@ app.whenReady().then(async () => {
       asks.set(id, resolve)
       send('cloud:ask', { id, ...details })
     })
+  ivCloudAsk = (details) => askWindow(details)
   handle('cloud:answer', ({ id, ok }) => {
     asks.get(id)?.(!!ok)
     asks.delete(id)
@@ -1941,7 +2324,31 @@ app.whenReady().then(async () => {
       const url = await freshPod()
       await runpod.fetchModels(url, runpodToken(), entries.map((e) => e.id), { hf: hfToken(), onProgress: (f) => f.current && onEvent(f.current) })
     },
-    upload: async (file, remote) => runpod.uploadModel(await freshPod(), runpodToken(), file, remote),
+    // A full volume says so in plain words with its size (#110): before sending, when what IV Studio knows is there
+    // plus the file already passes the volume's size, and when the pod's disk fills mid-way (the gate's 507).
+    async upload(file, remote) {
+      const r = readSettings(BASE).runpod || {}
+      const vol = r.volumeId ? await runpod.volume(r.volumeId).catch(() => null) : null
+      const name = path.basename(file)
+      const size = fs.statSync(file).size
+      if (vol?.size && prep().usedBytes() + size > vol.size * 1e9) throw Object.assign(new Error(diskFullWords({ file: name, sizeGb: vol.size })), { code: 'disk_full' })
+      try {
+        return await runpod.uploadModel(await freshPod(), runpodToken(), file, remote)
+      } catch (err) {
+        if (err.code === 'disk_full' && vol?.size) err.message = diskFullWords({ file: name, sizeGb: vol.size })
+        throw err
+      }
+    },
+    // the pod IV Studio started last (settings, no asking): another one means the saved model lists are due again
+    podKey: () => readSettings(BASE).runpod?.podId || null,
+    // the running pod, when there is one that's ready: never starts one, and its gate doesn't count the reading as use
+    async live() {
+      const r = readSettings(BASE).runpod || {}
+      if (!r.url) return null
+      const h = await runpod.health(r.url)
+      if (h?.stage !== 'ready') return null
+      return { key: r.podId || h.pod || r.url, fetchInfo: () => runpod.peekInfo(r.url, runpodToken()), files: () => runpod.files(r.url, runpodToken(), { peek: true }) }
+    },
     async room(bytes) {
       const r = readSettings(BASE).runpod || {}
       const vol = r.volumeId ? await runpod.volume(r.volumeId) : null
@@ -2122,7 +2529,7 @@ app.whenReady().then(async () => {
       // the pod is up: keep its model lists, so pages can show what works without starting a GPU later
       try {
         const info = await new Comfy(url, 'iv-studio-setup', runpodToken()).realObjectInfo()
-        cloudPrepFor('runpod', null).remember(info)
+        cloudPrepFor('runpod', null).remember(info, readSettings(BASE).runpod?.podId || null)
       } catch {}
       send('cloud:log', `Ready. ${done.length} character file${done.length === 1 ? '' : 's'} uploaded. The GPU shuts itself off after ${Math.round(idleSeconds / 60)} idle minutes.`)
       return readSettings(BASE).runpod
@@ -2140,6 +2547,7 @@ app.whenReady().then(async () => {
   handle('cloud:use', (target) => {
     const s = readSettings(BASE)
     if (target === 'cloud' && s.cloudProvider === 'comfycloud' && !comfyCloudKey(s)) throw new Error('Save your Comfy API key first.')
+    checkIvCloudUse(s, target, unseal)
     if (target === 'cloud' && s.cloudProvider === 'runpod' && !(s.runpod?.modelsAt && s.runpodToken)) throw new Error('Set up RunPod first.')
     if (target === 'cloud' && (s.cloudProvider || 'modal') === 'modal' && !(s.cloud?.url && s.cloudToken)) throw new Error('Set up the cloud first.')
     writeSettings({ target: target === 'cloud' ? 'cloud' : 'local' }, BASE)
@@ -2151,6 +2559,9 @@ app.whenReady().then(async () => {
     const s = readSettings(BASE)
     // Comfy Cloud bills per run on the person's Comfy account: no GPU of theirs runs between renders
     if (provider() === 'comfycloud') return { gpu: 'Comfy Cloud', perHour: 0, running: [], hosted: true }
+    // IV Cloud bills each run in IV Cloud credits: no GPU of the person's runs between renders (ivCloud, never hosted:
+    // the meter's hosted line is Comfy Cloud's)
+    if (provider() === 'ivcloud') return { gpu: 'IV Cloud', perHour: 0, running: [], ivCloud: true }
     if (provider() === 'runpod') {
       const running = s.runpodKey ? await runpod.pods() : []
       const gpu = RUNPOD_GPUS.find((g) => g.id === (running[0]?.gpu || s.runpod?.gpu)) || RUNPOD_GPUS[0]
@@ -2164,6 +2575,7 @@ app.whenReady().then(async () => {
   handle('cloud:stop', () => {
     if (cloudBusy) throw new Error(`Still busy: ${cloudBusy}.`)
     if (provider() === 'comfycloud') throw new Error('Comfy Cloud runs no GPU of yours between renders, so there is nothing to shut down.')
+    if (provider() === 'ivcloud') throw new Error('IV Cloud runs no GPU of yours between renders, so there is nothing to shut down.')
     if (provider() === 'runpod') return runpod.stopAll()
     if (!cloud.toolkitReady()) throw new Error('The cloud tools are not installed.')
     return cloud.stopGpu()
@@ -2171,6 +2583,10 @@ app.whenReady().then(async () => {
   // Wakes the cloud GPU (a cold start loads ComfyUI; Modal holds the request until it is up).
   handle('cloud:wake', async () => {
     const t0 = Date.now()
+    if (studio.comfy.ivCloud) {
+      const stats = await studio.comfy.systemStats()
+      return { seconds: Math.round((Date.now() - t0) / 1000), gpu: stats?.devices?.[0]?.name }
+    }
     if (provider() === 'runpod') {
       studio.comfy.url = await wakeRunpod()
       const stats = await studio.comfy.req('/system_stats', { timeout: 60000 })
@@ -2191,6 +2607,8 @@ app.whenReady().then(async () => {
     const s = readSettings(BASE)
     return { ...(await openaiStatus({ ...llmOf(s), provider: 'openai' })), model: s.openaiModel || '', vision: !!s.openaiVision }
   })
+  // Settings → Prompt writer → OpenAI-compatible → Unload before renders → Try it: the same call a render makes, now
+  handle('prompts:openaiUnload', () => releaseWriterServer({ ...writerUnloadOf(readSettings(BASE)), unload: true }, { gpuFree: unloadGpuFree }))
   handle('prompts:status', async () => ({
     ...(await ollamaStatus()),
     openai: ['openai', 'openrouter'].includes(readSettings(BASE).promptEngine) ? { ...(await openaiStatus({ ...llmOf(readSettings(BASE)), provider: 'openai' })), model: llmOf(readSettings(BASE)).model || '', vision: !!llmOf(readSettings(BASE)).vision } : null,
@@ -2207,13 +2625,28 @@ app.whenReady().then(async () => {
     const writer = w.engine === 'contextir' ? writerOf({ ...readSettings(BASE), promptEngine: 'local' }) : w
     return writeImagePrompt({ ...request, writer, resourcesDir: studio.resourcesDir, cpu: writer.engine === 'local' && (await studio.gpuBusy()) })
   })
+  // Who's who on a reference card (refguess.js): the writer looks at one reference and suggests who or what it is.
+  // request: { kind, file, tool: 'images' | undefined, boot }. boot: the person pressed Fill this in, so a local
+  // writer that's off is started; a guess made when the reference is added never starts one.
+  handle('prompts:refcard', async (request) => {
+    const s = request.tool === 'images' ? toolSettings(readSettings(BASE), 'images') : readSettings(BASE)
+    const w = writerFor(s, request)
+    const writer = w.engine === 'contextir' ? writerOf({ ...readSettings(BASE), promptEngine: 'local' }) : w
+    if (request.boot && writer.engine === 'local') await bootLocalWriter(readSettings(BASE).ollamaModel)
+    return guessCard({ writer, kind: request.kind, file: request.file, boot: !!request.boot, cpu: writer.engine === 'local' && (await studio.gpuBusy()) })
+  })
   handle('prompts:story', (request) => {
     const w = writerOf(readSettings(BASE))
     return studio.writeStory(request, isHarness(w.engine) ? w : { model: readSettings(BASE).ollamaModel })
   })
   handle('prompts:pull', (model) => pullModel(model, (ev) => send('prompts:pull', { model, ...ev })))
+  // Write it for me on the local writer: start Ollama if it isn't running ("Booting up Your Local AI"), and what it holds
+  handle('prompts:boot', () => bootLocalWriter(readSettings(BASE).ollamaModel))
+  handle('prompts:loaded', () => ollamaLoaded())
   handle('settings:set', (patch) => {
-    const { comfyApiKey, cloudToken, civitaiKey, cloud, target, cloudProvider, runpod, runpodKey, runpodToken, comfyCloudKey: _ck, comfycloud, hfToken: _hf, hfTokenAt: _hfAt, openaiKey: _ok, openaiHeaders: _oh, ...safe } = patch || {}
+    const { comfyApiKey, cloudToken, civitaiKey, cloud, target, cloudProvider, runpod, runpodKey, runpodToken, comfyCloudKey: _ck, comfycloud, hfToken: _hf, hfTokenAt: _hfAt, openaiKey: _ok, openaiHeaders: _oh, openaiUnloadKey: _ouk, providerLibrary: _pl, openrouterKey: _ork, falKey: _fk, higgsfieldKey: _hk, incognito: _inc, incognitoTicket: _it, ivCloudToken: _ivt, ivcloud: _ivc, ...safe } = patch || {}
+    // the Incognito guard's settings change only through its own calls (guard:setOptions, guard:setPin ...)
+    for (const k of GUARD_KEYS) delete safe[k]
     if ('openaiUrl' in safe) {
       try {
         safe.openaiUrl = normalizeApiBase(safe.openaiUrl)
@@ -2223,6 +2656,14 @@ app.whenReady().then(async () => {
     }
     if ('openaiModel' in safe) safe.openaiModel = String(safe.openaiModel || '').trim()
     if ('openaiVision' in safe) safe.openaiVision = !!safe.openaiVision
+    if ('openaiUnload' in safe) safe.openaiUnload = !!safe.openaiUnload
+    if ('openaiUnloadUrl' in safe) {
+      try {
+        safe.openaiUnloadUrl = normalizeUnloadUrl(safe.openaiUnloadUrl)
+      } catch {
+        throw new Error('That isn’t an address. Use host:port or a full address, like 127.0.0.1:8081 or http://127.0.0.1:8081/v1/unload.')
+      }
+    }
     if ('promptEngine' in safe && !PROMPT_WRITERS.includes(safe.promptEngine)) delete safe.promptEngine
     if ('ollamaUrl' in safe) {
       try {
@@ -2232,6 +2673,7 @@ app.whenReady().then(async () => {
       }
     }
     if ('textSize' in safe && !(safe.textSize in TEXT_SIZES)) delete safe.textSize
+    if ('uiSize' in safe && !(safe.uiSize in UI_SIZES)) delete safe.uiSize
     // Settings → Top bar: true or false for the items topbar.js lists, nothing else
     if ('topBar' in safe) safe.topBar = cleanTopBar(safe.topBar)
     // Settings → Accessibility: the render pop-up, and how a finished render is announced (renders.js)
@@ -2256,7 +2698,7 @@ app.whenReady().then(async () => {
       safe.quietHours = { on: !!q.on, from: t(q.from, '22:00'), to: t(q.to, '07:00'), editor: q.editor !== false }
     }
     const s = publicSettings(writeSettings(safe, BASE))
-    if ('textSize' in safe) refitZoom()
+    if ('textSize' in safe || 'uiSize' in safe) refitZoom()
     if ('comfyUrl' in (patch || {})) makeStudio()
     if ('models' in (patch || {})) studio.models = s.models || {}
     // the render folders apply to the next render
@@ -2357,6 +2799,44 @@ app.whenReady().then(async () => {
     return writeSettings({ setupNotUsed: cleanNotUsed([...now]) }, BASE).setupNotUsed
   })
   handle('setup:installNodes', () => studio.installNodePacks({ folder: readSettings(BASE).comfyFolder || null, onProgress: (u) => send('setup:nodes', u) }))
+  // Deroping (derope.js): opt-in. Turning it on records the person's acceptance of its non-commercial licence, then
+  // installs the pinned node pack and queues the model; turning it off only stops IV Studio offering it (files stay).
+  // the 2D latent upscaler (remote.js): is its node and model in ComfyUI, and Download (Setup's model installer)
+  handle('upscaler:status', async () => {
+    const c = await studio.capabilities(true).catch(() => null)
+    return { checked: !!c, node: !!c?.upscaler2dNode, file: c?.upscaler2d || null, download: installer.status?.()?.[UPSCALER_2D_ID] || null }
+  })
+  handle('upscaler:download', () => installer.enqueue([UPSCALER_2D_ID])[UPSCALER_2D_ID] || null)
+  handle('derope:status', () => studio.deropeStatus())
+  handle('derope:enable', async ({ accept } = {}) => {
+    if (accept !== DEROPE_LICENCE.version) throw new Error('Read and accept the deroping licence first.')
+    const s = readSettings(BASE)
+    writeSettings({ optIns: { ...(s.optIns || {}), [DEROPE_ID]: { accepted: new Date().toISOString(), version: DEROPE_LICENCE.version, licence: DEROPE_LICENCE.name } } }, BASE)
+    const out = { accepted: true }
+    try {
+      out.nodes = await studio.installNodePacks({ folder: readSettings(BASE).comfyFolder || null, onProgress: (u) => send('setup:nodes', u), optIn: [DEROPE_ID] })
+    } catch (err) {
+      out.nodesError = err.message
+    }
+    // ComfyUI only has the model's folder (h3_temporal_models) once it has loaded the pack, so after a fresh install
+    // the download waits for the restart (the window's Restart ComfyUI then starts it, derope:download)
+    if (out.nodes?.restart) out.modelAfterRestart = true
+    else {
+      try {
+        out.model = installer.enqueue([DEROPE_MODEL_ID])[DEROPE_MODEL_ID] || null
+      } catch (err) {
+        out.modelError = err.message
+      }
+    }
+    return { ...out, status: await studio.deropeStatus() }
+  })
+  // the model's download on its own (after the restart, or again after a failed one); only once its licence is accepted
+  handle('derope:download', () => installer.enqueue([DEROPE_MODEL_ID])[DEROPE_MODEL_ID] || null)
+  handle('derope:disable', () => {
+    const s = readSettings(BASE)
+    writeSettings({ optIns: { ...(s.optIns || {}), [DEROPE_ID]: null } }, BASE)
+    return studio.deropeStatus()
+  })
 
   // ---------- starting ComfyUI (comfylauncher.js) ----------
   // The launcher is comfylauncher.js launcherFor: the one picked in Settings, else the best one in the ComfyUI
@@ -2927,12 +3407,15 @@ app.whenReady().then(async () => {
       dataDir: BASE,
       settings: () => readSettings(BASE),
       key: () => comfyKey() || null,
+      // pictures on the person's fal.ai key, lent for one Allowed step (spending.js)
+      falKey: () => unseal(readSettings(BASE).falKey) || null,
       // a test copy can stand in a balance (IV_STUDIO_TEST_BALANCE); it has no Comfy.org key of its own
       balance: async () => (TEST_COPY && process.env.IV_STUDIO_TEST_BALANCE ? Number(process.env.IV_STUDIO_TEST_BALANCE) : comfyKey() ? (await getBalance(comfyKey())).credits : null),
       onSpend: (turn, entry, { spent, budget }) => {
         const c = turn.chat
         if (!c) return
-        c.entries.push({ kind: 'spent', credits: entry.credits, usd: entry.usd, auto: entry.auto, today: todayLabel(budget, spent) })
+        // Higgsfield plan and fal.ai pictures aren't part of the Comfy.org limit, so they carry no "today" figure
+        c.entries.push({ kind: 'spent', credits: entry.credits, usd: entry.usd, auto: entry.auto, ...(entry.provider ? { provider: entry.provider, about: !!entry.about } : { today: todayLabel(budget, spent) }) })
         if (chat === c) pushChat()
       }
     }))
@@ -2973,6 +3456,28 @@ app.whenReady().then(async () => {
     const s = readSettings(BASE)
     return { installed: { claude: !!found.claude, codex: !!found.codex, hermes: !!found.hermes, local: !!found.local }, localModel: s.localChatModel || s.ollamaModel || '', preferred: chatPreferred(found), chat: chatView(), chats: listChats(chatsRoot).slice(0, 20), agentName: (s.agentName || '').trim(), userName: (s.userName || '').trim() }
   })
+  // the chat's model picker (chatmodels.js): every model each agent on this PC can chat on, and what each is set to
+  const chatModelsNow = async () => {
+    const found = chatFound()
+    const installed = { claude: !!found.claude, codex: !!found.codex, hermes: !!found.hermes, local: !!found.local }
+    const ollama = installed.local ? await ollamaStatus().catch(() => null) : null
+    return chatModelGroups({ installed, ollamaModels: (ollama?.models || []).map((m) => m.name) })
+  }
+  handle('chat:models', async () => {
+    const s = readSettings(BASE)
+    const groups = await chatModelsNow()
+    return { groups, choices: Object.fromEntries(groups.map((g) => [g.engine, chatChoice(s, g.engine)])), localDefault: s.ollamaModel || '' }
+  })
+  // a pick from the picker: checked against what the model really takes, then kept for the next message (the same
+  // conversation goes on with a new model; another agent starts a new chat in ChatPanel first)
+  handle('chat:setModel', async (pick = {}) => {
+    const s = readSettings(BASE)
+    const patch = choicePatch(s, pick, await chatModelsNow())
+    // picking another agent here makes it the chat's agent from now on (Settings → Your agent → It runs on)
+    if (pick.engine !== s.chatEngine) patch.chatEngine = pick.engine
+    if (Object.keys(patch).length) writeSettings(patch, BASE)
+    return chatChoice(readSettings(BASE), pick.engine)
+  })
   handle('chat:new', (engine) => {
     if (chatTurn) throw new Error(`${chat.name} is still answering. Stop it first.`)
     chat = newChat({ id: chatId(), engine: chatEngine(engine) })
@@ -3009,7 +3514,7 @@ app.whenReady().then(async () => {
     const current = chat
     // Codex doesn't report its window: its models cache does (harness.js codexWindow)
     if (current.engine === 'codex') {
-      const cw = codexWindow(readSettings(BASE).codexModel || '')
+      const cw = codexWindow(chatChoice(readSettings(BASE), 'codex').model)
       if (cw) applyUsage(current, { window: cw.window, model: cw.model })
     }
     current.turnCalls = 0
@@ -3024,6 +3529,13 @@ app.whenReady().then(async () => {
     if (deskToken) Object.assign(extraEnv, { IV_STUDIO_AGENT_APP: deskUrl, IV_STUDIO_AGENT_TOKEN: deskToken })
     // an overnight batch started in this turn reports back to this chat
     extraEnv.IV_STUDIO_CHAT_ID = current.id
+    // the paid picture routes this chat may offer, each behind its own Allow card (server.js chatPaid): the Higgsfield
+    // CLI the window uses (its sign-in stays in the CLI's own folder; a test copy only has one it was given), and
+    // whether a fal.ai key is saved (the key itself is lent by the spend desk for one Allowed step)
+    if (deskToken) {
+      extraEnv.IV_STUDIO_CHAT_HF_CLI = higgsfieldCliExe() || ''
+      extraEnv.IV_STUDIO_CHAT_FAL = s.falKey ? '1' : ''
+    }
     // who the activity log says took each step (activity.js)
     extraEnv.IV_STUDIO_AGENT_NAME = `${AGENT_NAMES[current.engine]} in the chat`
     setTimeout(watchBatches, 5000)
@@ -3047,7 +3559,10 @@ app.whenReady().then(async () => {
       message: withAttachments(message, attached),
       context: fullContext,
       mcp: mcpCommand(),
-      model: current.engine === 'claude' ? s.claudeModel || '' : current.engine === 'codex' ? s.codexModel || '' : current.engine === 'local' ? s.localChatModel || s.ollamaModel || '' : s.hermesModel || '',
+      model: current.engine === 'local' ? s.localChatModel || s.ollamaModel || '' : chatChoice(s, current.engine).model,
+      // the effort and speed picked in the chat's model picker (Claude Code and Codex only)
+      effort: chatChoice(s, current.engine).effort,
+      speed: chatChoice(s, current.engine).speed,
       // Local AI answers from the CPU while ComfyUI renders, so the render keeps the graphics card
       cpu: (fullContext.renders || []).some((r) => r.state === 'running'),
       names: { agentName: s.agentName, userName: s.userName },
@@ -3228,6 +3743,11 @@ app.whenReady().then(async () => {
       fs.rmSync(file, { force: true })
     }
   })
+  // Voice typing (voicetype.js): the mic in text boxes and the hold-to-talk keys. Always this PC's own Whisper.
+  handle('voicetype:status', () => vtStatus({ engine: voices.engine, target: readSettings(BASE).target }))
+  const vtBusy = async () => readSettings(BASE).target !== 'cloud' && !!(await studio.comfy.queue().then((q) => q.queue_running.length + q.queue_pending.length, () => 0))
+  handle('voicetype:warm', () => vtWarm({ voices, busy: vtBusy }))
+  handle('voicetype:hear', ({ bytes, language } = {}) => vtHear({ bytes, language, voices, busy: vtBusy }))
   // A reply read aloud in one of the person's voices, not kept in Lines. Waits for no render: when ComfyUI is busy on
   // this PC the window is told, so the voice engine doesn't load next to a render on the same graphics card.
   handle('chat:say', async ({ text, voiceId } = {}) => {
@@ -3297,6 +3817,11 @@ app.whenReady().then(async () => {
   handle('characters:catalog', () => catalog.list())
   handle('characters:install', (id) => catalog.install(id, (cid, p) => send('characters:progress', { id: cid, progress: p })))
   handle('characters:loras', () => studio.loraNames())
+  // Check again: on the person's own cloud, the model lists asked for again from a running GPU first (#111)
+  handle('characters:recheck', async () => {
+    const fresh = studio.comfy.prep?.recheck ? await studio.comfy.prep.recheck() : null
+    return { loras: await studio.loraNames(), fresh: fresh ?? null, cloud: !!studio.comfy.prep }
+  })
   // RefMod characters: list the refmods folder, check this ComfyUI can make one, and make one (refmods.js)
   const refmodMaker = new RefMods({ studio, dataDir: DATA })
   handle('refmods:list', () => refmodMaker.list())
@@ -3319,7 +3844,13 @@ app.whenReady().then(async () => {
       const req = [...jobs].reverse().find((j) => j.plan?.request)?.plan.request || {}
       // coverPicture: the cover the person picked (Shots' Continue row); cover is the newest take, the automatic one
       const picked = p.cover && fs.existsSync(p.cover) ? p.cover : null
-      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, coverPicture: picked, coverPicked: !!picked, finals: finals.length, previews: previews.length, running: jobs.some((j) => !['success', 'error', 'cancelled'].includes(j.status)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null }
+      // Shots' Pick a take cards (all-pages redesign): the newest run's takes side by side, what made it (H3 and LTX run
+      // free on this PC, the rest are paid online) and how long it is
+      const lastRun = [...jobs].reverse().find((j) => j.outputs.some((o) => o.kind === 'preview'))
+      const newest = [...jobs].reverse().find((j) => j.plan?.engine || j.plan?.request) || {}
+      const engine = newest.plan?.engine || req.engine || 'h3'
+      const takes = lastRun ? lastRun.outputs.filter((o) => o.kind === 'preview' && o.url).slice(0, 4).map((o) => ({ url: o.url, candidate: o.candidate })) : []
+      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, coverPicture: picked, coverPicked: !!picked, finals: finals.length, previews: previews.length, running: jobs.some((j) => jobInFlight(j, Date.now(), studio.running)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null, takes, engine, paid: !['h3', 'ltx'].includes(engine) || !!newest.plan?.payer, seconds: newest.plan?.resolved?.seconds || null }
     })
   )
   handle('sequences:list', () => studio.listSequences())
@@ -3446,30 +3977,31 @@ app.whenReady().then(async () => {
   // a staging board in motion: a grey previs clip for <Video n> (Edge or Chrome draws it, about 3 s)
   const previs = new Previs({ resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')), dataDir: DATA, browser: () => shinobi.browser(), ffmpeg: edits.ffmpeg })
   handle('previs:make', (opts) => previs.make(opts))
+  handle('render:continuationOnly', (opts) => studio.continuationOnly(opts || {}))
   handle('render:enhance', async (opts) => {
     await freeVoices()
     const job = await studio.enhanceFinal(opts)
     pending.add(job.id)
     return job
   })
-  // The title bar's GPU and memory readout: this PC's RAM, and the GPU as ComfyUI sees it (none in cloud mode).
+  // The title bar's GPU and memory readout: this PC's RAM, and the GPU (none in cloud mode). With ComfyUI on this
+  // PC the GPU figures are the driver's (gpustat.js: the same as Task Manager, and read while ComfyUI is busy
+  // rendering); ComfyUI's own figures stand in when there's no NVIDIA driver or ComfyUI is on another machine.
+  const driverGpu = new DriverGpu()
+  const gpuNow = async ({ comfyWait = 4000 } = {}) => {
+    const local = !studio.comfy.remote && isLocalComfy(studio.comfy.url)
+    // a short wait: the meter asks every few seconds, so a busy ComfyUI just skips its part of a reading
+    const [driver, st] = await Promise.all([local ? driverGpu.read() : null, studio.comfy.systemStats({ timeout: comfyWait }).catch(() => null)])
+    return gpuReading({ driver, d: st?.devices?.[0] || null, local })
+  }
   handle('system:stats', async () => {
     if (readSettings(BASE).target === 'cloud') return null
-    // a short wait: the meter asks every few seconds, so a busy ComfyUI just skips a reading
-    const st = await studio.comfy.systemStats({ timeout: 4000 }).catch(() => null)
-    const d = st?.devices?.[0]
-    return {
-      ram: { total: os.totalmem(), free: os.freemem() },
-      gpu: d ? { name: String(d.name).replace(/^cuda:\d+\s*/, '').replace(/\s*:.*$/, ''), total: d.vram_total, free: d.vram_free, comfyHeld: d.torch_vram_total } : null
-    }
+    return { ram: { total: os.totalmem(), free: os.freemem() }, gpu: await gpuNow() }
   })
   // The title bar's Free memory: ComfyUI unloads its models and frees memory (between prompts, so a running render
   // carries on), IV Studio's voice engine stops, and Ollama lets go of a writer model. Returns what changed.
   handle('system:free', async () => {
-    const vram = async () => {
-      const d = (await studio.comfy.systemStats({ timeout: 4000 }).catch(() => null))?.devices?.[0]
-      return d ? d.vram_total - d.vram_free : null
-    }
+    const vram = async () => (await gpuNow())?.used ?? null
     const before = { vram: await vram(), ram: os.totalmem() - os.freemem() }
     await studio.comfy.freeMemory().catch(() => {})
     if (readSettings(BASE).target !== 'cloud') await voices.release().catch(() => {})
@@ -3505,7 +4037,7 @@ app.whenReady().then(async () => {
   handle('render:seedanceTiers', () => studio.seedanceTiers())
   handle('render:priceFinish', (opts) => studio.priceFinish(opts))
   handle('render:previews', async (request) => {
-    if (!['seedance', 'magi2'].includes(request?.engine)) await freeVoices()
+    if (!['seedance', 'magi2', 'happywan', 'kling45', 'muse2'].includes(request?.engine)) await freeVoices()
     const job = await studio.generatePreviews(request)
     pending.add(job.id)
     return job
@@ -3518,24 +4050,71 @@ app.whenReady().then(async () => {
   let comfyReady = null // null, or why ComfyUI can't take a queued run now
   let queueAwake = null
   let queueTicking = false
+  let comfyIdle = false // ComfyUI has nothing running or waiting (anyone's): Finals may send one
   const runQueue = new Queue({
     dir: path.join(DATA, 'queue'),
     start: async (input) => {
-      if (!['seedance', 'magi2'].includes(input?.engine)) await freeVoices()
+      if (!['seedance', 'magi2', 'happywan', 'kling45', 'muse2'].includes(input?.engine)) await freeVoices()
       const job = await studio.generatePreviews(input)
       pending.add(job.id)
       // the window follows it like any render (RenderHub.jsx), without a pop-up for each
       send('runqueue:started', job)
       return job
     },
+    // Finals' Finish tonight: the take finished with the settings saved from its Finish panel
+    finish: async (opts) => {
+      if (opts.way !== 'seedance') await freeVoices()
+      const job = await studio.finishCandidate(opts)
+      pending.add(job.id)
+      send('runqueue:started', job)
+      return job
+    },
+    idle: () => comfyIdle,
+    onFinalsDone: (sum) => {
+      send('runqueue:finalsDone', sum)
+      if (Notification.isSupported() && !win?.isFocused()) new Notification({ title: 'Your finals are done', body: sum.text.slice(0, 180) }).show()
+    },
     // the pump keeps every started run fresh; the queue only reads where each one stands
     refresh: async (id) => studio.getJob(id),
     limits: () => ({ 'hf-plan': planLimit(hfPlanType) }),
     // One thing at a time (Settings → Your PC): nothing starts on ComfyUI while the director takes its turn to think
     ready: (lane) => (lane === 'comfyui' ? (productions.thinking ? 'Waiting while the director thinks (One thing at a time is on).' : comfyReady) : null),
-    onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() })
+    onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes(), finals: runQueue.finals() })
   })
   queueRef.q = runQueue
+  // Select, then Delete (the Library, Shots, Create → Image's pictures and a shot's runs): bulkdelete.js plans it (what
+  // goes, what stays, what's left out and why) and does it as one batch here, finding each thing again by its key.
+  // Files go to the Recycle Bin; a test copy's IV_STUDIO_TEST_TRASH folder stands in for it, so a check never
+  // reaches the real one. The window asks first (MultiSelect.jsx) and the typed confirm is checked again here.
+  let bulkBusy = false
+  const bulkTrash = TEST_COPY && process.env.IV_STUDIO_TEST_TRASH ? trashTo(process.env.IV_STUDIO_TEST_TRASH) : (p) => shell.trashItem(p)
+  const bulk = () => bulkDeleter({ dataDir: DATA, studio, images, music, sounds, voices, clipfx, edits, productions, queue: runQueue, trash: bulkTrash, providerName: (key) => providerLib.libraryItems().find((i) => i.set === key)?.setName || null })
+  handle('bulk:plan', (keys) => bulk().plan(Array.isArray(keys) ? keys : []))
+  handle('bulk:delete', async ({ keys, confirm = '' } = {}) => {
+    if (bulkBusy) throw new Error('A delete is still going. Wait for it to finish.')
+    bulkBusy = true
+    try {
+      return await bulk().run(Array.isArray(keys) ? keys : [], confirm)
+    } finally {
+      bulkBusy = false
+    }
+  })
+  // Settings → Space (space.js): where the disk went, and its three clean-ups. Measuring walks the folders here in the
+  // main process with async file calls, so the window never freezes, and tells the window how far it got; clearing
+  // moves files to the Recycle Bin (bulkTrash: a test copy's stand-in folder) after the window has shown the exact list
+  // and asked. Runs an open queue item still needs (Finals tonight) are left out.
+  const space = new Space({
+    studio: () => studio,
+    baseDir: BASE,
+    settings: () => readSettings(BASE),
+    incognito: INCOGNITO,
+    trash: bulkTrash,
+    busyJobs: () => runQueue.list().filter((i) => QUEUE_OPEN.includes(i.status)).flatMap((i) => [i.jobId, i.input?.jobId, i.projectId, i.input?.projectId].filter(Boolean))
+  })
+  handle('space:measure', ({ days } = {}) => space.measure({ days, onProgress: (p) => send('space:progress', p) }))
+  handle('space:stop', () => space.stop())
+  handle('space:plan', ({ list, days, projectId } = {}) => space.plan(list, { days, projectId }))
+  handle('space:clear', ({ list, days, projectId, keys } = {}) => space.clear(list, { days, projectId, keys }))
   // after a restart, the runs already started are followed again
   for (const it of runQueue.list()) if (it.status === 'sent' && it.jobId) pending.add(it.jobId)
   async function tickQueue() {
@@ -3546,13 +4125,15 @@ app.whenReady().then(async () => {
       const busy = runQueue.busy()
       if (busy && queueAwake === null) queueAwake = powerSaveBlocker.start('prevent-app-suspension')
       if (!busy && queueAwake !== null) (powerSaveBlocker.stop(queueAwake), (queueAwake = null))
-      if (!busy) return
+      // (tonight's Finals run is followed to its end, so it can say it's done)
+      if (!busy && !runQueue.finals().run) return
       await runQueue.refreshAll()
       const waiting = (lane) => runQueue.list().some((i) => i.lane === lane && i.status === 'waiting')
-      if (waiting('comfyui')) comfyReady = await studio.comfy.queue().then(
-        () => null,
-        () => 'ComfyUI isn’t answering yet. Queued runs here start once it is.'
-      )
+      if (waiting('comfyui')) {
+        const q = await studio.comfy.queue().catch(() => null)
+        comfyReady = q ? null : 'ComfyUI isn’t answering yet. Queued runs here start once it is.'
+        comfyIdle = !!q && !(q.queue_running || []).length && !(q.queue_pending || []).length
+      }
       if (waiting('hf-plan') && !hfPlanType && Date.now() - hfPlanAsked > 10 * 60 * 1000) {
         hfPlanAsked = Date.now()
         hfPlanType = (await studio.higgsfieldCli?.()?.account().catch(() => null))?.plan || null
@@ -3563,8 +4144,66 @@ app.whenReady().then(async () => {
     }
   }
   setInterval(() => tickQueue().catch(() => {}), 4000)
-  const queueState = () => ({ items: runQueue.list(), lanes: runQueue.lanes() })
+  const queueState = () => ({ items: runQueue.list(), lanes: runQueue.lanes(), finals: runQueue.finals() })
+  finalsOnClose = () => {
+    const f = runQueue.finals()
+    const finals = runQueue.list().filter(isFinal)
+    const going = finals.filter((i) => ['sending', 'sent'].includes(i.status)).length
+    const waiting = finals.filter((i) => i.status === 'waiting').length
+    if (going || (f.run && !f.run.paused && waiting)) return `Your finals are running (${going + waiting} left). Keep IV Studio open so they can finish?`
+    if (waiting && f.on) return `${waiting} final${waiting === 1 ? ' is' : 's are'} set to run at ${clockWords(f.at)}. Keep IV Studio open so ${waiting === 1 ? 'it runs' : 'they run'} tonight?`
+    return null
+  }
   handle('runqueue:list', () => queueState())
+  // ---------- Finals: the overnight list (GitHub #86) ----------
+  // what: { kind: 'finish', jobId, candidate, ...the Finish panel's settings } (a take finished tonight), or { kind:
+  // 'again', jobId } (an H3 run again at Quality, same prompt, pictures and seed). Adding takes no OK: a paid final
+  // (a Seedance 1080p finish) is priced here and agreed by the window's own confirm (runqueue:approve), item by item.
+  handle('runqueue:addFinal', async (what = {}) => {
+    const { kind, jobId, spend: _no, ...opts } = what || {}
+    const job = studio.getJob(jobId, { refresh: false })
+    let item
+    if (kind === 'again') {
+      const why = rerunBlock(job)
+      if (why) throw new Error(why)
+      item = runQueue.add(rerunRequest(job), { label: finalLabel(job, { again: true }), list: 'finals' })
+    } else {
+      if (job.kind !== 'previews' || job.status !== 'success') throw new Error('Pick a finished take first.')
+      const input = { jobId, candidate: Number(opts.candidate) || 1, ...opts }
+      const price = input.way === 'seedance' ? await studio.priceFinish({ jobId, way: 'seedance' }) : null
+      item = runQueue.add(input, { label: finalLabel(job, { candidate: input.candidate }), list: 'finals', kind: 'finish', price })
+    }
+    tickQueue().catch(() => {})
+    return item
+  })
+  handle('runqueue:finalsSet', (s) => (runQueue.setFinals(s), tickQueue().catch(() => {}), queueState()))
+  handle('runqueue:finalsStart', () => (runQueue.startFinals('now'), tickQueue().catch(() => {}), queueState()))
+  handle('runqueue:finalsPause', () => (runQueue.pauseFinals(), queueState()))
+  handle('runqueue:finalAgain', (id) => (runQueue.again(id), queueState()))
+  // Film it's "Finish the picked takes tonight" (the film, a scene or one shot): one free Finals item per shot whose
+  // takes wait for a pick. A take already in Finals is counted, not added twice. Nothing is sent or spent here.
+  handle('productions:finishTonight', (id, opts = {}) => {
+    const { items, skipped } = productions.finishTonight(id, opts)
+    let added = 0
+    let already = 0
+    // a shot with any of its takes in Finals already counts as there (unless a take was asked for by hand)
+    const inFinals = (jobId) => runQueue.open().some((i) => isFinal(i) && i.kind === 'finish' && i.input.jobId === jobId)
+    for (const x of items) {
+      if (!opts.candidate && inFinals(x.input.jobId)) {
+        already++
+        continue
+      }
+      try {
+        runQueue.add(x.input, { label: x.label, list: 'finals', kind: 'finish' })
+        added++
+      } catch (err) {
+        if (/in Finals already/.test(err?.message || '')) already++
+        else skipped.push({ label: x.label, why: err?.message || 'It couldn’t be added.' })
+      }
+    }
+    tickQueue().catch(() => {})
+    return { added, already, skipped, finals: runQueue.finals() }
+  })
   // input: Create's request for one run; opts: { price (its quote), label }. No OK here: Start all gives it.
   handle('runqueue:add', (input, opts = {}) => {
     const item = runQueue.add(input, { price: opts.price || null, label: opts.label || null })
@@ -3587,7 +4226,7 @@ app.whenReady().then(async () => {
     return queueState()
   })
   handle('render:finish', async (opts) => {
-    if (!['seedance', 'magi2'].includes(studio.getJob(opts.jobId)?.plan?.engine) || opts.way === 'local') await freeVoices()
+    if (!['seedance', 'magi2', 'happywan', 'kling45', 'muse2'].includes(studio.getJob(opts.jobId)?.plan?.engine) || opts.way === 'local') await freeVoices()
     const job = await studio.finishCandidate(opts)
     pending.add(job.id)
     return job
@@ -3614,16 +4253,19 @@ app.whenReady().then(async () => {
       picture: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
       video: [{ name: 'Videos', extensions: ['mp4', 'mov', 'webm', 'mkv'] }],
       audio: [{ name: 'Audio', extensions: ['wav', 'mp3', 'flac', 'm4a', 'ogg'] }],
+      // a project's files: any picture, video or sound, several at once
+      media: [{ name: 'Pictures, videos and sounds', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mkv', 'm4v', 'wav', 'mp3', 'flac', 'm4a', 'ogg'] }],
       // the chat's paperclip: anything it can pass on (agentchat.js attachmentOf)
       chat: [{ name: 'Pictures, videos, sound and scripts', extensions: ATTACH_EXTENSIONS }]
     }[kind]
-    const r = await dialog.showOpenDialog(win, { properties: ['openFile', ...(kind === 'picture' || kind === 'chat' ? ['multiSelections'] : [])], filters })
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', ...(kind === 'picture' || kind === 'chat' || kind === 'media' ? ['multiSelections'] : [])], filters })
     return r.canceled ? [] : r.filePaths
   })
   // A path on this PC opens in Explorer. An output that lives in the cloud is downloaded to
   // Videos\IV Studio first (same file name), then shown.
   handle('files:reveal', async (file) => {
-    const p = await localCopy(file)
+    // from Incognito (Settings → Incognito → Clean exports) a clean copy is shown, without the prompt or settings
+    const p = await incogData.revealable(await localCopy(file))
     shell.showItemInFolder(p)
     return p
   })
@@ -3639,6 +4281,34 @@ app.whenReady().then(async () => {
     const err = await shell.openPath(dest)
     if (err) throw new Error(`Couldn’t open the guide: ${err}`)
     return dest
+  })
+  // Report a problem (src/service/report.js): one small text file for a GitHub issue, scrubbed of anything private. The
+  // window shows the exact text first; Save and Copy use that same text, kept here, so what is saved is what was read.
+  // Nothing is sent anywhere: Open GitHub issues only opens the new-issue page in the browser.
+  let lastReport = null
+  handle('report:make', async ({ failure = null, leaveOutModels = false } = {}) => {
+    const hardware = await scanHardware({ electronGpu: await app.getGPUInfo('complete').catch(() => null) }).catch(() => null)
+    const f = failure && typeof failure === 'object' ? { jobId: typeof failure.jobId === 'string' ? failure.jobId : null, kind: typeof failure.kind === 'string' ? failure.kind.slice(0, 40) : null, error: typeof failure.error === 'string' ? failure.error.slice(0, 20000) : '' } : null
+    const { text } = await makeReport({ studio, settings: readSettings(BASE), hardware, app: { version: app.getVersion(), portable: PORTABLE }, failure: f, leaveOutModels: !!leaveOutModels })
+    lastReport = text
+    return { text, name: reportFileName() }
+  })
+  handle('report:save', async () => {
+    if (!lastReport) throw new Error('Make the report first.')
+    const r = await dialog.showSaveDialog(win, { title: 'Save the problem report', defaultPath: path.join(app.getPath('documents'), reportFileName()), filters: [{ name: 'Text', extensions: ['txt'] }] })
+    if (r.canceled || !r.filePath) return null
+    fs.writeFileSync(r.filePath, lastReport)
+    shell.showItemInFolder(r.filePath)
+    return path.basename(r.filePath)
+  })
+  handle('report:copy', () => {
+    if (!lastReport) throw new Error('Make the report first.')
+    clipboard.writeText(lastReport)
+    return true
+  })
+  handle('report:openIssues', () => {
+    shell.openExternal(REPORT_ISSUES_URL)
+    return true
   })
   handle('links:open', (url) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
@@ -3705,13 +4375,18 @@ app.whenReady().then(async () => {
       installer?.running && 'models are downloading',
       Object.values(civitai.downloadState()).some((d) => d.status === 'downloading') && 'a LoRA is downloading'
     ].filter(Boolean)
+  busyNow = busy
   // The update pop-up (Update.jsx, appupdate.js): once IV Studio's update is downloaded, ComfyUI and its node packs
   // are checked too, so the person can update them together before IV Studio restarts.
   let appUpdate = null
-  const updater = initUpdater((state) => {
-    send('update:changed', state)
-    if (state.status === 'ready' && appUpdate) appUpdate.check({ version: state.available })
-  })
+  const updater = initUpdater(
+    (state) => {
+      send('update:changed', state)
+      if (state.status === 'ready' && appUpdate) appUpdate.check({ version: state.available })
+    },
+    // Local only in Incognito: no update check (it tells GitHub this PC's address and IV Studio's version)
+    { allowed: () => !incogData.localOnly() }
+  )
   appUpdate = new AppUpdate({
     studio: liveStudio,
     checker: comfyChecker,
@@ -3746,7 +4421,7 @@ app.whenReady().then(async () => {
   // ---------- Incognito ----------
   // Switching restarts the app into the other set of data (see BASE / DATA). Leaving Incognito also takes
   // its renders out of ComfyUI's history, whose queue panel would show them; the files stay in IV Private.
-  handle('incognito:set', async (on) => {
+  const switchIncognito = async (on) => {
     if (!!on === INCOGNITO) return { on: INCOGNITO }
     const waits = [...busy(), pending.size && 'a render is running'].filter(Boolean)
     if (waits.length) throw new Error(`Switch when it's done: ${waits.join(' and ')}.`)
@@ -3760,10 +4435,32 @@ app.whenReady().then(async () => {
         }
       }
       await studio.comfy.deleteHistory(fs.existsSync(dir) ? fs.readdirSync(dir).flatMap(promptOf) : []).catch(() => {})
+      // and what Incognito put back in ComfyUI for a finish or an upload goes too (incogvault.js)
+      await studio.vault?.sweep().catch(() => {})
     }
-    writeSettings({ incognito: !!on }, BASE)
-    setTimeout(() => (app.relaunch(), app.exit(0)), 200)
+    // Into Incognito: a one-use ticket that only this restart carries (startIncognito). Out of it: a plain restart.
+    const ticket = on ? newIncognitoTicket() : null
+    writeSettings({ incognito: !!on, incognitoTicket: ticket, incognitoOpen: null }, BASE)
+    setTimeout(() => (app.relaunch({ args: incognitoArgs(process.argv.slice(1), ticket) }), app.exit(0)), 200)
     return { on: !!on, restarting: true }
+  }
+  handle('incognito:set', switchIncognito)
+  // The guard (incognitoguard.js), before the main window so that window is hidden from capture and opens on the lock
+  // page when a lock is set. Idle never counts while IV Studio's own work runs.
+  guard = createGuard({
+    base: BASE,
+    incognitoFolder: path.join(BASE, 'incognito'),
+    incognito: INCOGNITO,
+    testCopy: TEST_COPY,
+    canWrite: !LOCATION.missing,
+    readSettings,
+    writeSettings,
+    mainWindow: () => win,
+    chatWindow: () => chatWin,
+    loadPage,
+    leave: () => switchIncognito(false),
+    busy: () => [...busy(), pending.size && 'a render is running', (trainings?.active || trainQueue.busy()) && 'a character is training'].filter(Boolean),
+    handle
   })
   createWindow()
   // Start ComfyUI when IV Studio opens (Settings → ComfyUI), only for a ComfyUI on this PC that isn't up yet.
@@ -3773,12 +4470,22 @@ app.whenReady().then(async () => {
 })
 
 app.on('second-instance', (_event,args) => {
-  pendingWorkspaceArgs=args;ivWorkspace?.capture(args)
+  captureWorkspace(args)
+  // opening IV Studio again brings back windows the panic key hid (behind the lock, if one is set)
+  guard?.reveal()
   if (win) {
     if (win.isMinimized()) win.restore()
     win.focus()
   }
 })
 app.on('window-all-closed', () => app.quit())
+// Closing IV Studio while in Incognito turns it off in the settings, so the MCP server (and anything else that
+// reads them) is back in the normal data until the person switches again from inside the app.
+app.on('will-quit', () => {
+  if (!INCOGNITO || LOCATION.missing) return
+  try {
+    writeSettings({ incognito: false, incognitoTicket: null, incognitoOpen: null }, BASE)
+  } catch {}
+})
 // the voice engine is a Python process of ours: stop it with the app
 app.on('will-quit', () => voices?.release())

@@ -1,6 +1,6 @@
 {
  "note": "Made by scripts/make-examples.mjs; the Workflows cards’ Example media.",
- "total": 11300657,
+ "total": 14052752,
  "files": {
   "animalcam-photo.webp": {
    "bytes": 15440,
@@ -21,6 +21,22 @@
   "animalcam.webp": {
    "bytes": 28292,
    "sha256": "1885c917b9666fd7bfbe88becfa8b59581b280c872b28acfb281e5477cbfbc34"
+  },
+  "anime-look.webp": {
+   "bytes": 34078,
+   "sha256": "8186d8cbef0d53815666bcae5f8ce38c25067b101cf4df58126cf637c1513cb0"
+  },
+  "anime.mp4": {
+   "bytes": 1095442,
+   "sha256": "f4c89434f846bc377197aeb14a0d08136f2ee0bcdf5fea99953c8eadf5f1f2ff",
+   "seconds": 7.2,
+   "width": 952,
+   "height": 540,
+   "audio": true
+  },
+  "anime.webp": {
+   "bytes": 46614,
+   "sha256": "dd6c3a870f32e052246ccade2c3b0d9de1ee275384bcf2526d97e805819b3a8e"
   },
   "effects-photo.webp": {
    "bytes": 25142,
@@ -65,6 +81,90 @@
   "keyframes.webp": {
    "bytes": 12460,
    "sha256": "fdb8def03e504a43d2ad9e04dd3e0eb2486591ee341af9fa288bb7eba31b462c"
+  },
+  "model-h3.mp4": {
+   "bytes": 145873,
+   "sha256": "bab0897ca4739d5e3be7ecedee72253167a882e288d78ec6e2690dfa61a1148c",
+   "seconds": 5.0,
+   "width": 502,
+   "height": 288,
+   "audio": false
+  },
+  "model-h3.webp": {
+   "bytes": 9660,
+   "sha256": "ad67e9beb66f718b45ce49a0f4b599d0555701d649a5b0e13060a01f2fe9a758"
+  },
+  "model-happywan.mp4": {
+   "bytes": 160076,
+   "sha256": "73f67a26c18316a6230525f4d781add1590315a5ba56872876724590c018d661",
+   "seconds": 5,
+   "width": 512,
+   "height": 288,
+   "audio": false
+  },
+  "model-happywan.webp": {
+   "bytes": 11910,
+   "sha256": "0bd8536fd55288a4131193f3e2ced5f08537d0f830148f94cc870c8ef121bd0c"
+  },
+  "model-kling45.mp4": {
+   "bytes": 283931,
+   "sha256": "fe3c663e911c637647780795a46298e3ee4a3f77fb1bde0fe680be239978d2a3",
+   "seconds": 4.04,
+   "width": 508,
+   "height": 288,
+   "audio": false
+  },
+  "model-kling45.webp": {
+   "bytes": 9084,
+   "sha256": "9b3e5729c4612a9fbdb9bcb35aa85add0eed349edc3471d8a03228e9319865dd"
+  },
+  "model-ltx.mp4": {
+   "bytes": 171243,
+   "sha256": "bf2fe73bb03798e16d9bd329b6d4bd33fea4e34de2aeceaca9acbe2ed4ee79fe",
+   "seconds": 5,
+   "width": 504,
+   "height": 288,
+   "audio": false
+  },
+  "model-ltx.webp": {
+   "bytes": 30670,
+   "sha256": "77e0019f00175150d2c436d30e1b866317a1326b47c87dc45aef19a845d5a2bd"
+  },
+  "model-magi2.mp4": {
+   "bytes": 240042,
+   "sha256": "04934b1cfa0e6f5f719e01151f5a6baacd2ff43f2ee23514019e6418396d1393",
+   "seconds": 5.08,
+   "width": 512,
+   "height": 288,
+   "audio": false
+  },
+  "model-magi2.webp": {
+   "bytes": 18374,
+   "sha256": "64e5090891800332cc9936225d0ad772c926ea7531ba89c9cc639b1377a6ed48"
+  },
+  "model-muse2.mp4": {
+   "bytes": 238397,
+   "sha256": "5cb40060650648c7045097b0b2b6fc55c933530fce0c1cc651524fd460fbd27e",
+   "seconds": 5,
+   "width": 512,
+   "height": 288,
+   "audio": false
+  },
+  "model-muse2.webp": {
+   "bytes": 18634,
+   "sha256": "5f52c4a36d620b40acac27deb8ac6ac569b9c8bc73c88dc911326ecdd79f64ac"
+  },
+  "model-seedance.mp4": {
+   "bytes": 230923,
+   "sha256": "d92a0825bb9874e575d61bce7d343d835f3a11b08311d0efaee408665ae01690",
+   "seconds": 5,
+   "width": 512,
+   "height": 288,
+   "audio": false
+  },
+  "model-seedance.webp": {
+   "bytes": 7144,
+   "sha256": "ddb4fdc1066e776ea47548fad7c3d8c806b3e731b995b3ae73663fd799f9e557"
   },
   "musicvideo.mp4": {
    "bytes": 860277,

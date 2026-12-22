@@ -9,6 +9,7 @@
 //   mask     a quick preview of what would be regenerated     (mask.api.json)
 //   faces    redraw small faces at close-up size              (face.api.json)
 //   colours  soften H3's look without an H3 run               (color.api.json)
+import { notOnIvCloud, notOnIvCloudSentence } from './ivcloudgates.js'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -96,6 +97,7 @@ export class Replace {
 
   // What this ComfyUI lacks for a mode: node packs (with links) and models (with where to get them).
   async check(mode = 'person') {
+    if (this.studio.comfy?.ivCloud) return { ready: false, cloud: true, error: notOnIvCloudSentence('Replace'), packs: [], models: [] }
     // the old engine's node packs are installed on PCs only (models.json "cloud": false); Remake runs in the cloud
     if (this.studio.comfy.remote) return { ready: false, cloud: true, error: 'The old engine runs on this PC only. In the cloud, Replace uses Remake (Swap people, Change the scene).', packs: [], models: [] }
     const g = this.graph(WORKFLOW[mode])
@@ -121,6 +123,7 @@ export class Replace {
   // One run. input: { mode, video, section {start, length}, pictures [paths], settings, character (a preset whose
   // LoRA joins the run), name }. Returns the job.
   async run({ mode, video, section = { start: 0, length: 0 }, pictures = [], settings = {}, character = null, name }) {
+    notOnIvCloud(this.studio.comfy, 'Replace')
     if (!WORKFLOW[mode]) throw new Error(`Unknown Replace mode "${mode}".`)
     if (!video || !fs.existsSync(video)) throw new Error('Choose the source video.')
     const check = await this.check(mode)

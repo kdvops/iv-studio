@@ -1,6 +1,9 @@
 // Turns a render request (from the studio or an agent) into the groups and node values of the IV Studio
 // graph, and resolves the real pixel size, frame count and duration before anything runs.
 
+import { deropePatch, deropeScale } from './derope.js'
+import { CONTINUE_STEPS } from './speed.js'
+
 export const MODES = {
   text: { group: 'mode1', label: 'Text to video', model: 'fl2va' },
   frames: { group: 'mode2', label: 'First / last frame', model: 'fl2va' },
@@ -12,9 +15,22 @@ export const MODES = {
 export const KEYFRAME_MAX = 6
 
 // A node swapped or extended after the graph is built (plan.patch): { id: { class_type, remove: [inputs], inputs } }.
+// { add: true, class_type, inputs } puts a new node in (deroping, derope.js); { drop: true } takes one out. An input
+// { copyOf: [id, input] } takes that input's value as the built graph had it (a link the groups rewired stays right).
 export function applyPatch(graph, patch) {
   if (!patch) return graph
-  for (const [id, change] of Object.entries(patch)) {
+  const before = { ...graph }
+  const resolve = (inputs = {}) => Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, v && typeof v === 'object' && !Array.isArray(v) && v.copyOf ? before[v.copyOf[0]]?.inputs?.[v.copyOf[1]] : v]))
+  for (const [id, raw] of Object.entries(patch)) {
+    const change = raw.inputs ? { ...raw, inputs: resolve(raw.inputs) } : raw
+    if (change.drop) {
+      delete graph[id]
+      continue
+    }
+    if (change.add && !(id in graph)) {
+      graph[id] = { class_type: change.class_type, inputs: { ...(change.inputs || {}) } }
+      continue
+    }
     if (!(id in graph)) continue
     const inputs = { ...graph[id].inputs }
     for (const k of change.remove || []) delete inputs[k]
@@ -119,6 +135,8 @@ const MODEL_FILE = /^[^\0-\x1f"<>|?*]{1,240}\.(safetensors|sft|gguf|pt|pth|ckpt|
 // request: see DEFAULTS. characters: [{id, name, lora, strength, trigger}]. Returns the plan or throws.
 export function planPreviews(request, characters) {
   const r = { ...DEFAULTS, ...request }
+  // Continue's own default steps (speed.js CONTINUE_STEPS): only where the request names none
+  if (r.mode === 'continue' && (request.steps === undefined || request.steps === null)) r.steps = CONTINUE_STEPS
   const errors = []
   const mode = MODES[r.mode]
   if (!mode) errors.push(`Unknown mode "${r.mode}". Use ${Object.keys(MODES).join(', ')}.`)
@@ -251,6 +269,9 @@ export function planFinish(previewPlan, finish) {
   if (!onePass && !(f.megapixels >= 0.5 && f.megapixels <= 4)) errors.push('megapixels must be between 0.5 and 4.')
   if (f.refineDenoise != null && !(f.refineDenoise >= 0.05 && f.refineDenoise <= 0.6)) errors.push('refineDenoise must be between 0.05 and 0.6.')
   if (f.audio === 'voice' && !previewPlan.request.voiceLine) errors.push('Final audio "voice" needs a voice line.')
+  // Deroping (derope.js) replaces the 2 MP pass, so it needs one, and a Continue shot's own finish isn't built for it
+  if (f.derope && onePass) errors.push('Deroping needs the second pass (MiniMax upscale): it draws the take again at the final size.')
+  if (f.derope && previewPlan.request.mode === 'continue') errors.push('Deroping isn’t available for Continue shots yet.')
   if (errors.length) throw Object.assign(new Error(errors.join(' ')), { errors })
 
   // Continue: the app's own chains finish in one pass at preview size (DLSS only, 'single'). A Create shot
@@ -260,6 +281,8 @@ export function planFinish(previewPlan, finish) {
   const cont = previewPlan.request.mode === 'continue'
   const full = cont && !!previewPlan.request.continueFull && f.continueFinish !== 'single' && !onePass
   const single = (cont && !full) || onePass
+  // a deroped final keeps the take's own sound (or the person's recording): its redraw is on a stretched timeline
+  if (f.derope && f.audio === 'pass') f.audio = 'preview'
   const keep = previewPlan.groups.filter((g) => !/^preview\d$|^select\d$/.test(g))
   const groups = [...keep, `preview${f.candidate}`, `select${f.candidate}`, single ? 'single' : 'upscale']
   if (full) groups.push('continue_full')
@@ -287,11 +310,13 @@ export function planFinish(previewPlan, finish) {
   if (f.rerollSeed != null) values['505.seed'] = f.rerollSeed
   else values['505.seed'] = previewPlan.request.seed + 444
   const { width, height } = previewPlan.resolved
-  const base = single ? { width, height } : resolveFinalSize(width, height, f.megapixels)
+  const derope = f.derope ? deropeScale(width, height, f.megapixels) : null
+  const base = single ? { width, height } : derope ? { width: derope.width, height: derope.height } : resolveFinalSize(width, height, f.megapixels)
+  const patch = f.derope ? { ...(previewPlan.patch || {}), ...deropePatch({ width, height, megapixels: f.megapixels }) } : previewPlan.patch
   const scale = f.enhancer === 'seedvr2' ? f.enhanceResolution / Math.min(base.width, base.height) : f.upscale2x ? 2 : 1
   const frames = previewPlan.resolved.frames
   return {
-    ...(previewPlan.patch ? { patch: previewPlan.patch } : {}),
+    ...(patch ? { patch } : {}),
     finish: f,
     groups,
     values,
@@ -306,7 +331,8 @@ export function planFinish(previewPlan, finish) {
       frames: f.fps ? Math.round((frames / 24) * f.fps) : frames,
       seconds: previewPlan.resolved.seconds,
       singlePass: single,
-      ...(full ? { continued: true } : {})
+      ...(full ? { continued: true } : {}),
+      ...(f.derope ? { deroped: true } : {})
     }
   }
 }

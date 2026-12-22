@@ -6,6 +6,7 @@
 //   3 Train   Fizgig on the user's own Modal account (resources/cloud/train_app.py), with a cost estimate first.
 //   4 Pick    checkpoints rendered side by side on one seed; the chosen one becomes a character.
 // Captions never describe the face or voice: whatever isn't described binds to the trigger word.
+import { notOnIvCloud } from './ivcloudgates.js'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -18,6 +19,10 @@ import { checkH3Terms } from './terms.js'
 import { GPUS as RENDER_GPUS, RunPod } from './runpod.js'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { captionItems, captionStart, writeCaption } from './loracaptions.js'
+import { frameJpegs } from './describe.js'
+// LoRA training and its dataset and test renders: this PC or the person's own cloud (ivcloudgates.js)
+const noTrainingOnIvCloud = (studio) => notOnIvCloud(studio?.comfy, 'LoRA training', { where: 'this PC' })
 
 // Modal list prices (modal.com/pricing, 2026-10-28), billed by the second. secPerStep is for an IV Studio
 // dataset (stills plus talking clips): measured 1.09 s on an H200 (Theo, 2026-10-28); the B200 and H100
@@ -47,6 +52,25 @@ export const FIZGIG = {
   template: 'bdrdew7hxw'
 }
 const RP_PREFIX = 'iv-train'
+
+// The REST v2 body for a training or file-serving pod (RunPod's CreatePodRequest, which refuses unknown fields).
+// The template fills in Fizgig's image; the GPU carries no CUDA field, because one would replace the template's
+// CUDA 13 host constraint. The training volume is mounted, never created or changed here.
+export function trainPodBody({ gpu, mode, runName, token, bundle, volume, now = Date.now() }) {
+  return {
+    name: `${RP_PREFIX}-${mode}-${now.toString(36)}`,
+    templateId: FIZGIG.template,
+    cloud: 'SECURE',
+    gpu: { id: gpu, count: 1 },
+    dataCenterIds: [volume.dataCenter],
+    disk: 60,
+    mounts: { network: [{ volumeId: volume.id, path: '/workspace' }] },
+    ports: ['8189/http'],
+    env: { IV_TOKEN: token, IV_RUN: runName, IV_MODE: mode, IV_IDLE_SECONDS: mode === 'serve' ? '300' : '1800', IV_FIZGIG_COMMIT: FIZGIG.commit, IV_BUNDLE: bundle },
+    entrypoint: ['bash', '-c'],
+    cmd: ['mkdir -p /opt/iv && echo "$IV_BUNDLE" | base64 -d | tar -xz -C /opt/iv && exec python3 /opt/iv/runpod_train.py']
+  }
+}
 
 // Where each design still is set. Clothes and light vary so neither welds to the trigger.
 export const SCENES = [
@@ -108,7 +132,19 @@ export const defaultEpochs = (items) => Math.max(40, Math.min(120, Math.round(28
 export const TRAIN_PRESETS = {
   quick: { label: 'Quick', rank: 8, steps: 1500, min: 30, max: 60, note: 'The fast recipe: likeness in a few hundred steps, and rank 8 tends to stay flexible.' },
   standard: { label: 'Standard', rank: 16, steps: 2800, min: 40, max: 120, note: 'What Tess and Theo trained with.' },
-  thorough: { label: 'Thorough', rank: 16, steps: 4200, min: 60, max: 160, note: 'Half as long again, for a big set or when Standard looks unfinished.' }
+  thorough: { label: 'Thorough', rank: 16, steps: 4200, min: 60, max: 160, note: 'Half as long again, for a big set or when Standard looks unfinished.' },
+  // A style LoRA (GitHub #86): Fizgig's own "MiniMax H3 Style (LoRA 8)", the Fast preset's settings without the clips'
+  // sharp-face stills (style is about the look, not a face), on Fizgig's Default blocks (20-49), which styles train
+  // faster and better on (docs/MINIMAX_H3.md, 9.3.2).
+  style: { label: 'Style', rank: 8, steps: 1500, min: 30, max: 80, note: 'Fizgig’s own style recipe: rank 8, a shorter run, no face stills.' }
+}
+// The kinds of LoRA the maker trains: a character (a face, its movement and voice) or a style (a look).
+export const TRAIN_KINDS = ['character', 'style']
+const CHARACTER_PRESETS = ['quick', 'standard', 'thorough']
+// The smallest set each kind trains on, and what to say when a set is smaller.
+export function setTooSmall(kind, ds) {
+  if (kind === 'style') return ds.items < 8 ? `The set is too small to learn a style (${ds.items} picture${ds.items === 1 ? '' : 's'} and clips). Add at least 8; 15 to 30 is a good start.` : null
+  return ds.stills < 4 || ds.items < 8 ? `The set is too small to learn a face (${ds.stills} stills, ${ds.clips} clips). Keep at least 4 stills and 8 items in all.` : null
 }
 export const TRAIN_DEFAULTS = { where: 'modal', preset: 'standard', learn: 'look_voice', detail: 'normal', mode: 'likeness', checkpoints: 20, rank: null, seed: 42, captionDropout: 0.05, cleanEnd: 60, precision: 'auto', budget: null }
 const pickOf = (v, list, d) => (list.includes(v) ? v : d)
@@ -117,12 +153,16 @@ export function trainOptions(o = {}) {
   const d = TRAIN_DEFAULTS
   o = o || {}
   const num = (v, lo, hi, def) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : def)
+  // a style always trains on the style recipe; a character on one of the three character presets
+  const kind = o.kind === 'style' || o.preset === 'style' ? 'style' : 'character'
   return {
+    kind,
     where: pickOf(o.where, ['modal', 'runpod', 'local'], 'modal'),
-    preset: pickOf(o.preset, Object.keys(TRAIN_PRESETS), d.preset),
+    preset: kind === 'style' ? 'style' : pickOf(o.preset, CHARACTER_PRESETS, d.preset),
     learn: pickOf(o.learn, ['look', 'look_voice'], d.learn),
     detail: pickOf(o.detail, ['normal', 'fine'], d.detail),
-    mode: pickOf(o.mode, ['likeness', 'whole'], d.mode),
+    // a style trains on Fizgig's Default blocks (20-49), never the whole model
+    mode: kind === 'style' ? 'likeness' : pickOf(o.mode, ['likeness', 'whole'], d.mode),
     checkpoints: pickOf(Number(o.checkpoints), [10, 20, 40], d.checkpoints),
     rank: o.rank == null || o.rank === '' ? null : pickOf(Number(o.rank), [8, 16, 32], null),
     seed: Math.round(num(o.seed, 0, 2 ** 31 - 1, d.seed)),
@@ -134,6 +174,11 @@ export function trainOptions(o = {}) {
     budget: o.budget == null || o.budget === '' || !(Number(o.budget) > 0) ? null : +num(o.budget, 0.5, 500, 0.5).toFixed(2)
   }
 }
+// A training's options with its kind from the record, which the window never changes.
+export const optsFor = (t, options) => trainOptions({ ...(options || {}), kind: t?.kind === 'style' ? 'style' : 'character', ...(t?.kind === 'style' ? {} : { preset: options?.preset === 'style' ? undefined : options?.preset }) })
+// The scene a style's checkpoints are tested on: nothing about the look, so the LoRA brings it, the trigger leading.
+export const styleTestPrompt = (trigger) =>
+  `integrated_multimodal_description: [Shot 1] ${trigger}. There is no writing anywhere in the picture. A wide shot of a small harbour at dusk. A woman in a yellow raincoat walks along a wooden pier past moored fishing boats while gulls circle overhead and the lamps along the pier come on one by one. The camera tracks slowly beside her.\n\noverall_soundscape: Water lapping against the boats, gulls and a distant bell.\n\nnon_diegetic_music: N/A`
 export const rankOf = (opts) => opts.rank || TRAIN_PRESETS[opts.preset].rank
 export function epochsFor(items, opts) {
   const p = TRAIN_PRESETS[opts.preset]
@@ -195,7 +240,7 @@ export function trainArgs({ name, epochs, saveEvery, options, resume = null, roo
       '--training_adapter', files.adapter,
       '--family_option', `lownoise_pct=${o.cleanEnd}`, '--family_option', 'highnoise_lr_pct=100',
       ...blocks,
-      '--family_option', 'tread=0.5@2-47', '--family_option', 'clip_still_as_photo=1', '--family_option', `caption_dropout=${o.captionDropout}`,
+      '--family_option', 'tread=0.5@2-47', '--family_option', `clip_still_as_photo=${o.kind === 'style' ? 0 : 1}`, '--family_option', `caption_dropout=${o.captionDropout}`,
       '--family_option', `audio_vae=${files.avae}`,
       ...(resume ? ['--resume', `${out}/${resume}`] : [])
     ]
@@ -269,8 +314,13 @@ non_diegetic_music: N/A`
 export class Trainings {
   // studio: the Studio service (renders, characters). onLog(line, trainingId) gets Modal's output.
   // shinobi (optional): Shinobi's engine, whose Python runs face likeness (rank).
-  constructor({ dataDir, resourcesDir, studio, ffmpeg, ffprobe, onLog, onChange, shinobi = null, voices = null }) {
+  // captioner (optional): { writer: () => Promise<{ name, vision }>, chat, frames? }, the local writer that writes
+  // captions (loracaptions.js). setLoraPrefs (optional): the LoRAs page's settings for one LoRA (Civitai.setPrefs).
+  constructor({ dataDir, resourcesDir, studio, ffmpeg, ffprobe, onLog, onChange, shinobi = null, voices = null, captioner = null, setLoraPrefs = null }) {
     this.shinobi = shinobi
+    this.captioner = captioner ? { frames: (file) => frameJpegs(ffmpeg, file), ...captioner } : null
+    this.setLoraPrefs = setLoraPrefs
+    this.captioning = null // { id, total, done } while captions are written
     this.voices = voices
     this.dir = path.join(dataDir, 'trainings')
     this.dataDir = dataDir
@@ -284,6 +334,9 @@ export class Trainings {
     this.localRuns = new Map() // training id -> the timer following a run on this PC
     this.onLog = onLog
     this.cloud = new Cloud({ dataDir, resourcesDir, onLog: (line) => this.line(line, onLog) })
+    // this PC's LoRA folders, for renders on the person's own cloud GPU (#109): main sets it to its ComfyUI's (when
+    // one answers) and the data folder's models/loras, the folders a cloud render uploads LoRAs from
+    this.localLoras = async () => [path.join(dataDir, 'models', 'loras')]
   }
 
   // ---------- records ----------
@@ -296,7 +349,7 @@ export class Trainings {
       .map((d) => readJson(path.join(this.dir, d, 'training.json'), null))
       .filter(Boolean)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((t) => ({ id: t.id, name: t.name, trigger: t.trigger, step: this.stepOf(t), cover: t.face?.file || null, state: t.train?.state || null, characterId: t.characterId || null, updatedAt: t.updatedAt }))
+      .map((t) => ({ id: t.id, kind: t.kind || 'character', name: t.name, trigger: t.trigger, step: this.stepOf(t), cover: t.face?.file || (t.kind === 'style' ? t.stills.find((s) => s.file?.path)?.file : null) || null, state: t.train?.state || null, characterId: t.characterId || null, styleLora: t.styleLora || null, updatedAt: t.updatedAt }))
   }
   get(id) {
     const t = readJson(this.file(id), null)
@@ -311,9 +364,11 @@ export class Trainings {
     this.onChange(t.id)
     return t
   }
-  create({ name, who = 'a woman in her thirties' }) {
-    if (!name?.trim()) throw new Error('Give the character a name.')
-    const t = { id: randomUUID().slice(0, 8), name: name.trim(), trigger: suggestTrigger(name), who, face: null, consent: false, faceText: '', faceCandidates: [], stills: [], clips: [], voice: null, train: null, checkpoints: [], tests: [], characterId: null, createdAt: now() }
+  // kind: 'character' (design a person, train their LoRA) or 'style' (your own pictures of a look, train a style LoRA)
+  create({ name, who = 'a woman in her thirties', kind = 'character' }) {
+    kind = TRAIN_KINDS.includes(kind) ? kind : 'character'
+    if (!name?.trim()) throw new Error(kind === 'style' ? 'Give the style a name.' : 'Give the character a name.')
+    const t = { id: randomUUID().slice(0, 8), kind, name: name.trim(), trigger: suggestTrigger(name), who: kind === 'style' ? '' : who, face: null, consent: false, faceText: '', faceCandidates: [], stills: [], clips: [], voice: null, train: null, checkpoints: [], tests: [], characterId: null, createdAt: now() }
     t.projectId = this.studio.createProject(`Training · ${t.name}`, null, t.id).id
     return this.write(t)
   }
@@ -329,9 +384,10 @@ export class Trainings {
     return true
   }
   stepOf(t) {
-    if (t.characterId) return 'done'
+    if (t.characterId || t.styleLora) return 'done'
     if (t.train?.state === 'done') return 'pick'
     if (t.train) return 'train'
+    if (t.kind === 'style') return 'design' // a style has no clips step: its pictures, then Train
     if (t.stills.some((s) => s.pick != null || s.source === 'upload')) return 'clips'
     return 'design'
   }
@@ -393,6 +449,7 @@ export class Trainings {
     return g
   }
   async renderStill(t, models, { prompt, seed, tag }) {
+    noTrainingOnIvCloud(this.studio)
     const graph = this.stillGraph(models, { prompt, seed, prefix: `IV Studio/characters/${slug(t.name)}_${t.id}/${tag}_${seed}` })
     const job = await this.studio.submitGraph({ kind: 'still', graph, projectId: t.projectId, plan: { images: true, request: { prompt, seed } }, name: `${slug(t.name)}_${tag}` })
     return job.id
@@ -459,8 +516,8 @@ export class Trainings {
   // The user's own pictures of the character (an invented person, or someone who agreed).
   addStills(id, paths, caption = '') {
     const t = this.get(id)
-    if (!t.consent) throw new Error('Confirm the pictures are of an invented person, or of someone who agreed to this.')
-    for (const p of paths) t.stills.push({ id: randomUUID().slice(0, 6), source: 'upload', scene: caption, caption: `${t.trigger}, ${t.who}${caption ? `, ${caption}` : ''}`, candidates: [], pick: 0, file: { path: p } })
+    if (!t.consent) throw new Error(t.kind === 'style' ? 'Confirm the pictures are yours, or that you have the right to train on them.' : 'Confirm the pictures are of an invented person, or of someone who agreed to this.')
+    for (const p of paths) t.stills.push({ id: randomUUID().slice(0, 6), source: 'upload', scene: caption, caption: `${captionStart(t)}${caption ? `, ${caption}` : ''}`, candidates: [], pick: 0, file: { path: p } })
     return this.write(t)
   }
   setCaption(id, kind, itemId, text) {
@@ -469,7 +526,46 @@ export class Trainings {
     if (!item) throw new Error('That item is gone.')
     if (!text.startsWith(t.trigger)) text = `${t.trigger}, ${text}`
     item.caption = text
+    item.captionBy = 'you'
     return this.write(t)
+  }
+  // Captions by the local writer (GitHub #86): for the pictures and clips with nothing of their own yet (only:
+  // 'missing'), every one ('all'), or the ones named (itemIds). One at a time; each is saved as it's written, so the
+  // window shows them arriving. A caption the person edits meanwhile stays theirs. Never a paid writer.
+  async writeCaptions(id, { itemIds = null, only = 'missing' } = {}) {
+    if (!this.captioner) throw new Error('Captions need the local writer, which isn’t available here.')
+    if (this.captioning) throw new Error('Captions are being written already. One set at a time.')
+    if (this.localRunning()) throw new Error('A training is running on this PC. Write captions when it’s done, so the two don’t share the graphics card.')
+    const todo = captionItems(this.get(id), { itemIds, only })
+    if (!todo.length) return { ...this.get(id), captions: { written: 0, failed: [] } }
+    const writer = await this.captioner.writer()
+    const failed = []
+    let written = 0
+    this.captioning = { id, total: todo.length, done: 0 }
+    try {
+      for (const { kind, item } of todo) {
+        try {
+          const file = await this.studio.localCopy(item.file, path.join(this.folder(id), kind === 'still' ? 'stills' : 'clips'))
+          const caption = await writeCaption({ file, t: this.get(id), writer, chat: this.captioner.chat, frames: this.captioner.frames })
+          const t = this.get(id)
+          const it = (kind === 'still' ? t.stills : t.clips).find((x) => x.id === item.id)
+          // gone meanwhile, or edited by the person while the writer looked: theirs stays
+          if (it && it.caption === item.caption) {
+            Object.assign(it, { caption, captionBy: writer.name })
+            this.write(t)
+            written++
+          }
+        } catch (err) {
+          if (err.writer) throw err
+          failed.push({ id: item.id, kind, error: err.message })
+        } finally {
+          this.captioning.done++
+        }
+      }
+    } finally {
+      this.captioning = null
+    }
+    return { ...this.get(id), captions: { written, failed } }
   }
   removeItem(id, kind, itemId) {
     const t = this.get(id)
@@ -493,6 +589,7 @@ export class Trainings {
     return (k) => [face, others[k % others.length]]
   }
   async renderClip(t, refs, talk, k, seed) {
+    noTrainingOnIvCloud(this.studio)
     const [face, still] = refs(k)
     return this.studio.generatePreviews({
       projectId: t.projectId,
@@ -543,8 +640,8 @@ export class Trainings {
   }
   addClips(id, paths, caption = '') {
     const t = this.get(id)
-    if (!t.consent) throw new Error('Confirm the clips are of an invented person, or of someone who agreed to this.')
-    for (const p of paths) t.clips.push({ id: randomUUID().slice(0, 6), source: 'upload', caption: `${t.trigger}, ${t.who}${caption ? `, ${caption}` : ''}`, keep: true, file: { path: p } })
+    if (!t.consent) throw new Error(t.kind === 'style' ? 'Confirm the clips are yours, or that you have the right to train on them.' : 'Confirm the clips are of an invented person, or of someone who agreed to this.')
+    for (const p of paths) t.clips.push({ id: randomUUID().slice(0, 6), source: 'upload', caption: `${captionStart(t)}${caption ? `, ${caption}` : ''}`, keep: true, file: { path: p } })
     return this.write(t)
   }
 
@@ -617,7 +714,7 @@ export class Trainings {
   // Builds the dataset folder from the kept stills and clips; returns what's in it.
   async buildDataset(id, options) {
     const t = this.get(id)
-    const o = trainOptions(options || t.train?.options)
+    const o = optsFor(t, options || t.train?.options)
     const dir = path.join(this.folder(id), 'dataset')
     fs.rmSync(dir, { recursive: true, force: true })
     fs.mkdirSync(dir, { recursive: true })
@@ -639,7 +736,10 @@ export class Trainings {
   }
 
   estimateFor(t, { gpu, epochs, options, more } = {}) {
-    const o = trainOptions(options || t.train?.options)
+    // Train more keeps the run's own recipe and place (the saved state is there); only the budget can change. The
+    // training queue's Queue it passes just { budget }, which used to stand in for the whole recipe, so a run trained
+    // on this PC was queued on Modal · H200 (GitHub #134).
+    const o = optsFor(t, more && t.train?.options ? { ...t.train.options, budget: options?.budget !== undefined ? options.budget : t.train.options.budget } : options || t.train?.options)
     const list = trainGpus(o.where)
     const g = list.some((x) => x.id === gpu) ? gpu : list.some((x) => x.id === t.train?.gpu) ? t.train.gpu : o.where === 'modal' ? 'H200' : list[0].id
     // Fizgig trains each clip twice an epoch (Theo: 8 stills + 8 clips = 24 steps an epoch)
@@ -653,7 +753,7 @@ export class Trainings {
     const e = Math.round(epochs || epochsFor(items, o))
     const est = estimate({ items, epochs: e, gpu: g, detail: o.detail, where: o.where, precision: o.precision })
     const presets = Object.fromEntries(
-      Object.keys(TRAIN_PRESETS).map((k) => {
+      (o.kind === 'style' ? ['style'] : CHARACTER_PRESETS).map((k) => {
         const pe = epochsFor(items, { ...o, preset: k })
         const x = estimate({ items, epochs: pe, gpu: g, detail: o.detail, where: o.where, precision: o.precision })
         return [k, { epochs: pe, minutes: x.minutes, dollars: x.dollars }]
@@ -682,11 +782,12 @@ export class Trainings {
   // going on Modal if IV Studio closes (--detach); checkTraining() picks it up again from the volume's log.
   // more: Train more, that many extra epochs on the last run, from its last saved state (same recipe and set).
   async startTraining(id, { gpu, epochs, options, more } = {}) {
-    if (this.runs.size || this.localRunning()) throw new Error('A character is already training. One at a time.')
+    noTrainingOnIvCloud(this.studio)
+    if (this.runs.size || this.localRunning()) throw new Error('Something is already training. One at a time: add this one to the training queue and it starts when that one is done.')
     const t = this.get(id)
     // training makes an H3 LoRA: the H3 terms first (terms.js)
     await checkH3Terms(null, 'training')
-    const where = trainOptions(more ? t.train?.options : options).where
+    const where = optsFor(t, more ? t.train?.options : options).where
     if (more && t.train?.where && t.train.where !== where) throw new Error('Train more runs where the run was trained.')
     if (where === 'modal' && !(await this.cloud.workspace())) throw new Error('Sign in to Modal on the Cloud page first (steps 1 and 2).')
     if (where === 'local') await this.localReady()
@@ -698,7 +799,7 @@ export class Trainings {
       if (!resume) throw new Error('That run has no saved state to carry on from. Train again instead.')
     }
     // Train more keeps the recipe (the rank has to match the saved state); only the budget can change
-    const o = trainOptions(more ? { ...t.train.options, budget: options?.budget ?? t.train.options?.budget } : options)
+    const o = optsFor(t, more ? { ...t.train.options, budget: options?.budget ?? t.train.options?.budget } : options)
     const est = this.estimateFor(t, { gpu, epochs, options: o, more })
     const total = more ? resume.epoch + est.epochs : est.epochs
     const runName = more ? t.train.name : `${slug(t.name)}_${t.id}_${(t.train?.run || 0) + 1}`
@@ -721,7 +822,7 @@ export class Trainings {
           await this.modal(['volume', 'put', VOLUME, path.join(root, 'train.sh'), `/train/${runName}/train.sh`, '--force'])
         } else {
           const ds = await this.buildDataset(id, o)
-          if (ds.stills < 4 || ds.items < 8) throw new Error(`The set is too small to learn a face (${ds.stills} stills, ${ds.clips} clips). Keep at least 4 stills and 8 items in all.`)
+          if (setTooSmall(o.kind, ds)) throw new Error(setTooSmall(o.kind, ds))
           fs.writeFileSync(path.join(root, 'dataset.toml'), datasetToml(runName, { detail: o.detail }))
           this.setTrain(id, { state: 'models', dataset: ds })
           await this.modal(['run', 'train_app.py::fetch_models'])
@@ -809,8 +910,8 @@ export class Trainings {
     this.setTrain(id, { saveEvery })
     if (!more) {
       const ds = await this.buildDataset(id, o)
-      if (ds.stills < 4 || ds.items < 8) {
-        this.setTrain(id, { state: 'failed', error: `The set is too small to learn a face (${ds.stills} stills, ${ds.clips} clips). Keep at least 4 stills and 8 items in all.` })
+      if (setTooSmall(o.kind, ds)) {
+        this.setTrain(id, { state: 'failed', error: setTooSmall(o.kind, ds) })
         return this.get(id)
       }
       fs.writeFileSync(path.join(root, 'dataset.toml'), datasetToml(runName, { detail: o.detail, images: ds.dir, cache: path.join(root, 'cache') }))
@@ -921,29 +1022,11 @@ export class Trainings {
     let last
     for (const g of order) {
       try {
-        // from Fizgig's template (its image and CUDA 13 hosts), with IV Studio's own start command, volume and port
-        const pod = await rp.req('/pods', {
-          method: 'POST',
-          v1: true,
-          json: {
-            name: `${RP_PREFIX}-${mode}-${Date.now().toString(36)}`,
-            templateId: FIZGIG.template,
-            cloudType: 'SECURE',
-            computeType: 'GPU',
-            gpuTypeIds: [g],
-            gpuCount: 1,
-            dataCenterIds: [vol.dataCenter],
-            containerDiskInGb: 60,
-            networkVolumeId: vol.id,
-            volumeMountPath: '/workspace',
-            ports: ['8189/http'],
-            env: { IV_TOKEN: token, IV_RUN: runName, IV_MODE: mode, IV_IDLE_SECONDS: mode === 'serve' ? '300' : '1800', IV_FIZGIG_COMMIT: FIZGIG.commit, IV_BUNDLE: bundle },
-            dockerEntrypoint: ['bash', '-c'],
-            dockerStartCmd: ['mkdir -p /opt/iv && echo "$IV_BUNDLE" | base64 -d | tar -xz -C /opt/iv && exec python3 /opt/iv/runpod_train.py']
-          }
-        })
+        // from Fizgig's template (its image and CUDA 13 hosts), with IV Studio's own start command, volume and port,
+        // through REST v2 (v1 is retired, #100)
+        const pod = await rp.req('/pods', { method: 'POST', json: trainPodBody({ gpu: g, mode, runName, token, bundle, volume: vol }) })
         if (mode === 'train' && g !== gpu) this.onLog?.(`${gpu} was taken in ${vol.dataCenter}; started a ${g} instead.`)
-        return { id: pod.id, url: RunPod.url(pod.id), token, gpu: g, perHour: pod.costPerHr ?? pod.cost, dataCenter: vol.dataCenter, volumeId: vol.id, mode, template: pod.templateId || null }
+        return { id: pod.id, url: RunPod.url(pod.id), token, gpu: g, perHour: pod.cost ?? pod.costPerHr, dataCenter: vol.dataCenter, volumeId: vol.id, mode, template: FIZGIG.template }
       } catch (err) {
         last = err
         if (!(err.status >= 400 && err.status < 500 && /capacity|available|no (gpu|machine|instance)|stock|resources/i.test(err.message))) throw err
@@ -985,7 +1068,7 @@ export class Trainings {
         let ds = null
         if (!more) {
           ds = await this.buildDataset(id, o)
-          if (ds.stills < 4 || ds.items < 8) throw new Error(`The set is too small to learn a face (${ds.stills} stills, ${ds.clips} clips). Keep at least 4 stills and 8 items in all.`)
+          if (setTooSmall(o.kind, ds)) throw new Error(setTooSmall(o.kind, ds))
         }
         const pod = await this.trainPod({ gpu: est.gpu, runName })
         this.setTrain(id, { pod, gpu: pod.gpu, dataset: ds || t.train.dataset })
@@ -1197,6 +1280,7 @@ export class Trainings {
   // Likeness of each tested checkpoint (InsightFace, three frames of its test against the picked face): the
   // highest is marked best. A guide, not a verdict: watch them too.
   async scoreCheckpoints(id) {
+    if (this.get(id).kind === 'style') throw new Error('A style has no face to score: watch the tests and keep the one you like.')
     if (!this.shinobi) throw new Error('Likeness needs Shinobi’s engine.')
     const v = await this.refresh(id)
     if (!v.face?.file) throw new Error('This character has no picked face to compare with.')
@@ -1233,15 +1317,32 @@ export class Trainings {
     t2.checkpoints = files.map((f) => ({ file: f, epoch: Number(f.match(/-(\d{6})\.safetensors$/)[1]), lora: t2.checkpoints?.find((c) => c.file === f)?.lora || null })).sort((a, b) => a.epoch - b.epoch)
     return this.write(t2)
   }
-  // The LoRA folder of the local ComfyUI, where checkpoints are saved under MiniMax H3\<name>\.
+  // Renders go to the person's own cloud GPU (RunPod or Modal), whose ComfyUI's folders aren't on this PC (#109)
+  cloudRenders() {
+    return !!this.studio?.comfy?.ownCloud
+  }
+  // Where checkpoints are saved, under MiniMax H3/<name>/, and the name their loader uses (rel plus the file). Rendering
+  // here: the local ComfyUI's LoRA folder, with its own backslashes, as before. Rendering on the person's own cloud
+  // GPU: this PC's LoRA folders (localLoras; the data folder's models/loras on a PC without ComfyUI), with forward
+  // slashes, the way the cloud's ComfyUI lists them; a render there uploads the file from this PC first (cloudprep.js).
+  // A style goes under MiniMax H3/Styles/<name>/ (both ways), where Create's LoRA tray lists it with the other H3 LoRAs.
   async loraDir(t) {
+    if (this.cloudRenders()) {
+      const dirs = await this.localLoras().catch(() => [])
+      const real = dirs.filter((d) => fs.existsSync(d))
+      const root = real.find((d) => fs.existsSync(path.join(d, 'MiniMax H3'))) || real[0] || dirs[0] || path.join(this.dataDir, 'models', 'loras')
+      if (t.kind === 'style') return { dir: path.join(root, 'MiniMax H3', 'Styles', slug(t.name)), rel: `MiniMax H3/Styles/${slug(t.name)}`, sep: '/' }
+      return { dir: path.join(root, 'MiniMax H3', slug(t.name)), rel: `MiniMax H3/${slug(t.name)}`, sep: '/' }
+    }
     const root = await this.studio.loraRoot()
-    return { dir: path.join(root, 'MiniMax H3', slug(t.name)), rel: `MiniMax H3\\${slug(t.name)}` }
+    if (t.kind === 'style') return { dir: path.join(root, 'MiniMax H3', 'Styles', slug(t.name)), rel: `MiniMax H3\\Styles\\${slug(t.name)}`, sep: '\\' }
+    return { dir: path.join(root, 'MiniMax H3', slug(t.name)), rel: `MiniMax H3\\${slug(t.name)}`, sep: '\\' }
   }
   // Downloads the chosen epochs (about 150 MB each) next to the other character LoRAs.
   async fetchCheckpoints(id, epochs) {
+    noTrainingOnIvCloud(this.studio)
     const t = this.get(id)
-    const { dir, rel } = await this.loraDir(t)
+    const { dir, rel, sep } = await this.loraDir(t)
     fs.mkdirSync(dir, { recursive: true })
     if (t.train?.where === 'local' || t.train?.where === 'runpod') {
       for (const c of t.checkpoints.filter((x) => epochs.includes(x.epoch))) {
@@ -1250,24 +1351,28 @@ export class Trainings {
           if (t.train.where === 'local') fs.copyFileSync(path.join(this.localRoot(t), 'loras', c.file), to)
           else await this.runpodDownload(id, `loras/${c.file}`, to)
         }
-        c.lora = `${rel}\\${c.file}`
+        c.lora = `${rel}${sep}${c.file}`
       }
-      return this.write(t)
+      // the downloads may have started a file pod (filePod, saved meanwhile): keep it, add only the LoRAs
+      return this.write({ ...this.get(id), checkpoints: t.checkpoints })
     }
     for (const c of t.checkpoints.filter((x) => epochs.includes(x.epoch))) {
       if (!fs.existsSync(path.join(dir, c.file))) await this.modal(['volume', 'get', VOLUME, `/train/${t.train.name}/loras/${c.file}`, path.join(dir, c.file), '--force'])
-      c.lora = `${rel}\\${c.file}`
+      c.lora = `${rel}${sep}${c.file}`
     }
     return this.write(t)
   }
   // The same talking close-up and seed for every downloaded checkpoint, at preview size.
   async testCheckpoints(id, { epochs, prompt, seed = 4242 } = {}) {
+    noTrainingOnIvCloud(this.studio)
     const t = this.get(id)
     const ready = t.checkpoints.filter((c) => c.lora && (!epochs || epochs.includes(c.epoch)))
     if (!ready.length) throw new Error('Download some checkpoints first.')
     const text = prompt || `integrated_multimodal_description: [Shot 1] Live-action, filmed on a smartphone. There is no writing anywhere in the picture. A medium close-up of {char}, ${t.who}, wearing a blue denim jacket, standing on a quiet street at golden hour. The camera is handheld, a gentle sway. {char} (S1) smiles at the camera and says: <d>[English] So this is me. What do you think?</d>\n\noverall_soundscape: A quiet street, distant traffic. The voice is close and natural.\n\nnon_diegetic_music: N/A`
     for (const c of ready) {
-      const job = await this.studio.generatePreviews({ projectId: t.projectId, mode: 'text', prompt: text, previews: 1, megapixels: 0.4, seconds: 5, steps: 8, seed, aspect: '16:9', characterOverride: { id: `trial_${t.id}_${c.epoch}`, name: t.name, lora: c.lora, strength: 0.8, trigger: t.trigger } })
+      // a style: the same scene with the LoRA as an extra LoRA and its trigger word leading, as Create uses it
+      const look = t.kind === 'style' ? { prompt: prompt || styleTestPrompt(t.trigger), extraLoras: [{ name: c.lora, strength: 0.8 }] } : { prompt: text, characterOverride: { id: `trial_${t.id}_${c.epoch}`, name: t.name, lora: c.lora, strength: 0.8, trigger: t.trigger } }
+      const job = await this.studio.generatePreviews({ projectId: t.projectId, mode: 'text', previews: 1, megapixels: 0.4, seconds: 5, steps: 8, seed, aspect: '16:9', ...look })
       t.tests = [...t.tests.filter((x) => x.epoch !== c.epoch), { epoch: c.epoch, jobId: job.id, seed }]
     }
     return this.write(t)
@@ -1277,6 +1382,32 @@ export class Trainings {
     const t = this.get(id)
     const c = t.checkpoints.find((x) => x.epoch === epoch && x.lora)
     if (!c) throw new Error('Download that checkpoint first.')
+    // rendering on the person's own cloud GPU: the name the cloud's ComfyUI lists (forward slashes), and the file put
+    // in the cloud storage's loras/MiniMax H3/<name>/ now when a cloud GPU is up to take it (testing it put it there
+    // already), so the character works there straight away (#109). No GPU is started just for this: with none up, the
+    // first render with the character uploads it.
+    let lora = c.lora
+    if (this.cloudRenders()) {
+      lora = lora.replace(/\\/g, '/')
+      const prep = this.studio.comfy.prep
+      const up = prep?.live ? await prep.live().catch(() => false) : true
+      if (prep?.prepare && up) {
+        try {
+          await prep.prepare({ adopt: { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: lora, strength_model: 0.8 } } })
+        } catch (err) {
+          // a full volume, or no GPU to take it: the choice is still kept, and the first render uploads it (or says why not)
+          if (err.code === 'disk_full' || err.code === 'missing_file') throw err
+          this.line(`The checkpoint will go to your cloud storage with the first render (${err.message})`, this.onLog)
+        }
+      }
+    }
+    if (t.kind === 'style') {
+      // the chosen style LoRA in Create's LoRA tray: its trigger word goes in the prompt for you, at 0.8
+      if (this.setLoraPrefs) await this.setLoraPrefs(lora, { triggers: [t.trigger], autoTrigger: true, strength: 0.8, family: 'h3' })
+      t.styleLora = lora
+      t.chosenEpoch = epoch
+      return this.write(t)
+    }
     const charId = slug(t.name).replace(/_/g, '-')
     const picture = t.face?.file ? await this.studio.localCopy(t.face.file, path.join(this.folder(id), 'stills')).catch(() => null) : null
     const old = this.studio.characters().find((x) => x.id === charId)
@@ -1284,7 +1415,7 @@ export class Trainings {
     let voiceId = old?.voiceId || null
     if (!voiceId && this.voices && t.voice?.path && fs.existsSync(t.voice.path)) voiceId = (await this.voices.create({ name: t.name, file: t.voice.path, kind: 'designed', description: `The voice ${t.name}'s LoRA was trained with.` }).catch(() => null))?.id || null
     const list = this.studio.characters().filter((x) => x.id !== charId)
-    this.studio.saveCharacters([...list, { ...old, id: charId, name: t.name, lora: c.lora, strength: 0.8, trigger: t.trigger, ...(picture && { picture }), ...(voiceId && { voiceId }) }])
+    this.studio.saveCharacters([...list, { ...old, id: charId, name: t.name, lora, strength: 0.8, trigger: t.trigger, ...(picture && { picture }), ...(voiceId && { voiceId }) }])
     t.characterId = charId
     t.chosenEpoch = epoch
     return this.write(t)

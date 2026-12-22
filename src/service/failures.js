@@ -73,6 +73,17 @@ const RULES = [
     })
   },
   {
+    // amdcrash.js AMD_LOST_JOB (GitHub #94): lost on this PC's ComfyUI on Windows with an AMD card, most likely
+    // ComfyUI's known crash there (Comfy-Org/ComfyUI#17624). Before 'lost', whose words it shares.
+    id: 'amd-crash',
+    test: /most likely ComfyUI's known crash with MiniMax H3/i,
+    say: () => ({
+      title: 'ComfyUI stopped on your AMD card',
+      why: 'ComfyUI has a known crash on AMD graphics cards under Windows while it renders MiniMax H3, usually on the second render after it starts (ComfyUI issue 17624). It happens inside ComfyUI and AMD’s drivers, so nothing in this render caused it, and no ComfyUI setting is known to stop it yet. The first render after a fresh start has gone through each time: restart ComfyUI, then run it again. Keep the AMD crash guard on in Settings → Your PC: with it on, IV Studio sends ComfyUI one H3 render at a time (Film it, Render all, Rebuild, Sizzle and the rest) and ComfyUI’s memory is freed before each.',
+      fixes: [{ id: 'restart-comfy', label: 'Restart ComfyUI' }, { id: 'try-again', label: 'Try again' }]
+    })
+  },
+  {
     // studio.js LOST_JOB: in neither ComfyUI's queue nor its history, so a restart (or a cleared queue) dropped it
     id: 'lost',
     test: /no longer has this render/i,

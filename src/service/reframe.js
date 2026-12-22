@@ -4,6 +4,7 @@
 // (MiniMaxH3FantasticVideoEditLatent, the same machinery Replace uses) regenerates only the masked part, holding the
 // original picture and its sound. Pictures go through Qwen Image 2.1 with its outpaint LoRA instead.
 // reframeGeometry and reframeGraph are pure, so they are tested without ComfyUI.
+import { notOnIvCloud } from './ivcloudgates.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
@@ -90,6 +91,7 @@ export class Reframes {
   // A picture in a new shape: padded with flat grey, filled by Qwen Image 2.1 edit with the outpaint LoRA (its card's
   // settings: 25 steps, CFG 1), then the exact original pasted back over a soft edge. About 30 s.
   async makePicture({ file, shape = '9:16', about = '', zoom = 1, megapixels = 1 }) {
+    notOnIvCloud(this.studio()?.comfy, 'Reframe')
     const images = this.images()
     if (!images) throw new Error('Pictures need IV Studio on this PC.')
     const st = await images.status()
@@ -131,6 +133,7 @@ export class Reframes {
     if (!file || !fs.existsSync(file)) throw new Error('Pick a video.')
     if (!SHAPES[shape]) throw new Error(`shape must be ${Object.keys(SHAPES).join(', ')}.`)
     const studio = this.studio()
+    notOnIvCloud(studio.comfy, 'Reframe')
     if (studio.comfy.hosted) throw new Error('Reframe runs on this PC’s ComfyUI or on your own cloud (RunPod, Modal).')
     const info = await probe(this.edits.ffprobe, file)
     if (info.kind !== 'video') throw new Error('Reframe takes a video; pictures go through Create → Image.')

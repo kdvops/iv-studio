@@ -192,7 +192,11 @@ def main():
         comfy.wait()
         status("error", f"ComfyUI stopped (exit {comfy.returncode})")
     except Exception as e:  # noqa: BLE001 - the gate stays up so IV Studio can show what went wrong
-        status("error", str(e)[:400])
+        # a full volume (ENOSPC, or "Disk quota exceeded" on a network volume) says the disk is the problem (#110)
+        # (a failed install command only says it failed, so under 1 GB free on the volume counts as full too)
+        free = ivcloud.disk_space(MODELS)[0]
+        full = ivcloud.disk_full(e) or (free is not None and free < 1e9)
+        status("error", ivcloud.disk_words() if full else str(e)[:400])
     gate.wait()
 
 

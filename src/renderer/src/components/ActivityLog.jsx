@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { spendText } from '../spend'
 
 // What agents did in IV Studio (src/service/activity.js): the chat, Dashboard ideas, and Claude Desktop, Codex or any
 // other agent using IV Studio's MCP server from outside. Each step that changed something, spent or failed, newest
@@ -110,7 +111,7 @@ export default function ActivityLog({ notify, openRef }) {
                       {!e.ok && e.error && <div className="activity-why small">{e.error}</div>}
                       {e.spend && (
                         <div className="activity-spend mono small">
-                          Spent {Number(e.spend.credits || 0).toLocaleString('en-US')} credits (${Number(e.spend.usd || 0).toFixed(2)})
+                          Spent {spendText(e.spend)}
                         </div>
                       )}
                       {(open || e.undo) && (

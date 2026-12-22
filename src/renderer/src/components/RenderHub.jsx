@@ -3,7 +3,9 @@ import { fileUrl } from './edit/model'
 import { againRequest, imageState, isQuiet, isRunning, jobsState, jobTitle, nextSteps, noSet, publishRenders, readyFx, readyWords, renderPopupOn as popupOn, revealMedia, setRenderPrefs, startRender, track, videoState } from '../renders'
 import { reducedMotion } from '../a11y'
 import { ask } from './Confirm'
-import { confirmPlan, LANES, modelWords, priceWords, stageTone, statusTone, statusWords, whereWords } from '../../../service/queuemath'
+import { clockWords, confirmPlan, finalStatusWords, finalWords, finalsWords, isFinal, LANES, modelWords, priceWords, stageTone, statusTone, statusWords, whereWords } from '../../../service/queuemath'
+import { confirmSpend } from './ComfyAccount'
+import Help from './Help'
 
 // The game only loads when someone presses Play
 const FrameHunt = lazy(() => import('./FrameHunt'))
@@ -22,7 +24,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
   const live = useRef([])
   live.current = renders
   // the queue (service/queue.js): what's lined up across this PC and the person's providers, shown in the tray
-  const [queue, setQueue] = useState({ items: [], lanes: {} })
+  const [queue, setQueue] = useState({ items: [], lanes: {}, finals: null })
   useEffect(() => {
     const q = window.ivstudio.runQueue
     if (!q) return
@@ -30,10 +32,12 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
     const offUpdate = q.onUpdate((next) => setQueue(next))
     // a queued run that starts is followed like any render, without a pop-up for each
     const offStarted = q.onStarted((job) => startRender({ kind: 'video', job, projectId: job.projectId, quiet: true }))
+    // tonight's Finals are done: one notice with what finished and what didn't (GitHub #86)
+    const offFinals = q.onFinalsDone?.((sum) => notify?.(sum.text, sum.failed ? undefined : 'ok'))
     // a provider set up again (Settings → Providers): its held runs may start
     const resume = () => ['hf-plan', 'hf-key', 'fal'].forEach((lane) => q.resume(lane).catch(() => {}))
     window.addEventListener('iv:providers', resume)
-    return () => (offUpdate(), offStarted(), window.removeEventListener('iv:providers', resume))
+    return () => (offUpdate(), offStarted(), offFinals?.(), window.removeEventListener('iv:providers', resume))
   }, [])
 
   // a render starts: follow it, and show the pop-up
@@ -450,19 +454,30 @@ function LootReveal({ r, onClose, onGo, onAgain, onFinish }) {
 // each render's progress, Open, Stop and a way to take finished ones off the list.
 function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDismiss }) {
   const [open, setOpen] = useState(false)
+  // the Dashboard's Waiting for you opens it (Open the list, Open the tray)
+  useEffect(() => {
+    const show = () => setOpen(true)
+    window.addEventListener('iv:open-tray', show)
+    return () => window.removeEventListener('iv:open-tray', show)
+  }, [])
   const box = useRef(null)
   // open, it closes with ×, Escape, a click anywhere else, or by opening a render from it
   useEffect(() => {
     if (!open) return
     const key = (e) => e.key === 'Escape' && setOpen(false)
-    const away = (e) => box.current && !box.current.contains(e.target) && setOpen(false)
+    // a click on the tray's own How it works tour (Tour.jsx) isn't a click away
+    const away = (e) => box.current && !box.current.contains(e.target) && !e.target.closest?.('.tour') && setOpen(false)
     window.addEventListener('keydown', key)
     document.addEventListener('pointerdown', away)
     return () => (window.removeEventListener('keydown', key), document.removeEventListener('pointerdown', away))
   }, [open])
   const running = renders.filter(isRunning)
   const ready = renders.filter((r) => r.state.stage === 'done')
-  const lined = queue.items.filter((i) => ['needs_ok', 'waiting'].includes(i.status)).length
+  // the queue's own runs, and Finals (the overnight list, GitHub #86), shown apart
+  const now = { ...queue, items: queue.items.filter((i) => !isFinal(i)) }
+  const finals = queue.items.filter(isFinal)
+  const lined = now.items.filter((i) => ['needs_ok', 'waiting'].includes(i.status)).length
+  const tonight = finals.filter((i) => ['needs_ok', 'waiting'].includes(i.status)).length
   if (!renders.length && !queue.items.length) return null
   const canStop = (r) => isRunning(r) && (r.kind === 'image' || r.kind === 'video' || r.kind === 'jobs')
   const words = (s) => (s.stage === 'done' ? 'Ready' : s.stage === 'failed' ? 'Stopped' : s.stage === 'finishing' ? `Finishing${s.pct ? ` · ${s.pct}%` : ''}` : s.stage === 'running' ? `${s.count > 1 ? `${s.done} of ${s.count} · ` : ''}${s.pct ? `${s.pct}%` : 'Rendering'}` : `Waiting${s.position ? ` · ${s.position} in line` : ''}`)
@@ -478,11 +493,13 @@ function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDism
                 Clear finished
               </button>
             )}
+            <Help page="tray" compact />
             <button className="lora-chip-x render-tray-close" aria-label="Close the list" title="Close (Esc)" onClick={() => setOpen(false)}>
               ×
             </button>
           </div>
-          {queue.items.length > 0 && <QueueList queue={queue} setQueue={setQueue} notify={notify} />}
+          {now.items.length > 0 && <QueueList queue={now} setQueue={setQueue} notify={notify} />}
+          {finals.length > 0 && <FinalsList items={finals} state={queue.finals || {}} setQueue={setQueue} notify={notify} />}
           {renders.length > 0 && queue.items.length > 0 && <div className="render-tray-head mono small">Renders</div>}
           {renders.map((r) => (
             <div key={r.key} className={`render-tray-row ${r.state.stage}`} role="listitem">
@@ -525,7 +542,8 @@ function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDism
         {ready.length ? `${ready.length} ready` : ''}
         {!running.length && !ready.length && renders.length ? `${renders.length} stopped` : ''}
         {lined ? `${renders.length ? ' · ' : ''}${lined} queued` : ''}
-        {!renders.length && !lined ? `${queue.items.length} in the queue` : ''}
+        {tonight ? `${renders.length || lined ? ' · ' : ''}${tonight} for tonight` : ''}
+        {!renders.length && !lined && !tonight ? `${queue.items.length} in the queue` : ''}
       </button>
     </div>
   )
@@ -641,6 +659,105 @@ function QueueList({ queue, setQueue, notify }) {
           </div>
         )
       })}
+    </div>
+  )
+}
+
+// Finals in the tray (GitHub #86): what waits for tonight, the start time, Start now and Pause, and each final with
+// what it will do, its price and where it stands. Drafts keep running the moment they're made; Finals go one at a time
+// only while ComfyUI has nothing else to do. A paid final runs only with its own OK (OK it here after a restart).
+function FinalsList({ items, state, setQueue, notify }) {
+  const q = window.ivstudio.runQueue
+  const act = (p) => p.then(setQueue, (err) => notify?.(err.message))
+  const [at, setAt] = useState(state.at || '01:00')
+  useEffect(() => setAt(state.at || '01:00'), [state.at])
+  const waiting = items.filter((i) => i.status === 'waiting').length
+  const running = !!state.run && !state.run.paused
+  const finished = items.filter((i) => ['done', 'failed', 'unsure'].includes(i.status))
+  async function okOne(it) {
+    try {
+      const price = await window.ivstudio.render.priceFinish({ jobId: it.input.jobId, way: 'seedance' })
+      const spend = await confirmSpend(price, { what: `take ${it.input.candidate || 1} at 1080p, tonight` })
+      if (spend) act(q.approve([{ id: it.id, spend }]))
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+  return (
+    <div className="render-tray-queue render-tray-finals" role="list" aria-label="Finals">
+      <div className="render-tray-head mono small">
+        <span>Finals</span>
+        <span className="spacer" />
+        {finished.length > 0 && !running && (
+          <button className="link-btn mono small" onClick={() => finished.forEach((it) => act(q.remove(it.id)))}>
+            Clear finished
+          </button>
+        )}
+      </div>
+      <div className="render-tray-finals-bar small">
+        <span className="dim">{finalsWords(state, items)}</span>
+        <label className="finals-at">
+          <input type="checkbox" checked={!!state.on} onChange={(e) => act(q.finalsSet({ on: e.target.checked, at }))} />
+          <span>Run at</span>
+          <input type="time" value={at} aria-label="Finals start time" onChange={(e) => setAt(e.target.value)} onBlur={() => at !== state.at && act(q.finalsSet({ at }))} />
+        </label>
+        {running ? (
+          <button className="btn btn-small" onClick={() => act(q.finalsPause())}>
+            Pause
+          </button>
+        ) : (
+          <button className="btn btn-small btn-primary" disabled={!waiting} onClick={() => act(q.finalsStart())} title="Start the finals now. Drafts you make meanwhile still go first.">
+            Start now
+          </button>
+        )}
+      </div>
+      {state.lastRun && !running && <div className="render-tray-held small">{state.lastRun.text}</div>}
+      {items.map((it) => {
+        const lined = ['needs_ok', 'waiting'].includes(it.status)
+        return (
+          <div key={it.id} className={`render-tray-row queue-${it.status}`} role="listitem">
+            <div className="render-tray-text">
+              <span className="render-tray-name" title={it.label}>
+                {it.label}
+              </span>
+              <span className="mono small dim">
+                {finalWords(it)} · {priceWords(it)}
+              </span>
+              <span className={`tray-tag render-tray-status ${statusTone(it)}`}>{finalStatusWords(it, state)}</span>
+              {it.status === 'failed' && it.error && <span className="small">{it.error}</span>}
+              {it.note && it.status !== 'done' && <span className="small dim">{it.note}</span>}
+            </div>
+            <div className="render-tray-actions">
+              {it.status === 'needs_ok' && it.kind === 'finish' && (
+                <button className="btn btn-small" onClick={() => okOne(it)}>
+                  OK for tonight
+                </button>
+              )}
+              {it.status === 'failed' && (
+                <button className="btn btn-small" title="Back on Finals for the next run" onClick={() => act(q.finalAgain(it.id))}>
+                  Try again
+                </button>
+              )}
+              {lined && (
+                <>
+                  <button className="lora-chip-x" aria-label={`Move ${it.label} up`} title="Earlier" onClick={() => act(q.move(it.id, -1))}>
+                    ↑
+                  </button>
+                  <button className="lora-chip-x" aria-label={`Move ${it.label} down`} title="Later" onClick={() => act(q.move(it.id, 1))}>
+                    ↓
+                  </button>
+                </>
+              )}
+              {!['sending', 'sent'].includes(it.status) && (
+                <button className="lora-chip-x" aria-label={`Take ${it.label} off Finals`} title="Off Finals (nothing is spent)" onClick={() => act(q.remove(it.id))}>
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+        )
+      })}
+      {!state.on && !running && waiting > 0 && <div className="small dim render-tray-finals-tip">Tick Run at for tonight ({clockWords(at)}), or press Start now. Finals run only while IV Studio is open.</div>}
     </div>
   )
 }

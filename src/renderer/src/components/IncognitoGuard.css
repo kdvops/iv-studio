@@ -1,0 +1,245 @@
+/* The Incognito guard (IncognitoLock.jsx, IncognitoGuardCard.jsx): the lock screen in the Incognito intro's look (the
+   closed IV eye over ink, the red top rule, condensed capitals), the idle notice, and the Settings card's own bits. */
+.guard-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- the lock screen ---------- */
+.guard-lock {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 56px 24px 24px;
+  overflow: auto;
+  background: radial-gradient(ellipse at 50% 30%, rgba(var(--accent-deep-rgb), 0.55), transparent 60%), #0b0809;
+}
+/* the window's own title bar: drag it to move the window; the system's buttons sit over its right end */
+.guard-drag {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 40px;
+  -webkit-app-region: drag;
+}
+.guard-card {
+  position: relative;
+  width: min(520px, 100%);
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--red-hi);
+  box-shadow: 0 30px 120px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(244, 123, 138, 0.06);
+  animation: guard-rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.guard-art {
+  position: relative;
+  height: 190px;
+  overflow: hidden;
+  background: #0b0809;
+}
+.guard-eye {
+  position: absolute;
+  inset: -6%;
+  width: 112%;
+  height: 112%;
+  object-fit: cover;
+  object-position: center 52%;
+  opacity: 0.7;
+  animation: guard-drift 16s ease-in-out infinite alternate;
+}
+.guard-lid {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 52%, transparent 0 22%, rgba(16, 12, 14, 0.35) 60%, rgba(16, 12, 14, 0.85) 100%), linear-gradient(to bottom, transparent 55%, var(--ink) 100%);
+  pointer-events: none;
+}
+.guard-body {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  margin-top: -30px;
+  padding: 0 28px 22px;
+}
+.guard-kicker {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--pink);
+}
+.guard-card h1 {
+  margin: -8px 0 0;
+  font: 700 48px / 0.95 var(--display);
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.guard-lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--paper-dim);
+}
+.guard-pin {
+  display: flex;
+  gap: 10px;
+}
+.guard-pin-field {
+  flex: 1;
+  display: flex;
+}
+.guard-pin input,
+.guard-reset input {
+  width: 100%;
+  min-height: 48px;
+  font: 600 22px / 1 var(--mono);
+  letter-spacing: 0.3em;
+}
+.guard-pin input::placeholder,
+.guard-reset input::placeholder {
+  font: 400 14px / 1 var(--body);
+  letter-spacing: 0;
+}
+.guard-reset {
+  display: grid;
+  gap: 10px;
+}
+.guard-go,
+.guard-hello {
+  min-height: 48px;
+  justify-content: center;
+}
+.guard-msg {
+  min-height: 1.4em;
+  margin: 0;
+  font-size: 13px;
+  color: var(--pink);
+}
+.guard-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.guard-foot .spacer {
+  flex: 1;
+}
+.guard-foot .btn,
+.guard-foot .link-btn {
+  min-height: 44px;
+}
+
+/* ---------- the idle notice ---------- */
+.guard-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(520px, calc(100vw - 32px));
+  padding: 12px 14px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--red-hi);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+  animation: guard-up 0.3s ease-out;
+}
+.guard-notice-eye {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  opacity: 0.8;
+  flex: none;
+}
+.guard-notice-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+}
+.guard-notice-text b {
+  font: 700 20px / 1.05 var(--display);
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.guard-notice .btn {
+  min-height: 44px;
+}
+
+/* ---------- the Settings card ---------- */
+.guard-form {
+  display: grid;
+  gap: 8px;
+  max-width: 360px;
+}
+.guard-form input {
+  font-family: var(--mono);
+  letter-spacing: 0.2em;
+}
+.guard-form input::placeholder {
+  font-family: var(--body);
+  letter-spacing: 0;
+}
+.guard-key {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  font: 600 13px / 1 var(--mono);
+  color: var(--cream);
+}
+.guard-key.listening {
+  border-color: var(--pink);
+  color: var(--pink);
+  animation: guard-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes guard-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+}
+@keyframes guard-up {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+@keyframes guard-drift {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.06) translateY(-1.5%);
+  }
+}
+@keyframes guard-pulse {
+  50% {
+    border-color: var(--line-strong);
+  }
+}
+@media (max-width: 560px) {
+  .guard-card h1 {
+    font-size: 38px;
+  }
+  .guard-body {
+    padding: 0 18px 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guard-card,
+  .guard-eye,
+  .guard-notice,
+  .guard-key.listening {
+    animation: none !important;
+  }
+}

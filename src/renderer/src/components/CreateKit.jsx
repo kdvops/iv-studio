@@ -7,7 +7,7 @@ import { reducedMotion } from '../a11y'
 export function CreateKind({ kind, onKind }) {
   const kinds = [
     ['video', 'Video', 'A shot with sound, made by H3', <FilmIcon key="f" />],
-    ['image', 'Image', 'Pictures from your image models', <PictureIcon key="p" />]
+    ['image', 'Picture', 'Pictures from your image models', <PictureIcon key="p" />]
   ]
   return (
     <div className="create-kind" role="tablist" aria-label="Video or image">

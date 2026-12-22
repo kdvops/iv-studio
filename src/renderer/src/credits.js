@@ -2,6 +2,8 @@
 // (only where that's certain), what IV Studio uses it for, its licence where IV Studio records one, and a link.
 // test/credits.mjs fails when resources/models.json gains a model or node pack that isn't credited here, so a new
 // download or pack gets its line in the same change (covers: the manifest ids and image families an entry stands for).
+import { SEEDANCE_26_ON } from '../../service/seedance.js'
+
 export const CREDITS = [
   {
     group: 'Models',
@@ -13,9 +15,11 @@ export const CREDITS = [
       { name: 'MiniMax H3 experimental (DMAD turbo LoRA)', covers: ['dmad'], by: 'Kijai', use: 'Fast previews in 4 to 8 steps', url: 'https://huggingface.co/Kijai/MiniMax-H3-experimental' },
       { name: 'ADetailer face_yolov8m', covers: ['face_yolov8m'], by: 'Bingsu', use: 'Finding the face to refine (Refine faces)', licence: 'Apache-2.0 (a YOLOv8 model: Ultralytics, AGPL-3.0)', url: 'https://huggingface.co/Bingsu/adetailer' },
       { name: 'MiniMax H3 Turbo (ref2v, 8 steps, 768p)', covers: ['h3_ref2v_turbo_8step_768'], by: 'lightx2v', use: 'Refine faces, and the reshoot effect', licence: 'Not stated on the model card (its code, ModelTC/Minimax-H3-Turbo, is Apache-2.0)', url: 'https://huggingface.co/lightx2v/Minimax-h3-Turbo' },
+      { name: 'MiniMax H3 Temporal Upscaler 4x de-smear v2', covers: ['h3_derope_v2'], by: 'BobMcoy (from George0667’s MiniMax temporal upscaler)', use: 'Deroping a finish (opt-in): fast motion and faces far away', licence: 'CC BY-NC 4.0 (non-commercial)', url: 'https://huggingface.co/BobMcoy/MinimaxH3_Temporal_Upscaler4x' },
       { name: 'TAEH3', covers: ['taeh3'], by: 'Kijai', use: 'The live step pictures while a shot renders', licence: 'Apache-2.0', url: 'https://huggingface.co/Kijai/MiniMax-H3-TAE' },
-      { name: 'MiniMax H3 latent upscaler', covers: ['upscaler'], by: 'LBH-123-AI', use: 'The 2 MP finishing pass', url: 'https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler' },
+      { name: 'MiniMax H3 latent upscaler (3D and 2D)', covers: ['upscaler', 'upscaler2d'], by: 'LBH-123-AI', use: 'The 2 MP finishing pass', licence: 'Apache-2.0', url: 'https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler' },
       { name: 'Viggle Remake', covers: ['remake_swap', 'remake_edit'], by: 'Viggle AI', use: 'Replace: swap people or change the scene, keeping the motion and sound', licence: 'MiniMax H3 Community License (weights), Apache-2.0 (code)', url: 'https://huggingface.co/Viggle/Viggle-Remake', note: 'Powered by Viggle Remake.' },
+      ...(SEEDANCE_26_ON ? [{ name: 'Seedance 2.6', by: 'ByteDance', use: 'Seedance 2.6 in Create, on your fal.ai key (and your Higgsfield plan or Comfy credits once they offer it)', url: 'https://fal.ai/models/bytedance/seedance-2.6/text-to-video' }] : []),
       { name: 'Seedance 2.5', by: 'ByteDance', use: 'The Seedance model switch on Create, through ComfyUI’s partner nodes on your Comfy.org credits', url: 'https://www.comfy.org' },
       { name: 'SeedVR2', by: 'ByteDance Seed', use: 'Detail restore when finishing and enhancing', url: 'https://github.com/ByteDance-Seed/SeedVR' },
       { name: 'MiniMax Music 3', covers: ['music3_dit', 'music3_te', 'music3_vae'], by: 'MiniMax', use: 'Songs with sung lyrics on the Music page', licence: 'MiniMax-Music3 Community License', url: 'https://huggingface.co/Comfy-Org/MiniMax-Music-3', note: 'Made with MiniMax-Music3.' },
@@ -100,6 +104,7 @@ export const CREDITS = [
       { name: 'Image Detail Contrast', by: 'D3voz', use: 'Replace: finishing', url: 'https://github.com/D3voz/comfyui-image-detail-contrast' },
       { name: 'Orion4D FXMax', by: 'orion4d', use: 'Replace: colours', url: 'https://github.com/orion4d/Orion4D_FXMax' },
       { name: 'Spectrum for MiniMax H3', by: 'xmarre', use: 'Replace', url: 'https://github.com/xmarre/ComfyUI-Spectrum-MiniMax-H3' },
+      { name: 'MiniMax H3 Temporal Upscaler', by: 'HyRo34', use: 'Deroping a finish (opt-in)', licence: 'Not stated (its adapted LBH code is MIT)', url: 'https://github.com/HyRo34/Minimax-H3-Temporal-Latent-Upscaler' },
       { name: 'SeedVR2 Video Upscaler', by: 'numz', use: 'Detail restore (SeedVR2)', url: 'https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler' },
       { name: 'ComfyUI Frame Interpolation (RIFE)', by: 'Fannovel16', use: 'Frame interpolation for finals on Linux and in the cloud', url: 'https://github.com/Fannovel16/ComfyUI-Frame-Interpolation' },
       { name: 'Viggle Remake nodes and prompt guide', by: 'Viggle AI', use: 'Replace (Remake)', licence: 'Apache-2.0', url: 'https://huggingface.co/Viggle/Viggle-Remake/tree/main/comfyui/ComfyUI-Viggle-Remake' },

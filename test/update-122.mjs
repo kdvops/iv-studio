@@ -29,7 +29,7 @@ const ok = async (name, fn) => {
 // ---------- #75 and the start menu ----------
 await ok('#75: the Dashboard poster is "Edit"', () => {
   const d = src('renderer/src/components/Dashboard.jsx')
-  assert.match(d, /\['edit', 'Edit', /)
+  assert.match(d, /id: 'edit', name: 'Edit',/)
   assert.doesNotMatch(d, /'An edit'/)
 })
 await ok('the start menu counts no image models', () => {

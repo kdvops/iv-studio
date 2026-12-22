@@ -39,10 +39,12 @@ export default function SystemMeter({ notify }) {
   }
   if (!st) return null
   const parts = []
-  if (st.gpu) parts.push({ label: 'GPU', used: st.gpu.total - st.gpu.free, total: st.gpu.total })
+  if (st.gpu) parts.push({ label: 'GPU', used: st.gpu.used ?? st.gpu.total - st.gpu.free, total: st.gpu.total })
   parts.push({ label: 'RAM', used: st.ram.total - st.ram.free, total: st.ram.total })
   const full = parts.some((p) => p.used / p.total > 0.9)
-  const title = [st.gpu && `${st.gpu.name}: ${GB(st.gpu.total - st.gpu.free)} of ${GB(st.gpu.total)} GB in use, ${GB(st.gpu.comfyHeld)} GB of it held by ComfyUI.`, `RAM: ${GB(st.ram.total - st.ram.free)} of ${GB(st.ram.total)} GB in use.`].filter(Boolean).join(' ')
+  // GPU: the driver's count, as Task Manager shows it (gpustat.js), or ComfyUI's when the driver can't be read
+  const gpuUsed = st.gpu && (st.gpu.used ?? st.gpu.total - st.gpu.free)
+  const title = [st.gpu && `${st.gpu.name}: ${GB(gpuUsed)} of ${GB(st.gpu.total)} GB in use${st.gpu.source === 'driver' ? ' by every program, as Task Manager counts it' : ', as ComfyUI counts it'}${st.gpu.comfyHeld ? `; ComfyUI holds ${GB(st.gpu.comfyHeld)} GB of it` : ''}.`, `RAM: ${GB(st.ram.total - st.ram.free)} of ${GB(st.ram.total)} GB in use.`].filter(Boolean).join(' ')
   return (
     <span className="system-meter mono" title={title}>
       {parts.map((p) => {

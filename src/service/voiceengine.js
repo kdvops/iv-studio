@@ -176,9 +176,12 @@ export class VoiceEngine {
     return state.ready
   }
 
-  async call(op, args = {}) {
-    if (!this.proc) await this.beforeLoad().catch(() => {})
+  // room: false starts the worker without asking ComfyUI to unload first (voice typing's Whisper is small, and an
+  // unload would make the next render load its models again); the first call that wants room still asks, once.
+  async call(op, args = {}, { room = true } = {}) {
+    if (room && !this.proc?.roomed) await this.beforeLoad().catch(() => {})
     await this.start()
+    if (room && this.proc) this.proc.roomed = true
     const id = ++this.seq
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })

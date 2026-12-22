@@ -89,11 +89,74 @@ const words = (t) =>
     .replace(/[’']/g, '')
     .replace(/\d+/g, (d) => (d.length <= 4 ? ` ${numberWords(Number(d))} ` : d))
     .replace(/\ba (hundred|thousand)\b/g, 'one $1')
-    .replace(/[^a-z0-9]+/g, ' ')
+    // letters of any language (a Dutch "één" stays one word)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .split(' ')
     .filter((w) => w && w !== 'and')
-// How much of the wanted words were heard (0..1), lightly marked down when much more was said than written.
+export const lineWordsOf = words
+
+// The line found in what was heard, in order (GitHub #120): want and got are word lists (lineWordsOf). Each wanted
+// word is looked for a few words ahead of the last one found, so a dropped or misheard word doesn't lose the rest.
+// Returns { matched, start, end } (indexes into got of the first and last word found; -1 when none).
+const AHEAD = 4
+export function alignLine(want, got, from = 0) {
+  let at = from
+  let matched = 0
+  let start = -1
+  let end = -1
+  for (const x of want) {
+    for (let i = at; i < Math.min(got.length, at + AHEAD + 1); i++) {
+      if (got[i] !== x) continue
+      if (start < 0) start = i
+      end = i
+      at = i + 1
+      matched++
+      break
+    }
+  }
+  return { matched, start, end }
+}
+// More words than this after (or before) the line is a take with made-up speech, not a slip.
+export const EXTRA_OK = 3
+// What was heard against the line: coverage (0..1), twice (the line said again after it), extra (words after the
+// line's last word), before (words ahead of its first). null without a line.
+export function lineMatch(want, heard) {
+  const w = words(want)
+  const got = words(heard)
+  if (!w.length) return null
+  // the line's first word, wherever it is first heard (a made-up start can come before it)
+  let first = { matched: 0, start: -1, end: -1 }
+  for (let s = 0; s < Math.max(1, got.length); s++) {
+    const a = alignLine(w, got, s)
+    if (a.matched > first.matched) first = a
+    if (a.matched === w.length) break
+  }
+  if (!first.matched) return { coverage: 0, twice: false, extra: got.length, before: 0, heard: got.length }
+  const rest = got.slice(first.end + 1)
+  let again = 0
+  for (let s = 0; s < rest.length; s++) again = Math.max(again, alignLine(w, rest, s).matched)
+  const twice = w.length <= 2 ? again === w.length : again >= Math.max(2, Math.ceil(w.length * 0.6))
+  return { coverage: +(first.matched / w.length).toFixed(3), twice, extra: rest.length, before: first.start, heard: got.length }
+}
+// How much a take loses for speech that isn't in the script: a line said twice costs half, and each word after (or
+// before) the line past the first few costs a tenth, up to half.
+export function linePenalty(m) {
+  if (!m) return 0
+  if (m.twice) return 0.5
+  const stray = Math.max(0, m.extra - EXTRA_OK) + Math.max(0, m.before - EXTRA_OK)
+  return stray ? +Math.min(0.5, 0.1 * (stray + 1)).toFixed(2) : 0
+}
+// The problem in a few words, for the ranking and the review: 'line said twice', 'extra words after the line'.
+export function lineProblem(m) {
+  if (!m) return null
+  if (m.twice) return 'line said twice'
+  if (m.extra > EXTRA_OK) return 'extra words after the line'
+  if (m.before > EXTRA_OK) return 'extra words before the line'
+  return null
+}
+// How much of the wanted words were heard (0..1), marked down for speech that isn't in the line (a line said twice,
+// made-up words after it).
 export function heardScore(want, heard) {
   const w = words(want)
   const got = words(heard)
@@ -104,8 +167,36 @@ export function heardScore(want, heard) {
     const i = left.indexOf(x)
     if (i >= 0) (n++, left.splice(i, 1))
   }
-  const extra = Math.max(0, got.length - w.length * 1.5) / Math.max(1, w.length)
-  return Math.max(0, n / w.length - Math.min(0.3, extra * 0.15))
+  return +Math.max(0, n / w.length - linePenalty(lineMatch(want, heard))).toFixed(3)
+}
+
+// The words of a timed transcript (transcribeTimed's segments), each with a time: Whisper times whole segments, so
+// a segment's words share its time evenly. [{ word, start, end }]
+export function timedWords(segments = []) {
+  const out = []
+  for (const s of segments || []) {
+    const ws = words(s.text)
+    const len = (Number(s.end) - Number(s.start)) / Math.max(1, ws.length)
+    ws.forEach((word, i) => out.push({ word, start: +(Number(s.start) + i * len).toFixed(3), end: +(Number(s.start) + (i + 1) * len).toFixed(3) }))
+  }
+  return out
+}
+// Where the line is said in a take, from its timed transcript: { start, end } of its first full saying (seconds),
+// with lineMatch's twice and extra. null when too little of it was heard (under 60% of its words).
+export function lineSpan(segments, line) {
+  const w = words(line)
+  const t = timedWords(segments)
+  if (!w.length || !t.length) return null
+  const got = t.map((x) => x.word)
+  let best = { matched: 0, start: -1, end: -1 }
+  for (let s = 0; s < got.length; s++) {
+    const a = alignLine(w, got, s)
+    if (a.matched > best.matched) best = a
+    if (a.matched === w.length) break
+  }
+  if (best.matched < Math.max(1, Math.ceil(w.length * 0.6))) return null
+  const m = lineMatch(line, got.join(' '))
+  return { start: t[best.start].start, end: t[best.end].end, twice: !!m?.twice, extra: m?.extra ?? 0, coverage: +(best.matched / w.length).toFixed(3) }
 }
 export const spokenLines = (prompt) => [...String(prompt || '').matchAll(/<d>\s*(?:\[[^\]]+\])?\s*([\s\S]*?)<\/d>/g)].map((m) => m[1].trim()).filter(Boolean)
 
@@ -136,7 +227,12 @@ function reasons(t, all) {
   const out = []
   const p = t.parts
   const r = t.raw
-  if (p.words != null) out.push(r.coverage >= 0.95 ? 'says every word' : r.coverage >= 0.7 ? `misses some words (heard "${r.heard.slice(0, 50)}")` : `the line comes out wrong (heard "${r.heard.slice(0, 50)}")`)
+  if (p.words != null) {
+    // a line said twice, or made-up words after it (GitHub #120), is the take's problem, whatever else it says
+    const problem = lineProblem(r.line)
+    if (problem) out.push(problem === 'extra words after the line' ? `${r.line.extra} extra words after the line` : problem === 'extra words before the line' ? `${r.line.before} extra words before the line` : 'line said twice')
+    else out.push(r.coverage >= 0.95 ? 'says every word' : r.coverage >= 0.7 ? `misses some words (heard "${r.heard.slice(0, 50)}")` : `the line comes out wrong (heard "${r.heard.slice(0, 50)}")`)
+  }
   if (p.likeness != null) out.push(r.likeness >= 0.6 ? `clearly ${r.name} (${r.likeness.toFixed(2)})` : r.likeness >= 0.4 ? `looks like ${r.name} (${r.likeness.toFixed(2)})` : `doesn't look much like ${r.name} (${r.likeness.toFixed(2)})`)
   if (p.cuts != null && r.cuts?.length) out.push(r.cuts.length === 1 ? `cuts away at ${r.cuts[0].time.toFixed(1)} s` : `cuts away ${r.cuts.length} times (${r.cuts.map((c) => `${c.time.toFixed(1)} s`).join(', ')})`)
   if (r.opens) out.push(r.opens.held ? 'opens on your first frame' : `doesn't open on your first frame (${r.opens.diff} apart)`)
@@ -265,6 +361,7 @@ export class Ranker {
       const raw = takes.map((t, i) => {
         const like = likeness.find((x) => x.file === t.path)?.score ?? null
         const coverage = lines && heard[i] != null ? heardScore(lines, heard[i]) : null
+        const line = lines && heard[i] != null ? lineMatch(lines, heard[i]) : null
         const cut = cutsOf[i]
         const frameParts = [held[i]?.opens, held[i]?.ends].filter(Boolean).map((x) => heldScore(x.diff))
         return {
@@ -273,6 +370,7 @@ export class Ranker {
           raw: {
             heard: heard[i] ?? '',
             coverage,
+            ...(line ? { line } : {}),
             likeness: like,
             name: ch?.name.split(/\s+/)[0],
             frozen: measured[i].frozen,

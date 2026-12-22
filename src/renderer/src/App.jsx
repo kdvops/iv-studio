@@ -13,6 +13,11 @@ import Create from './components/Create'
 import ivMark from './assets/iv-mark.png'
 import ivMarkClosed from './assets/iv-mark-closed.png'
 import { ConfirmHost, ask } from './components/Confirm'
+import { BulkConfirmHost } from './components/MultiSelect'
+import IncognitoIntro from './components/IncognitoIntro'
+import { IncognitoIdleNotice } from './components/IncognitoLock'
+import { LocalOnlyBadge, useIncognitoNotices } from './components/IncognitoData'
+import VoiceTyping from './components/VoiceTyping'
 import { PaidConfirmHost } from './components/PaidConfirm'
 import CloudModels from './components/CloudModels'
 import { H3TermsHost } from './components/H3Terms'
@@ -27,7 +32,9 @@ import Settings from './components/Settings'
 import { ShinobiList, ShinobiProject } from './components/Shinobi'
 import Replace from './components/Replace'
 import Reel from './components/Reel'
+import FrameRepairPage from './components/FrameRepairPage'
 import MusicVideo from './components/MusicVideo'
+import Anime from './components/Anime'
 import Keyframes from './components/Keyframes'
 import AnimalCam from './components/AnimalCam'
 import Effects from './components/Effects'
@@ -44,6 +51,7 @@ import { ProjectPage, ProjectsList } from './components/Projects'
 import RenderQueue from './components/RenderQueue'
 import { LorasPage } from './components/Loras'
 import Setup from './components/Setup'
+import SpacePage from './components/Space'
 import Images from './components/Images'
 import { CreateKind } from './components/CreateKit'
 import Shot from './components/Shot'
@@ -55,6 +63,7 @@ import { SizzleList, SizzleProject } from './components/Sizzle'
 import { RebuildList, RebuildProject } from './components/Rebuild'
 import { NavIcon } from './components/NavIcons'
 import { onTopBar } from './topbar'
+import { reuseKind, reuseRun, runOf } from './libraryactions'
 import RenderHub from './components/RenderHub'
 import { setQuietHours, setRenderPrefs } from './renders'
 
@@ -84,7 +93,7 @@ const SECTIONS = {
     ['settings', 'Settings']
   ]
 }
-const SUBPAGES = { settings: ['setup'], library: ['shot'], projects: ['project'], edits: ['edit'], characters: ['character'], workflows: ['sequences', 'sequence', 'shinobi', 'shinobi-film', 'replace', 'reel', 'musicvideo', 'keyframes', 'animalcam', 'effects', 'sizzle', 'sizzle-project', 'rebuild', 'rebuild-project'] }
+const SUBPAGES = { settings: ['setup', 'space'], library: ['shot'], projects: ['project'], edits: ['edit'], characters: ['character'], workflows: ['framerepair', 'anime', 'sequences', 'sequence', 'shinobi', 'shinobi-film', 'replace', 'reel', 'musicvideo', 'keyframes', 'animalcam', 'effects', 'sizzle', 'sizzle-project', 'rebuild', 'rebuild-project'] }
 const savedSection = () => {
   try {
     return localStorage.getItem('iv.section') === 'audio' ? 'audio' : 'video'
@@ -182,6 +191,8 @@ export default function App() {
   const [loraForCreate, setLoraForCreate] = useState(null)
   const [loraForImage, setLoraForImage] = useState(null)
   const [pictureForImage, setPictureForImage] = useState(null)
+  // the Library's Use these settings / Re-roll for a picture set: { set, reroll } (Images.jsx)
+  const [againForImage, setAgainForImage] = useState(null)
   // a picture from Create -> Image on its way to a shot's first frame (Use in a shot)
   const [pictureForCreate, setPictureForCreate] = useState(null)
   // a character picked on the dashboard (New shot with them)
@@ -215,6 +226,16 @@ export default function App() {
     setToast({ text, kind })
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(null), 7000)
+  }, [])
+  // Settings → Incognito: auto-delete and Shred notices, and the message when Local only stops something
+  useIncognitoNotices(notify)
+  // Local only in force (Incognito with Settings → Incognito → Local only on): the title bar's badge
+  const [localOnly, setLocalOnly] = useState(false)
+  useEffect(() => {
+    const read = () => window.ivstudio.incogData?.status().then((st) => setLocalOnly(!!st.localOnly), () => {})
+    read()
+    window.addEventListener('iv:incogdata', read)
+    return () => window.removeEventListener('iv:incogdata', read)
   }, [])
 
   // the cloud setup ending (on any page): a message, and the notification's click opens the Cloud page
@@ -454,6 +475,23 @@ export default function App() {
     switchSection('video')
     setPage('create')
   }
+  // The Library's Use these settings and Re-roll (MediaLibrary.jsx): Create opens with how a shot or a picture set was
+  // made, the same seed or (reroll) a new one. A shot goes through Edit run, so its takes land on the same shot.
+  const reuseInCreate = async (item, { reroll = false } = {}) => {
+    if (reuseKind(item) === 'shot') {
+      const { project, jobs } = await window.ivstudio.projects.get(item.projectId)
+      const run = runOf(jobs, item.jobId)
+      if (!run) throw new Error('This version doesn’t have the settings it was made with.')
+      return editRun(reuseRun(run, reroll), project)
+    }
+    if (reuseKind(item) === 'image') {
+      setAgainForImage({ set: await window.ivstudio.images.get(item.imageId), reroll })
+      pickCreateKind('image')
+      switchSection('video')
+      return setPage('create')
+    }
+    throw new Error('This wasn’t made in Create.')
+  }
   // GitHub #35: a film shot opened in Create with everything Film it would send; Create renders into the shot's
   // own project, so the takes land back on the film's storyboard
   const filmShotToCreate = (r) => {
@@ -542,7 +580,7 @@ export default function App() {
     window.addEventListener('iv:cloud-wizard', cloud)
     return () => (window.removeEventListener('iv:welcome', open), window.removeEventListener('iv:cloud-wizard', cloud), window.removeEventListener('iv:settings', words))
   }, [])
-  const ctx = { setup, caps: setup?.caps, remote: !!setup?.remote, ownCloud: !!setup?.remote && !setup?.hosted, recheck, checking, characters, setCharacters, notify, openShot, editRun, filmShotToCreate, openSequence, openProject, openEdit, openCharacter, openShinobi, jobs, setJobs, info, go: setPage, sendToCreate, addLoraToCreate, pictureToShot, shotFromVersion, pictureToEdit, focus, setFocus, openSizzle, openRebuild,remakeClip, replaceSeed }
+  const ctx = { setup, caps: setup?.caps, remote: !!setup?.remote, ownCloud: !!setup?.remote && !setup?.hosted, recheck, checking, characters, setCharacters, notify, openShot, editRun, reuseInCreate, filmShotToCreate, openSequence, openProject, openEdit, openCharacter, openShinobi, jobs, setJobs, info, go: setPage, sendToCreate, addLoraToCreate, pictureToShot, shotFromVersion, pictureToEdit, focus, setFocus, openSizzle, openRebuild,remakeClip, replaceSeed }
   // what needs fixing, leaving out what the person marked as not used in Setup (GitHub #53)
   const missing = setup?.toFix ?? (setup?.items?.filter((i) => i.status === 'missing' && !i.notUsed).length || 0)
   // ComfyUI on this PC isn't there: the title bar offers to start it (not when it's running but busy)
@@ -551,17 +589,28 @@ export default function App() {
   // Incognito: a private set of everything made, switched by restarting (see main's BASE / DATA). The eye
   // art closes while it's on.
   const incognito = !!info?.incognito
+  // Into Incognito: the themed intro (IncognitoIntro.jsx), which says what it is and lets the prompt writer be picked;
+  // out of it: a plain confirm.
+  const [incogIntro, setIncogIntro] = useState(false)
   async function switchIncognito() {
-    const ok = await ask(
-      incognito
-        ? { title: 'Leave Incognito?', message: 'IV Studio restarts into your normal shots, edits, songs and voices. Everything made in Incognito stays where it is, hidden, until you switch back. Its renders are also cleared from ComfyUI’s history.', confirm: 'Leave Incognito' }
-        : { title: 'Go Incognito?', message: 'IV Studio restarts into a separate, private space. Shots, sequences, edits, songs, voices, characters and exports made there never show in the normal app, and nothing normal shows there. Your characters and voices come along; settings and models are shared. Renders save into the Incognito folder in Settings → Folders (output\\IV Private unless you change it).', confirm: 'Go Incognito' }
-    )
+    if (!incognito) return setIncogIntro(true)
+    const ok = await ask({ title: 'Leave Incognito?', message: 'IV Studio restarts into your normal shots, edits, songs and voices. Everything made in Incognito stays where it is, hidden, until you switch back. Its renders are also cleared from ComfyUI’s history.', confirm: 'Leave Incognito' })
     if (!ok) return
     try {
-      await window.ivstudio.incognito.set(!incognito)
+      await window.ivstudio.incognito.set(false)
     } catch (err) {
       notify(err.message)
+    }
+  }
+  async function goIncognito(promptEngine, { localOnly } = {}) {
+    try {
+      if (promptEngine) await window.ivstudio.settings.set({ promptEngine })
+      // the intro's "Keep everything on this PC" (Settings → Incognito → Local only)
+      if (localOnly !== undefined) await window.ivstudio.settings.set({ incognitoLocalOnly: !!localOnly })
+      await window.ivstudio.incognito.set(true)
+    } catch (err) {
+      notify(err.message)
+      throw err
     }
   }
 
@@ -585,6 +634,8 @@ export default function App() {
     if (kind === 'shots') return (switchSection('video'), setPage('library'))
     if (kind === 'images') return (pickCreateKind('image'), switchSection('video'), setPage('create'))
     if (['music', 'lines', 'voices'].includes(kind)) return (switchSection('audio'), setPage(kind))
+    // the chat's model picker: Agent settings…
+    if (kind === 'settings') return setPage('settings')
   }
   const openRefNow = useRef(openRef)
   openRefNow.current = openRef
@@ -641,6 +692,7 @@ export default function App() {
             <span className="incognito-state">{incognito ? 'On' : 'Off'}</span>
           </button>
         )}
+        <LocalOnlyBadge on={localOnly} />
         {bar('agent') && <AgentPill status={agentStatus} onOpen={() => window.dispatchEvent(new CustomEvent('iv:go', { detail: { page: 'home', section: 'video' } }))} />}
         {(bar('chat') || (chatOpen && !chatPopped)) && <ChatButton open={chatOpen && !chatPopped} popped={chatPopped} busy={!!chatStatus?.chat?.busy} onClick={() => toggleChat(!chatOpen)} />}
         <div className={`engine-badge ${setup ? (ready ? 'ready' : 'error') : ''}`}>
@@ -694,7 +746,7 @@ export default function App() {
         {page === 'home' && <Dashboard {...ctx} start={startTool} startShotWith={startShotWith} news={unseenNews(info?.version, seenNews)} dismissNews={() => markNewsSeen(info?.version)} />}
         {page === 'create' &&
           (createKind === 'image' ? (
-            <Images {...ctx} kindSwitch={<CreateKind kind={createKind} onKind={pickCreateKind} />} incomingLora={loraForImage} clearIncomingLora={() => setLoraForImage(null)} incomingPicture={pictureForImage} clearIncomingPicture={() => setPictureForImage(null)} />
+            <Images {...ctx} kindSwitch={<CreateKind kind={createKind} onKind={pickCreateKind} />} incomingLora={loraForImage} clearIncomingLora={() => setLoraForImage(null)} incomingPicture={pictureForImage} clearIncomingPicture={() => setPictureForImage(null)} incomingAgain={againForImage} clearIncomingAgain={() => setAgainForImage(null)} />
           ) : (
             <Create {...ctx} kindSwitch={<CreateKind kind={createKind} onKind={pickCreateKind} />} incomingLine={lineForCreate} clearIncomingLine={() => setLineForCreate(null)} incomingLora={loraForCreate} clearIncomingLora={() => setLoraForCreate(null)} incomingPicture={pictureForCreate} clearIncomingPicture={() => setPictureForCreate(null)} incomingCharacter={characterForCreate} clearIncomingCharacter={() => setCharacterForCreate(null)} incomingRun={runForCreate} clearIncomingRun={() => setRunForCreate(null)} />
           ))}
@@ -716,7 +768,9 @@ export default function App() {
         {page === 'workflows' && <Workflows {...ctx} />}
         {page === 'replace' && <Replace {...ctx} />}
         {page === 'reel' && <Reel {...ctx} />}
+        {page === 'framerepair' && <FrameRepairPage {...ctx} />}
         {page === 'musicvideo' && <MusicVideo {...ctx} />}
+        {page === 'anime' && <Anime {...ctx} />}
         {page === 'keyframes' && <Keyframes {...ctx} />}
         {page === 'animalcam' && <AnimalCam {...ctx} />}
         {page === 'effects' && <Effects {...ctx} />}
@@ -729,6 +783,7 @@ export default function App() {
         {page === 'characters' && <CharacterList {...ctx} startShotWith={startShotWith} />}
         {page === 'character' && trainingId && <CharacterTrainer key={trainingId} trainingId={trainingId} {...ctx} />}
         {page === 'setup' && <Setup {...ctx} />}
+        {page === 'space' && <SpacePage {...ctx} />}
         {page === 'cloud' && <Cloud {...ctx} />}
         {page === 'settings' && <Settings {...ctx} />}
       </main>
@@ -747,6 +802,11 @@ export default function App() {
         />
       )}
       <ConfirmHost />
+      <BulkConfirmHost />
+      <IncognitoIntro open={incogIntro} onClose={() => setIncogIntro(false)} onGo={goIncognito} />
+      {/* leave when idle: the 30 second notice with Stay (Settings → Incognito lock) */}
+      {incognito && <IncognitoIdleNotice />}
+      <VoiceTyping />
       <PaidConfirmHost />
       <CloudModels />
       <H3TermsHost />

@@ -10,6 +10,7 @@
 // also rolls the camera with this checkpoint (the model card says only its s400 checkpoint honours it), so it isn't
 // offered.
 export const DEFAULT_STRENGTH = 1.3
+import { notOnIvCloud } from './ivcloudgates.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { RECOMMENDED } from './recommended.js'
@@ -83,6 +84,7 @@ export class Turnarounds {
   // characterId (its face picture) or picture; size per view (512 takes about a minute on a 4090)
   async make({ characterId = null, picture = null, size = 512, seed = Math.floor(Math.random() * 1e9), strength = DEFAULT_STRENGTH, studioBackground = false }) {
     const st = this.studio()
+    notOnIvCloud(st.comfy, 'Turnaround sheets', { plural: true })
     if (st.comfy.hosted) throw new Error('Turnaround sheets run on this PC’s ComfyUI or your own cloud (RunPod, Modal).')
     const ch = characterId ? st.characters().find((c) => c.id === characterId) : null
     if (characterId && !ch) throw new Error('No such character.')

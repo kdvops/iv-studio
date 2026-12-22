@@ -1,3 +1,4 @@
+import { notOnIvCloud, notOnIvCloudSentence } from './ivcloudgates.js'
 import { isHarness } from './harness.js'
 // Audio -> Sounds: sound effects, ambiences, one-shots and short loops from a description, with Stability AI's
 // Stable Audio 3 (medium) on this PC's ComfyUI. The graph is ComfyUI's own Stable Audio 3 template (the one Freefield's
@@ -25,7 +26,9 @@ const WRITE_RULES = {
   sfx: 'Describe one sound effect for a generative audio model: the source, what it is made of (metal, wood, glass, skin, water), the space it happens in (a small room, a hall, outdoors, underwater, close or far), and how it moves through time (the attack, what follows, how it ends). One or two dense sentences, no lists.',
   ambience: 'Describe a background ambience for a generative audio model: the place, the steady bed of sound, two or three details that come and go over it, and how near or far each one is. It should loop naturally. One or two dense sentences, no lists.',
   oneshot: 'Describe one short, isolated sample for music production: the instrument or source, how it is struck or played, its tone and texture, and how it is recorded (dry or roomy, close-miked). One sentence.',
-  loop: 'Describe a short instrumental music loop for a generative audio model: the instrument or groove, how it is played, its tone, the style and mood, and its tempo in BPM. It should loop seamlessly. One or two sentences.'
+  loop: 'Describe a short instrumental music loop for a generative audio model: the instrument or groove, how it is played, its tone, the style and mood, and its tempo in BPM. It should loop seamlessly. One or two sentences.',
+  // Edit's Sound for this stretch only (soundhere.js): one sound that holds the place's bed and what happens over it
+  both: 'Describe the sound of one moment in a film for a generative audio model: first the steady ambience of the place (its bed of sound and how near or far it is), then the sound effects that happen over it in the order they happen, each with its source, material and space. No music, no speech. One or two dense sentences, no lists.'
 }
 const WRITE_SCHEMA = { type: 'object', properties: { description: { type: 'string' }, seconds: { type: 'integer' } }, required: ['description', 'seconds'] }
 
@@ -71,6 +74,7 @@ export class Sounds {
 
   // Stable Audio 3's two files on this ComfyUI, by file name (the manifest's name or one of its alts).
   async status() {
+    if (this.studio.comfy?.ivCloud) return { error: notOnIvCloudSentence('Sounds', { plural: true }), ready: false, missing: [] }
     let info
     try {
       info = await this.studio.comfy.objectInfo()
@@ -98,7 +102,7 @@ export class Sounds {
     const words = String(idea || '').trim()
     if (!words) throw new Error('Write a few words about the sound first.')
     const s = readSettings()
-    const system = `${WRITE_RULES[k.id]}\nAlso give its length in whole seconds (${SOUND_LIMITS.min} to ${SOUND_LIMITS.max}): impacts and clicks 1-3, actions 3-6, ambiences 10-30, loops one or two bars.\nAnswer as JSON: {"description": "...", "seconds": n}.`
+    const system = `${WRITE_RULES[kind === 'both' ? 'both' : k.id]}\nAlso give its length in whole seconds (${SOUND_LIMITS.min} to ${SOUND_LIMITS.max}): impacts and clicks 1-3, actions 3-6, ambiences 10-30, loops one or two bars.\nAnswer as JSON: {"description": "...", "seconds": n}.`
     const user = `The sound: ${words}`
     const w = writerOf(s)
     const engine = isHarness(w.engine) ? w.engine : 'local'
@@ -112,6 +116,7 @@ export class Sounds {
   // Queues one sound (1-4 takes). Returns the record; it fills in as the job runs (see list()). place: where in an edit
   // it lands when it's done (Edit's "Sound for this stretch", soundhere.js), kept on the record so it lands after a restart.
   async create({ description, kind = 'sfx', seconds, takes = 1, seed = null, name, place = null } = {}) {
+    notOnIvCloud(this.studio.comfy, 'Sounds', { plural: true })
     const text = String(description || '').trim()
     if (!text) throw new Error('Describe the sound first: what it is, what it is made of, where it happens.')
     const k = SOUND_KINDS.find((x) => x.id === kind) || SOUND_KINDS[0]
@@ -209,11 +214,12 @@ export class Sounds {
   }
 
   // Removes the sound and its copies in sounds/ (a sound still being made is stopped first). ComfyUI's own copy stays.
-  async delete(id) {
+  // files: false leaves the copies to the caller (Select, then Delete, sends them to the Recycle Bin first: bulkdelete.js).
+  async delete(id, { files = true } = {}) {
     const s = this.all().find((x) => x.id === id)
     if (!s) throw new Error(`No sound ${id}.`)
     if (!['success', 'error', 'cancelled'].includes(s.status)) await this.studio.cancelJob(s.jobId).catch(() => {})
-    for (const f of s.files || []) fs.rmSync(f.file, { force: true })
+    if (files) for (const f of s.files || []) fs.rmSync(f.file, { force: true })
     try {
       this.studio.deleteProject(s.projectId)
     } catch {}

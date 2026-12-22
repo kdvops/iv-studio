@@ -172,6 +172,47 @@ await ok('fal’s Seedance: first / last frame, references (named @Image1), Cont
   assert.equal(withClip.about, true, 'a reference clip makes it "about"')
 })
 
+// ---------- Seedance 2.6 on fal (2026-12-18) ----------
+await ok('Seedance 2.6 on fal: its own endpoints, 720p / 1080p / 4K, no draft, and the token price fal publishes', async () => {
+  const { SEEDANCE26_FAL } = await import('../src/service/fal.js')
+  const pic = path.join(tmp, 'a26.png')
+  const vid = path.join(tmp, 'v26.mp4')
+  fs.writeFileSync(pic, 'x')
+  fs.writeFileSync(vid, 'x')
+  const t = seedanceFalInput(plan({ tier: 's26_720' }), 1)
+  assert.equal(t.endpoint, SEEDANCE26_FAL.text)
+  assert.equal(t.input.resolution, '720p')
+  assert.equal(t.input.draft, undefined)
+  assert.equal(seedanceFalInput(plan({ tier: 's26_4k' }), 1).input.resolution, '4k')
+  const fr = seedanceFalInput(plan({ tier: 's26_1080', mode: 'frames', media: [{ kind: 'picture', file: pic }] }), 1, { pictures: ['u1'], videos: [], audios: [] })
+  assert.equal(fr.endpoint, SEEDANCE26_FAL.frames)
+  assert.equal(fr.input.resolution, '1080p')
+  const rf = seedanceFalInput(plan({ tier: 's26_720', mode: 'reference', prompt: '@image1 waves.', media: [{ kind: 'picture', file: pic }] }), 1, { pictures: ['u1'], videos: [], audios: [] })
+  assert.equal(rf.endpoint, SEEDANCE26_FAL.reference)
+  assert.match(rf.input.prompt, /@Image1 waves\./)
+  const ct = seedanceFalInput(plan({ tier: 's26_720', mode: 'continue', media: [{ kind: 'video', file: vid }] }), 1, { pictures: [], videos: ['v1'], audios: [] })
+  assert.equal(ct.endpoint, SEEDANCE26_FAL.reference)
+  assert.equal(ct.input.task, 'extension')
+  // (1280 x 720 x 5 s x 24 / 1024) tokens x $0.0226 per 1,000 = $2.44 a take, 3 takes $7.32
+  assert.equal(seedanceFalPrice(plan({ tier: 's26_720' })).perTake, 2.44)
+  assert.equal(seedanceFalPrice(plan({ tier: 's26_720' })).usd, 7.32)
+  assert.equal(seedanceFalPrice(plan({ tier: 's26_1080', previews: 1 })).usd, 6.03)
+  assert.equal(seedanceFalPrice(plan({ tier: 's26_4k', previews: 1 })).usd, 9.72)
+})
+await ok('Seedance 2.6 on the Higgsfield plan: job type seedance_2_6, 720p / 1080p / 4K; until Higgsfield’s CLI has it, a plain message', async () => {
+  const { seedanceHfModel, seedanceCliParams, hfNotYet } = await import('../src/service/seedance.js')
+  const p = planSeedance({ payer: 'plan', tier: 's26_4k', prompt: 'x', seconds: 5, previews: 1 })
+  assert.deepEqual(p.errors || [], [])
+  assert.equal(seedanceHfModel(p), 'seedance_2_6')
+  assert.equal(seedanceHfModel(planSeedance({ payer: 'plan', tier: '720p', prompt: 'x', seconds: 5, previews: 1 })), 'seedance_2_5')
+  const a = seedanceCliParams(p)
+  assert.equal(a[a.indexOf('--resolution') + 1], '4k')
+  assert.match(hfNotYet(new Error('No model with job_type "seedance_2_6".'), 's26_720').message, /isn’t on Higgsfield’s CLI yet.*fal\.ai key/)
+  const other = new Error('Out of credits')
+  assert.equal(hfNotYet(other, 's26_720'), other)
+  assert.equal(p.resolved.model, 'Seedance 2.6')
+})
+
 // ---------- Seedance 2.5 on fal: in Studio, end to end ----------
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-fal-studio-'))
 const studio = new Studio({ dataDir, resourcesDir: path.resolve('resources'), comfyUrl: 'http://127.0.0.1:9' })
@@ -259,9 +300,12 @@ await ok('fal’s picture models are listed in Create → Image, ready only with
   assert.ok(on.find((f) => f.id === 'fal-nano-banana').edit)
   assert.ok(!on.find((f) => f.id === 'fal-ideogram').edit)
   const nb = FAL_FAMILIES.find((f) => f.id === 'fal-nano-banana')
-  assert.deepEqual(falPicturePrice(nb, { count: 3 }), { usd: 0.12, perPicture: 0.04, about: false })
+  // fal bills Nano Banana 2.1 by tokens: about $0.05 a 1K picture (fal's page, 2026-12-08)
+  assert.deepEqual(falPicturePrice(nb, { count: 3 }), { usd: 0.15, perPicture: 0.05, about: true })
   const sd = FAL_FAMILIES.find((f) => f.id === 'fal-seedream')
-  assert.equal(falPicturePrice(sd, { count: 1, refs: 2, mode: 'edit' }).usd, 0.06)
+  // an edit is made at fal's default 2K ($0.0525), plus each reference
+  assert.equal(falPicturePrice(sd, { count: 1, refs: 2, mode: 'edit' }).usd, 0.08)
+  assert.equal(falPicturePrice(sd, { count: 1 }).usd, 0.04)
   assert.equal(falPictureRequests(nb, { prompt: 'x', count: 3 }).length, 1, 'one request makes all three')
   assert.equal(falPictureRequests(FAL_FAMILIES.find((f) => f.id === 'fal-flux3'), { prompt: 'x', count: 3, seed: 5 }).length, 3)
 })
@@ -269,7 +313,7 @@ await ok('fal’s picture models are listed in Create → Image, ready only with
 await ok('a fal picture set: refused until agreed, then made, saved as PNGs at the shape asked for', async () => {
   const images = new Images({ studio, dataDir })
   await assert.rejects(images.create({ model: 'fal-nano-banana', prompt: 'A red kite', count: 2 }), (e) => e.code === 'spend_not_approved')
-  const rec = await images.create({ model: 'fal-nano-banana', prompt: 'A red kite over the sea', count: 2, aspect: '16:9', spend: { approvedUsd: 0.08 } })
+  const rec = await images.create({ model: 'fal-nano-banana', prompt: 'A red kite over the sea', count: 2, aspect: '16:9', spend: { approvedUsd: 0.1 } })
   assert.equal(rec.engine, 'fal')
   let cur = rec
   for (let i = 0; i < 40 && cur.status === 'running'; i++) {
@@ -335,7 +379,9 @@ await ok('OpenRouter’s models: writing models only, which see pictures, and th
 
 await ok('the Prompt writer card offers OpenRouter with Gemini first among its quick picks (GitHub #54)', () => {
   const s = fs.readFileSync(new URL('../src/renderer/src/components/Settings.jsx', import.meta.url), 'utf8')
-  assert.match(s, /\['openrouter', 'OpenRouter', 'Gemini, Claude, GPT and more · your key'/)
+  // the writer list itself lives in writers.js, shared with the Incognito intro
+  const w = fs.readFileSync(new URL('../src/renderer/src/writers.js', import.meta.url), 'utf8')
+  assert.match(w, /\['openrouter', 'OpenRouter', 'Gemini, Claude, GPT and more · your key'/)
   assert.match(s, /\['google\/gemini', 'anthropic\/claude', 'openai\/gpt', 'qwen\/qwen'\]/)
   const main = fs.readFileSync(new URL('../src/main/index.js', import.meta.url), 'utf8')
   assert.match(main, /if \(s\.promptEngine === 'openrouter'\) return openrouterLlm\(s, unseal\(s\.openrouterKey\)\)/)

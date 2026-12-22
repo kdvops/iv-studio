@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { CODEX_FAMILY, IMAGE_FAMILIES } from '../src/service/images.js'
+import { FAL_FAMILIES } from '../src/service/fal.js'
+import { nb3Families } from '../src/service/nanobanana3.js'
 import { GUIDED, NEGATIVE_FAMILIES, cleanImagePrompt, guideFile, imageSystem, loadImageGuide, refName, schemaFor, sdxlStyle, writeImagePrompt } from '../src/service/imagewriter.js'
 
 let failed = 0
@@ -14,7 +16,8 @@ const check = (cond, msg) => {
   if (!cond) failed++
 }
 const resources = path.resolve('resources')
-const ids = [...IMAGE_FAMILIES.map((f) => f.id), CODEX_FAMILY.id]
+// the local families, ChatGPT, fal.ai's models and Nano Banana 3 on the Higgsfield plan and Comfy credits
+const ids = [...IMAGE_FAMILIES.map((f) => f.id), CODEX_FAMILY.id, ...FAL_FAMILIES.map((f) => f.id), ...nb3Families({ plan: true, comfyKey: true, comfyNode: true }).map((f) => f.id)]
 check(ids.every((id) => GUIDED.includes(id)) && GUIDED.every((id) => ids.includes(id)), `a guide for every picture family (${ids.join(', ')})`)
 for (const id of GUIDED) {
   const file = path.join(resources, 'guides', 'images', guideFile(id))

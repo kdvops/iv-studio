@@ -58,7 +58,7 @@ function kiln({ lookbook = true } = {}) {
   })
   const sc = p.scenes[0]
   p = films.editShot(p.id, sc.id, null, { add: true, action: 'Tess turns the bowl slowly in the dawn light.', camera: 'Close-up, static', characters: ['Tess'], character: 'tess', seconds: 5, prompt: H3 })
-  p = films.editShot(p.id, sc.id, p.scenes[0].shots[0].id, { add: true, action: 'Tess walks to the gate.', camera: 'Wide, static', characters: ['Tess'], character: 'tess', seconds: 5, prompt: H3 })
+  p = films.editShot(p.id, sc.id, p.scenes[0].shots[0].id, { add: true, action: 'Tess walks to the gate.', camera: 'Wide, static', characters: ['Tess'], character: 'tess', seconds: 5, prompt: H3.replace('lifts the bowl into the light', 'walks to the gate') })
   if (lookbook) films.patch(p.id, (q) => (q.lookbook = { at: '2026-11-30', places: 1, props: 1 }))
   return { dir, films, id: p.id, sc: films.get(p.id).scenes[0], jobs, studio, yard, bowl, face, file }
 }

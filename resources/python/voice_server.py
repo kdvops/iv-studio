@@ -9,10 +9,12 @@ Requests: {"op": "speak", "text", "out", "ref_wav", "ref_text", "seed", "control
           {"op": "design", "text", "description", "out", "seed", "cfg", "steps"}
           control: how to say it, in words ("whispering, out of breath"); cfg: how closely it follows the voice and
           the words, 1.0 to 3.0 (2.0); steps: 4 to 30 (10), more is slower and can be cleaner
-          {"op": "transcribe", "file"}
+          {"op": "transcribe", "file", "language", "device"}   language: "en" and so on, or none to let Whisper tell;
+                                                    device: "cpu" keeps it off the graphics card (a render is on it)
           {"op": "transcribe_timed", "file"}         the words with each segment's start and end, and the language
           {"op": "separate", "file", "vocals", "background"}   voice and background apart (Demucs, MIT; optional)
           {"op": "load"}
+          {"op": "load_asr", "device"}                Whisper only, ahead of a transcribe (voice typing, while someone talks)
 Models load on first use and stay loaded until IV Studio stops the process (that is how it frees the GPU).
 """
 import json
@@ -92,7 +94,7 @@ class Engine:
     def __init__(self, root):
         self.root = root
         self.tts = None
-        self.asr = None
+        self.asr = {}  # Whisper on "cuda" or "cpu", one at a time
         self.demucs = None
 
     def voxcpm(self):
@@ -104,18 +106,24 @@ class Engine:
             self.tts = VoxCPM.from_pretrained(os.path.join(self.root, "voxcpm2"), load_denoiser=False)
         return self.tts
 
-    def whisper(self):
-        # the model itself, not transformers' speech pipeline: the pipeline decodes through torchcodec too
-        if self.asr is None:
-            import torch
+    def whisper(self, device=None):
+        # the model itself, not transformers' speech pipeline: the pipeline decodes through torchcodec too.
+        # device "cpu" keeps Whisper off the graphics card (voice typing while a render runs); otherwise the GPU
+        # when there is one. Only one copy is kept: moving to the other device lets the first one go.
+        import torch
+
+        key = "cuda" if device != "cpu" and torch.cuda.is_available() else "cpu"
+        if key not in self.asr:
             from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
-            log("loading Whisper")
-            cuda = torch.cuda.is_available()
+            self.asr.clear()
+            if key == "cpu" and torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            log(f"loading Whisper ({key})")
             where = os.path.join(self.root, "whisper")
-            model = WhisperForConditionalGeneration.from_pretrained(where, dtype=torch.float16 if cuda else torch.float32).to("cuda" if cuda else "cpu")
-            self.asr = (WhisperProcessor.from_pretrained(where), model)
-        return self.asr
+            model = WhisperForConditionalGeneration.from_pretrained(where, dtype=torch.float16 if key == "cuda" else torch.float32).to(key)
+            self.asr[key] = (WhisperProcessor.from_pretrained(where), model)
+        return self.asr[key]
 
     def save(self, wav, out):
         import soundfile as sf
@@ -157,21 +165,30 @@ class Engine:
         wav = tts.generate(text=f"({description}){text}", cfg_value=float(cfg), inference_timesteps=int(steps))
         return self.save(wav, out)
 
-    def transcribe(self, file):
+    def transcribe(self, file, language=None, device=None):
+        # language: a Whisper code ("en", "de"...) to skip its guess; device: see whisper()
         import torch
 
-        processor, model = self.whisper()
-        audio = read_audio(file, 16000)
-        words = []
-        for start in range(0, max(len(audio), 1), 30 * 16000):  # Whisper hears 30 s at a time
-            chunk = audio[start : start + 30 * 16000]
-            if len(chunk) < 1600:
-                continue
-            features = processor(chunk, sampling_rate=16000, return_tensors="pt").input_features.to(model.device, model.dtype)
-            with torch.no_grad():
-                ids = model.generate(features, task="transcribe")
-            words.append(processor.batch_decode(ids, skip_special_tokens=True)[0].strip())
-        return {"text": " ".join(w for w in words if w)}
+        try:
+            processor, model = self.whisper(device)
+            audio = read_audio(file, 16000)
+            asked = {"task": "transcribe", **({"language": language} if language else {})}
+            words = []
+            for start in range(0, max(len(audio), 1), 30 * 16000):  # Whisper hears 30 s at a time
+                chunk = audio[start : start + 30 * 16000]
+                if len(chunk) < 1600:
+                    continue
+                features = processor(chunk, sampling_rate=16000, return_tensors="pt").input_features.to(model.device, model.dtype)
+                with torch.no_grad():
+                    ids = model.generate(features, **asked)
+                words.append(processor.batch_decode(ids, skip_special_tokens=True)[0].strip())
+            return {"text": " ".join(w for w in words if w), "device": str(model.device.type)}
+        except torch.cuda.OutOfMemoryError:
+            # the graphics card is full (something else is on it): the same words on the processor instead
+            if device == "cpu":
+                raise
+            log("Whisper ran out of GPU memory; using the CPU")
+            return self.transcribe(file, language, "cpu")
 
     def transcribe_timed(self, file):
         # the same model, asked for its timestamps: one {start, end, text} per segment, times in seconds
@@ -246,11 +263,14 @@ class Engine:
         if op == "design":
             return self.design(req["text"], req["description"], req["out"], req.get("seed", 1), *tuning(req))
         if op == "transcribe":
-            return self.transcribe(req["file"])
+            return self.transcribe(req["file"], req.get("language"), req.get("device"))
         if op == "transcribe_timed":
             return self.transcribe_timed(req["file"])
         if op == "separate":
             return self.separate(req["file"], req["vocals"], req["background"])
+        if op == "load_asr":
+            self.whisper(req.get("device"))
+            return {"loaded": True}
         if op == "load":
             self.voxcpm()
             return {"loaded": True}

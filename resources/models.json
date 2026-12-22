@@ -112,9 +112,28 @@
         "finish"
       ],
       "accept": [
-        "^minimax_h3_latent_upscaler"
+        "^minimax_h3_latent_upscaler(?!_2d)"
       ],
       "sha256": "043e5a48e161610ef6c3ea974645220354d06fa618abca15f76d084812eb55c2"
+    },
+    {
+      "id": "upscaler2d",
+      "label": "2D latent upscaler",
+      "loader": "MinimaxH3LatentUpscalerNode2D.model_name",
+      "match": "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors",
+      "alt": [
+        "minimax_h3_latent_upscaler_2d_conv_v1_bf16.safetensors"
+      ],
+      "folder": "latent_upscale_models",
+      "url": "https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/resolve/ac1ced10fad08fc720546129b2470cbc1d9979dc/minimax_h3_latent_upscaler_2d_conv_v1/minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors",
+      "size": 364308928,
+      "needed_for": [
+        "finish"
+      ],
+      "optional": true,
+      "optionalFor": "sharper finishes (Settings → Your PC → Latent upscaler); finishes use the 3D upscaler without it",
+      "license": "Apache-2.0",
+      "sha256": "6e0f35692784ba2376704a48a90fb07f90aef76ef21200d5525d6627a54fe909"
     },
     {
       "id": "zimage",
@@ -246,6 +265,23 @@
       ],
       "optional": true,
       "optionalFor": "live step pictures while a shot renders"
+    },
+    {
+      "id": "h3_derope_v2",
+      "label": "H3 temporal upscaler 4x de-smear v2 (BobMcoy, CC BY-NC 4.0, non-commercial)",
+      "loader": "MiniMaxH3TemporalUpscaler.checkpoint",
+      "match": "minimax_h3_temporal_upscaler_4x_desmear_v2_bf16.safetensors",
+      "folder": "h3_temporal_models",
+      "url": "https://huggingface.co/BobMcoy/MinimaxH3_Temporal_Upscaler4x/resolve/1a45812b8598d7225fb18dcf9e7a13def7aff59a/minimax_h3_temporal_upscaler_4x_desmear_v2_bf16.safetensors",
+      "sha256": "b300dc17e1a378de83a2e1a54b54e33eaf33bbf4872ede36443d78fd340475cc",
+      "size": 691023816,
+      "needed_for": [
+        "derope"
+      ],
+      "optional": true,
+      "optIn": "derope",
+      "licence": "CC BY-NC 4.0",
+      "optionalFor": "deroping a finish (fast motion, faces far away)"
     },
     {
       "id": "face_yolov8m",
@@ -1791,6 +1827,24 @@
       "dir": "seedvr2_videoupscaler",
       "registry": "https://cdn.comfy.org/ainvfx/seedvr2_videoupscaler/2.5.24/node.zip",
       "for": "SeedVR2 finishing"
+    },
+    {
+      "label": "MiniMax H3 Temporal Upscaler (deroping, HyRo34)",
+      "classes": [
+        "MiniMaxH3TemporalUpscaler",
+        "MiniMaxH3CropMotionWindow",
+        "MiniMaxH3MergeMotionWindow",
+        "MiniMaxH3UpscaleSchedule",
+        "MiniMaxH3DMADReNoiseSampler",
+        "MiniMaxH3TemporalVAEDecode"
+      ],
+      "url": "https://github.com/HyRo34/Minimax-H3-Temporal-Latent-Upscaler",
+      "dir": "Minimax-H3-Temporal-Latent-Upscaler",
+      "cloud": false,
+      "git": "https://github.com/HyRo34/Minimax-H3-Temporal-Latent-Upscaler",
+      "commit": "240ba87c056679d1314908ba90f277f14579a32e",
+      "optIn": "derope",
+      "for": "Deroping (opt-in)"
     },
     {
       "label": "Frame Interpolation (RIFE)",

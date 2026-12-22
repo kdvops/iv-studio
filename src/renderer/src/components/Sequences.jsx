@@ -5,14 +5,16 @@ import Failure from './Failure'
 import { FirstRenders } from './Speed'
 import Hero from './Hero'
 import Stage from './Stage'
-import { ToolShelf, ShelfTile, Step, Choices, WorkflowNeeds } from './FlowKit'
+import { ToolShelf, ShelfTile, Step, Choices, WorkflowNeeds, ToolFlow, Summary, SummaryDock } from './FlowKit'
+import { useRenderPlace } from '../useRenderPlace'
 import { AspectTiles } from './CreateKit'
 import TileDelete from './TileDelete'
 import PromptWriter, { StoryWriter, isWriting } from './PromptWriter'
 import { fileUrl } from './edit/model'
-import { LoraPicker, LoraThumb, loraTitle, useYours } from './Loras'
+import { LoraPicker, LoraThumb, LoraTray, loraTitle, useYours } from './Loras'
 import { track } from '../renders'
 import { silentTalk, speaks } from '../../../service/sequence'
+import MicButton from './MicButton'
 
 const MAX_LORAS = 4 // sequence.js MAX_SEQUENCE_LORAS
 
@@ -46,6 +48,46 @@ async function lateWrite(seqId, result) {
 const SHOT_HINT =
   'Shots join into one continuous video. Describe the place the same way in every shot. Each later shot opens holding the previous shot\'s closing pose for about a second. Lines start straight away and carry through most of the shot; a shot with no line says what is heard instead. Every shot ends settled, with the line finished and about a second to spare. Keep lines to about 15 words for 10 s shots, 27 for 15 s. Write {char} where the character goes; dialogue as <d>[English] Your line.</d>'
 
+// A shot's prompt as plain fields (what happens, the line and its language) and back again. H3's markup ({char},
+// <d>[English] ...</d>) stays exactly as the app sends it: splitShot gives null for a prompt the fields can't show and
+// put back byte for byte (two lines, a stray tag), and that shot shows its prompt as written instead. Untouched shots
+// are never written again, so their saved prompt doesn't change.
+const LINE_TAG = /<d>\[([^\]\n<>]+)\]( ?)([^<]*)<\/d>/
+// the words that lead into a line (", and says: ", as a line added here starts), kept as they are and left out of
+// What happens; any other words before a line stay in What happens
+const LEAD = /,?[ \t]+and[ \t]+says:[ \t]*$/
+export function splitShot(prompt) {
+  const p = String(prompt ?? '')
+  const opens = p.split('<d>').length - 1
+  if (opens !== p.split('</d>').length - 1 || opens > 1) return null
+  let f
+  if (!opens) f = { what: p, lead: null, lang: 'English', gap: ' ', line: '', after: '' }
+  else {
+    const m = p.match(LINE_TAG)
+    if (!m) return null
+    const before = p.slice(0, m.index)
+    const lead = (before.match(LEAD) || before.match(/\s*$/))[0]
+    f = { what: before.slice(0, before.length - lead.length), lead, lang: m[1], gap: m[2], line: m[3], after: p.slice(m.index + m[0].length) }
+  }
+  return joinShot(f) === p ? f : null
+}
+// A line added to a shot that had none: "…, and says: " after a description, a space after a full stop.
+const autoLead = (what) => (!what ? '' : /[.!?…]["”’)]?$/.test(what) ? ' ' : ', and says: ')
+export function joinShot(f) {
+  if (f.line === '') return f.what + f.after
+  const what = f.lead == null ? f.what.replace(/\s+$/, '') : f.what
+  // with What happens emptied, the "and says" in front of the line goes too
+  const lead = f.lead == null ? autoLead(what) : !what.trim() && LEAD.test(f.lead) ? '' : f.lead
+  return `${what}${lead}<d>[${f.lang}]${f.gap}${f.line}</d>${f.after}`
+}
+// The character's first name in place of {char} in the fields, when that reads back exactly (a prompt that already
+// has the name written out keeps {char} on show).
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const nameRe = (name) => new RegExp(`(?<![\\p{L}\\p{N}_{])${escapeRe(name)}(?![\\p{L}\\p{N}_}])`, 'gu')
+export const showChar = (text, name) => (name ? text.replaceAll('{char}', name) : text)
+export const readChar = (text, name) => (name ? text.replace(nameRe(name), '{char}') : text)
+export const shownName = (f, name) => (f && name && /^\p{L}[\p{L}'-]*$/u.test(name) && [f.what, f.after].every((t) => readChar(showChar(t, name), name) === t) ? name : null)
+
 export function SequenceList({ openSequence, notify, go }) {
   const [list, setList] = useState(null)
   const [name, setName] = useState('')
@@ -62,29 +104,30 @@ export function SequenceList({ openSequence, notify, go }) {
     }
   }
   const shown = (list || []).filter((x) => !q.trim() || x.name.toLowerCase().includes(q.trim().toLowerCase()))
+  const place = useRenderPlace()
 
   return (
     <div className="sequences flow-page">
-      <Stage effect="film" art="sequences" title="Sequences" kicker="Several shots, one continuous take" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
+      <Stage compact effect="film" art="sequences" title="Sequences" kicker="Several shots, one continuous take" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
+        <ToolFlow input="Up to 8 shots, written one by one" output="One continuous video" runs={place.free ? 'free' : 'paid'} runsLabel={place.free ? null : place.label} />
         <div className="stage-panel">
           <input value={name} placeholder="Name a new sequence, e.g. The kitchen letter" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} aria-label="Sequence name" />
           <button className="btn btn-primary" onClick={create}>
             New sequence
           </button>
         </div>
-        <p className="stage-note small">Write the shots, render them as one seamless take or shot by shot, redo any stretch, then render out the final.</p>
         <WorkflowNeeds page="sequences" />
       </Stage>
 
-      <ToolShelf label="Your sequences" count={shown.length} q={q} setQ={setQ} empty="No sequences yet. Name one in the bar above.">
+      <ToolShelf label="Your sequences" sub="Write the shots, render them as one seamless take or shot by shot, redo any stretch, then render out the final." count={shown.length} q={q} setQ={setQ} empty="No sequences yet. Name one in the bar above.">
         {shown.map((x) => (
           <ShelfTile
             key={x.id}
             onOpen={() => openSequence(x.id)}
             media={<span className="shelf-empty-art">{x.shots} shot{x.shots === 1 ? '' : 's'}</span>}
-            status={x.renders ? 'Final ready' : x.versions ? `${x.versions} version${x.versions === 1 ? '' : 's'}` : 'Not rendered'}
+            status={x.renders ? ['done', 'Final ready'] : x.versions ? ['pick', `${x.versions} version${x.versions === 1 ? '' : 's'}`] : ['next', 'Not rendered']}
             name={x.name}
-            meta={[x.method === 'take' ? 'One take' : 'Shot by shot', new Date(x.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })]}
+            meta={[`${x.shots} shot${x.shots === 1 ? '' : 's'} · ${x.method === 'take' ? 'one take' : 'shot by shot'}`, new Date(x.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })]}
             del={<TileDelete name={x.name} notify={notify} onDelete={async () => (await window.ivstudio.sequences.delete(x.id), setList(await window.ivstudio.sequences.list()))} />}
           />
         ))}
@@ -108,32 +151,54 @@ function Seg({ value, options, onChange, format = (v) => v }) {
   )
 }
 
-function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, writer, focused, sent, seqId }) {
+function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, writer, focused, sent, seqId, char, seconds, method }) {
   const key = `seq:${seqId}:${shot.id}`
   // open again on what you left: an idea typed, or a write still running
   const [writing, setWriting] = useState(() => !!shot.idea || isWriting(key))
+  const [more, setMore] = useState(false)
+  const [asWritten, setAsWritten] = useState(false) // the prompt with its markup, as H3 gets it
+  const f = splitShot(shot.prompt)
+  const raw = !f || asWritten
+  const first = char?.name?.split(/\s+/)[0] || null
+  const name = raw ? null : shownName(f, first)
+  // a field changed: the prompt put back together with it, the rest byte for byte as it was
+  const put = (patch) => onChange({ prompt: joinShot({ ...f, ...patch }) })
+  const sentText = sent?.text ? (sent.char ? sent.text.replaceAll('{char}', sent.char.trigger) : sent.text) : char ? shot.prompt.replaceAll('{char}', char.trigger) : shot.prompt
   return (
     <div id={`seq-shot-${shot.id}`} className={`seq-shot ${focused ? 'focused' : ''}`}>
       <div className="seq-shot-head">
         <span className="seq-shot-no">Shot {i + 1}</span>
+        <span className="small dim">{seconds} s</span>
         <div className="seq-shot-tools">
-          <button className="link-btn mono" disabled={i === 0} onClick={() => onMove(-1)} title="Move up">
-            ↑
-          </button>
-          <button className="link-btn mono" disabled={i === count - 1} onClick={() => onMove(1)} title="Move down">
-            ↓
-          </button>
-          <button className="link-btn mono" onClick={() => setWriting(!writing)}>
+          <button className="btn btn-small" onClick={() => setWriting(!writing)}>
             {writing ? 'Hide writer' : '✦ Write it for me'}
           </button>
-          <button className="link-btn mono" onClick={onDuplicate}>
-            Duplicate
-          </button>
-          <button className="link-btn mono danger" disabled={count === 1} onClick={onDelete}>
-            Delete
+          <button className="btn btn-small" aria-expanded={more} onClick={() => setMore(!more)}>
+            {more ? 'Less' : 'More'}
           </button>
         </div>
       </div>
+      {more && (
+        <div className="seq-shot-more">
+          <button className="btn btn-small" disabled={i === 0} onClick={() => onMove(-1)} aria-label="Move up">
+            ↑ Up
+          </button>
+          <button className="btn btn-small" disabled={i === count - 1} onClick={() => onMove(1)} aria-label="Move down">
+            ↓ Down
+          </button>
+          <button className="btn btn-small" onClick={onDuplicate}>
+            Duplicate
+          </button>
+          <button className="btn btn-small danger" disabled={count === 1} onClick={onDelete}>
+            Delete
+          </button>
+          {f && (
+            <button className="btn btn-small" aria-pressed={asWritten} onClick={() => setAsWritten(!asWritten)}>
+              {asWritten ? 'Back to plain fields' : 'Write it with the markup'}
+            </button>
+          )}
+        </div>
+      )}
       {writing && (
         <PromptWriter
           compact
@@ -149,7 +214,29 @@ function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, wri
           go={writer.go}
         />
       )}
-      <textarea className="prompt seq-prompt" rows={5} value={shot.prompt} placeholder="{char} sits at the kitchen table… and says: <d>[English] …</d>" onChange={(e) => onChange({ prompt: e.target.value })} />
+      <div className={`seq-fields ${raw ? 'as-written' : ''}`}>
+        <span className="seq-field-k mono">{raw ? 'The prompt, as written' : 'What happens'}</span>
+        <div className="seq-field-box">
+          <textarea className="prompt seq-prompt" rows={raw ? 5 : 3} value={raw ? shot.prompt : showChar(f.what, name)} placeholder={raw ? '{char} sits at the kitchen table… and says: <d>[English] …</d>' : `${first || 'She'} sits at the kitchen table, opens the letter and reads it twice.`} aria-label={raw ? `Shot ${i + 1}'s prompt` : `What happens in shot ${i + 1}`} onChange={(e) => (raw ? onChange({ prompt: e.target.value }) : put({ what: readChar(e.target.value, name) }))} />
+          <MicButton />
+        </div>
+        {!raw && (
+          <>
+            <span className="seq-field-k mono">
+              {first ? `${first} says` : 'The line'}
+              {f.lang !== 'English' && <span className="dim"> · {f.lang}</span>}
+            </span>
+            <input className="seq-line" value={f.line} placeholder="Nothing: only the place's own sounds" aria-label={`The line in shot ${i + 1}, in ${f.lang}`} onChange={(e) => put({ line: e.target.value.replace(/[<>\n]/g, '') })} />
+            {f.after.trim() && (
+              <>
+                <span className="seq-field-k mono">After the line</span>
+                <input className="seq-line" value={showChar(f.after, name)} aria-label={`After the line in shot ${i + 1}`} onChange={(e) => put({ after: readChar(e.target.value, name) })} />
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {!f && <p className="small dim">This shot has more than one line, or markup the plain fields can’t show, so it’s shown as written. What you write here is sent as it is.</p>}
       {sent?.voiced && shot.prompt.trim() && !speaks(shot.prompt) && (
         <p className={`small seq-silent ${silentTalk(shot.prompt) ? 'warn-text' : 'dim'}`}>
           {silentTalk(shot.prompt)
@@ -157,14 +244,18 @@ function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, wri
             : 'No spoken line, so the voice sample is left off this shot, and it is told no one speaks and that only the place\'s sounds and breathing are heard.'}
         </p>
       )}
-      {sent?.text && (
+      {(sent?.text || shot.prompt.trim()) && (
         <details className="seq-sent">
           <summary className="mono dim">What gets sent</summary>
-          <pre className="seq-sent-text">{sent.char ? sent.text.replaceAll('{char}', sent.char.trigger) : sent.text}</pre>
+          <pre className="seq-sent-text">{sentText}</pre>
           <p className="small dim">
-            {sent.kind === 'refs'
-              ? 'H3 Multishot puts this in detailed_description and adds the ref2va sections around it (subject_definitions, summary, retention_analysis, non_diegetic_music: N/A). With pictures, the first line ties them to the character. The voice sample is never named in the text: H3 Multishot already ties it to <Audio 1>, and on a shot with no line it is left off.'
-              : 'Sent exactly as written, to the fl2va model. Shots after the first open on the last frame of the one before.'}
+            {sent?.text
+              ? sent.kind === 'refs'
+                ? 'H3 Multishot puts this in detailed_description and adds the ref2va sections around it (subject_definitions, summary, retention_analysis, non_diegetic_music: N/A). With pictures, the first line ties them to the character. The voice sample is never named in the text: H3 Multishot already ties it to <Audio 1>, and on a shot with no line it is left off.'
+                : 'Sent exactly as written, to the fl2va model. Shots after the first open on the last frame of the one before.'
+              : method === 'shots'
+                ? `The shot's prompt as written${char ? `, with ${char.trigger} for {char}` : ''}. Shot 1 hunts three previews; each later shot carries on from the one before.`
+                : `The shot's prompt as written${char ? `, with ${char.trigger} for {char}` : ''}. The take's own wording shows here once it's saved.`}
           </p>
         </details>
       )}
@@ -314,6 +405,7 @@ function RetakePanel({ version, onStart, notify }) {
         <Seg value={mode} options={RETAKE_MODES} onChange={setMode} />
       </div>
       <textarea className="prompt" rows={4} value={prompt} placeholder="What happens in this stretch, written like a shot prompt. {char} works here too." onChange={(e) => setPrompt(e.target.value)} />
+      <MicButton />
       <div className="finish-go">
         <span className="mono dim">Everything outside the stretch stays as it is. Takes several minutes: the whole video is re-encoded.</span>
         <button className="btn btn-primary" disabled={busy || !prompt.trim()} onClick={go}>
@@ -438,6 +530,7 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
   const [picking, setPicking] = useState(false)
   const [focused, setFocused] = useState(null) // the id of the shot a run's edit opened on
   const [yours, , reloadYours] = useYours()
+  const place = useRenderPlace()
   const saveTimer = useRef(null)
   const pendingSave = useRef(null)
 
@@ -578,13 +671,35 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
   const refmodOnly = characters.filter((c) => !c.lora && c.refmod)
   const total = shots.length * seq.shotSeconds
   const takeRunning = view.versions.some((v) => v.kind === 'take' && v.job && !DONE.includes((live[v.job.id] || v.job).status))
+  const takeBlocked = busy || takeRunning || shots.some((s) => !s.prompt.trim())
+  const renderTake = () => act(() => track(window.ivstudio.sequences.take(sequenceId), { name: seq.name, open: { page: 'sequence', id: sequenceId }, what: 'take' }))
+  const takeLabel = takeRunning ? 'Rendering…' : view.versions.some((v) => v.kind === 'take') ? 'Render another take' : 'Render take'
+  const first = char?.name?.split(/\s+/)[0]
+  const minutes = estimateMinutes(total, seq.megapixels, seq.steps)
+  const nShots = `${shots.length} shot${shots.length === 1 ? '' : 's'}`
+  const card = {
+    inout: { input: `${nShots}${first ? `, ${first}` : ''}`, output: seq.method === 'take' ? `One ${total} s take` : `${nShots} picked in turn, ${total} s` },
+    facts: [
+      ['Runs on', place.free ? 'This PC, free' : place.label],
+      ['Time', `About ${minutes} min${seq.method === 'shots' ? ', plus picking' : ''}`],
+      ['Then', 'Retake any stretch, then render out']
+    ],
+    action:
+      seq.method === 'take'
+        ? { label: takeLabel, disabled: takeBlocked, onClick: renderTake }
+        : { label: 'Hunt the shots in Render', onClick: () => document.getElementById('seq-render')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+  }
 
   return (
     <div className="sequence create-v2 flow-page">
-      <Hero art="sequences" help="sequence" back={{ label: 'All sequences', onClick: () => go('sequences') }} kicker={`Sequence · ${shots.length} shot${shots.length === 1 ? '' : 's'} · ${total} s`}>
-        <input className="shot-name" value={seq.name} onChange={(e) => edit({ name: e.target.value })} />
-      </Hero>
+      <Stage compact effect="film" art="sequences" help="sequence" title={seq.name || 'Untitled sequence'} kicker={`Sequence · ${nShots} · ${total} s`} back={{ label: 'All sequences', onClick: () => go('sequences') }}>
+        <ToolFlow input={card.inout.input} output={card.inout.output} runs={place.free ? 'free' : 'paid'} runsLabel={place.free ? null : place.label} />
+        <div className="stage-panel seq-name-bar">
+          <input className="shot-name" value={seq.name} onChange={(e) => edit({ name: e.target.value })} aria-label="Sequence name" />
+        </div>
+      </Stage>
 
+      <div className="create-layout">
       <div className="create-steps">
       <Step n={1} title="How it renders">
         <Choices
@@ -593,14 +708,14 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
           value={seq.method}
           onChange={(method) => edit({ method })}
           options={[
-            ['take', 'One take', 'All shots render together as one seamless take: no cuts, matched colour, unbroken sound. All or nothing.'],
-            ['shots', 'Shot by shot', 'Hunt and pick each shot in turn; each carries on from the end of the one before. Change a shot and only the shots after it need redoing.']
+            { id: 'take', name: 'One take', input: 'All the shots', output: 'One take: matched colour, unbroken sound', about: 'All shots render together as one seamless take, with no cuts. All or nothing.' },
+            { id: 'shots', name: 'Shot by shot', input: 'One shot at a time', output: 'Each picked, carrying on from the last', about: 'Hunt and pick each shot in turn. Change a shot and only the shots after it need redoing.' }
           ]}
         />
         {seq.method === 'take' && <TakeKind seq={seq} take={view.take} char={char} edit={edit} />}
       </Step>
 
-      <Step n={2} title="The shots" sub={char ? `Write {char} for ${char.name.split(' ')[0]} (${char.trigger}). Up to 8 shots of ${seq.shotSeconds} s.` : `No character. Up to 8 shots of ${seq.shotSeconds} s.`}>
+      <Step n={2} title="The shots" sub={`Up to 8 shots of ${seq.shotSeconds} s, in plain words.${char ? ` ${first} stands for ${char.trigger}.` : ' No character.'} What gets sent shows the prompt H3 reads.`}>
         <StoryWriter
           character={seq.character}
           shotSeconds={seq.shotSeconds}
@@ -629,6 +744,9 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
             writer={{ notify, go, context: { mode: 'text', seconds: seq.shotSeconds, aspect: seq.aspect, character: seq.character, sequence: true, previous: i > 0 ? shots[i - 1].prompt : null } }}
             focused={focused === s.id}
             seqId={sequenceId}
+            char={char}
+            seconds={seq.shotSeconds}
+            method={seq.method}
             sent={seq.method === 'take' ? { text: view.take?.script?.[i], kind: view.take?.kind, char, voiced: view.take?.kind === 'refs' && !!(view.take?.references?.voice || (view.take?.references?.selfVoice && i > 0)) } : null}
           />
         ))}
@@ -637,9 +755,9 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
         </button>
       </Step>
 
-      <Step n={3} title="Look and size" sub="Who plays it, its LoRAs, the frame, the size and each shot's length.">
+      <Step n={3} title="Look and size" sub="Who plays it, the frame and each shot's length. LoRAs, size, steps and seed are under More.">
         <div className="row">
-          <span className="row-label">Character</span>
+          <span className="row-label">Who plays it</span>
           <Seg value={seq.character} options={[...withLora.map((c) => [c.id, c.name.split(' ')[0]]), ['none', 'None']]} onChange={(character) => edit({ character })} />
         </div>
         {refmodOnly.length > 0 && (
@@ -648,45 +766,23 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
             {char && !char.lora && ' This sequence still names one; pick another or None.'}
           </p>
         )}
-        <div className="row seq-loras">
-          <span className="row-label">LoRAs</span>
-          <div className="lora-tray">
-            {loras.map((l, i) => {
-              const info = loraInfo(l.name)
-              return (
-                <div key={l.name} className="lora-chip">
-                  <LoraThumb className="small" preview={info?.prefs?.picture ? { file: info.prefs.picture, type: 'image' } : info?.civitai?.preview} label={loraTitle(l.name)} mature={info?.civitai?.mature} />
-                  <div className="lora-chip-body">
-                    <span className="lora-chip-name" title={l.name}>
-                      {info?.civitai?.name || l.title || loraTitle(l.name)}
-                    </span>
-                    <div className="lora-chip-strength">
-                      <input type="range" min={0} max={1.5} step={0.05} value={l.strength} aria-label={`${loraTitle(l.name)} strength`} onChange={(e) => edit({ loras: loras.map((x, j) => (j === i ? { ...x, strength: Number(e.target.value) } : x)) })} />
-                      <span className="mono small">{Number(l.strength).toFixed(2)}</span>
-                    </div>
-                  </div>
-                  <button className="lora-chip-x" title="Take it out of the sequence" aria-label={`Remove ${loraTitle(l.name)}`} onClick={() => edit({ loras: loras.filter((_, j) => j !== i) })}>
-                    ×
-                  </button>
-                </div>
-              )
-            })}
-            {loras.length < MAX_LORAS && (
-              <button className="lora-add" onClick={() => setPicking(true)}>
-                + Add LoRA
-              </button>
-            )}
-          </div>
-        </div>
-        {picking && <LoraPicker notify={notify} go={go} onClose={() => setPicking(false)} onPick={addLora} />}
         <AspectTiles aspects={ASPECTS} value={seq.aspect} onChange={(aspect) => edit({ aspect })} />
-        <div className="row">
-          <span className="row-label">Size</span>
-          <Seg value={seq.megapixels} options={SIZES} format={(mp) => `${mp} MP`} onChange={(megapixels) => edit({ megapixels })} />
-        </div>
         <div className="row">
           <span className="row-label">Shot length</span>
           <Seg value={seq.shotSeconds} options={[[10, '10 s'], [15, '15 s']]} onChange={(shotSeconds) => edit({ shotSeconds })} />
+        </div>
+        <details className="seq-more">
+          <summary className="mono">
+            <b>More</b> <span className="dim">· LoRAs, size, steps, seed{seq.method === 'take' ? ', the first frame' : ''}</span>
+          </summary>
+        <div className="row seq-loras">
+          <span className="row-label">LoRAs</span>
+          <LoraTray loras={loras} onChange={(loras) => edit({ loras })} items={yours} reload={reloadYours} notify={notify} go={go} removeTitle="Take it out of the sequence" canAdd={loras.length < MAX_LORAS} onAdd={() => setPicking(true)} />
+        </div>
+        {picking && <LoraPicker notify={notify} go={go} onClose={() => setPicking(false)} onPick={addLora} />}
+        <div className="row">
+          <span className="row-label">Size</span>
+          <Seg value={seq.megapixels} options={SIZES} format={(mp) => `${mp} MP`} onChange={(megapixels) => edit({ megapixels })} />
         </div>
         {/* GitHub #77: 4 steps for quicker hunting, as Create's quicker speeds do; 8 is the tested default */}
         <div className="row seq-steps">
@@ -727,12 +823,14 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
             </div>
           </div>
         )}
+        </details>
       </Step>
 
+      <div id="seq-render" className="seq-render-anchor">
       <Step n={4} title="Render" sub={`${shots.length} shot${shots.length === 1 ? '' : 's'} · ${total} s · roughly ${estimateMinutes(total, seq.megapixels, seq.steps)} min${seq.method === 'shots' ? ' in total, plus picking' : ''}`}>
         {seq.method === 'take' ? (
-          <button className="btn btn-primary big" disabled={busy || takeRunning || shots.some((s) => !s.prompt.trim())} onClick={() => act(() => track(window.ivstudio.sequences.take(sequenceId), { name: seq.name, open: { page: 'sequence', id: sequenceId }, what: 'take' }))}>
-            {takeRunning ? 'Rendering…' : view.versions.some((v) => v.kind === 'take') ? 'Render another take' : 'Render take'}
+          <button className="btn btn-primary big" disabled={takeBlocked} onClick={renderTake}>
+            {takeLabel}
           </button>
         ) : (
           <>
@@ -741,6 +839,8 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
           </>
         )}
       </Step>
+
+      </div>
 
       <Step n={5} title="Versions" sub="Takes, the shot-by-shot result and retakes. Retake redoes a stretch; Render out makes the final.">
         {view.versions.length === 0 && <p className="dim small">Renders, the shot-by-shot result and retakes appear here.</p>}
@@ -809,6 +909,10 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
         </Step>
       )}
       </div>
+
+      <Summary label="Your take" kind={seq.method === 'take' ? 'One take' : 'Shot by shot'} inout={card.inout} facts={card.facts} action={card.action} />
+      </div>
+      <SummaryDock facts={card.facts} action={card.action} />
     </div>
   )
 }

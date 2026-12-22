@@ -5,10 +5,50 @@
 // every file). kind compare: before and after videos with a wipe line (tabs when there's more than one); steps: the
 // pictures that went in, then the video; video: one video, its strip the labelled stretches that light up as it
 // plays (steps can have one too). sound: the video's sound is worth hearing (it still starts muted). tall: a vertical
-// video. long: may run to 32 s (Sequences' three shots). A tool without an example has no Example button.
+// video. long: may run to 32 s (Sequences' three shots). made: the footer line when it wasn't all made on one PC.
+// A tool without an example has no Example button.
 export const WORKFLOWS = [
   {
+    page: 'framerepair',
+    group: 'change',
+    starts: ['video'],
+    input: 'A video or a clip from Edit',
+    output: 'The same video, those frames redrawn',
+    runs: 'mixed',
+    runsLabel: 'Your PC finds them, a picture model redraws',
+    fresh: true,
+    name: 'Repair frames',
+    tag: 'Fix the frames where hands or faces go wrong',
+    about: 'IV Studio scans a video on this PC for flicker, lost detail and, if you like, wrong hands and faces. Place a patch over the fault in up to nine frames, a picture model redraws just that patch, and it is blended into a new copy. ChatGPT Images through Codex, or Nano Banana 3 on your Higgsfield plan, fal.ai key or Comfy credits, priced first. Also in Edit: right-click a clip.',
+    needs: ['ChatGPT through Codex, or Nano Banana 3 on a Higgsfield plan, a fal.ai key or Comfy credits (paid, price shown first)']
+  },
+  {
+    page: 'anime',
+    group: 'new',
+    starts: ['idea'],
+    input: 'A scene and a drawing style',
+    output: 'Hand-drawn animated scenes',
+    runs: 'paid',
+    name: 'Anime',
+    tag: 'Hand-drawn scenes, one look for the whole story',
+    about: 'Pick a drawing style, palette, tempo, dialogue language and drawings per second once, then make each scene in that look. Kling 4.5 draws it by default (the model Higgsfield’s Anime Studio uses), or Seedance 2.5, MAGI-2, HappyWan or Muse Video 2, and IV Studio re-times every take on your PC so it moves like hand-drawn animation.',
+    needs: ['A Higgsfield plan, a fal.ai key or Comfy credits (paid, price shown first)'],
+    example: {
+      kind: 'steps',
+      inputs: [{ picture: 'anime-look.webp', label: 'The look: Clean TV cel' }],
+      video: 'anime.mp4',
+      sound: true,
+      text: 'Clean TV cel, Golden hour, 12 drawings a second, and one line of scene: Rin sees a paper lantern drift past the roof edge, runs and catches it. Kling 4.5 drew it from the look picture, and IV Studio re-timed it on the PC so each drawing holds for two frames.',
+      made: 'Made in IV Studio with a Higgsfield plan.'
+    }
+  },
+  {
     page: 'replace',
+    group: 'change',
+    starts: ['video'],
+    input: 'A video and a character',
+    output: 'Same camera and sound, new person',
+    runs: 'free',
     name: 'Replace',
     tag: 'Swap who is in the shot, or change the scene',
     about: 'Like Higgsfield’s Genjutsu, on your own PC: put your characters in place of people in a video, or change the scene in plain words: snow, night, a new setting, something removed. IV Studio paints the frames, you check them, and the camera, motion and soundtrack stay.',
@@ -33,6 +73,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'sequences',
+    group: 'new',
+    starts: ['idea'],
+    input: 'A scene as a shot list',
+    output: 'One unbroken video',
+    runs: 'free',
     name: 'Sequences',
     tag: 'Several shots, one continuous take',
     about: 'Write a scene as a list of 10 or 15 second shots and render them as one unbroken video, in one take or shot by shot, then retake any stretch and render it out.',
@@ -53,6 +98,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'sizzle',
+    group: 'new',
+    starts: ['website'],
+    input: 'A web address',
+    output: 'A promo film from the real site',
+    runs: 'agent',
     name: 'Sizzle',
     tag: 'A website, made into a film',
     about: 'Put in a web address. Your agent storyboards a promo film from the real site, then H3 shots, pictures, music and the site’s own screens are cut together with motion and typography.',
@@ -67,6 +117,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'effects',
+    group: 'pictures',
+    starts: ['photo'],
+    input: 'A photo',
+    output: 'A short clip: orbit, explode, 20 more',
+    runs: 'free',
     name: 'Effects',
     tag: 'A photo, made into a moment',
     about: 'Pick a photo and an effect: cakeify, explode, money rain, a 360° orbit and 20 more; a transformation that keeps the face; or a transition from one picture into another. Each becomes a short clip.',
@@ -85,6 +140,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'reel',
+    group: 'pictures',
+    starts: ['pictures', 'song'],
+    input: 'Pictures and a song',
+    output: 'An edit cut on the bars',
+    runs: 'free',
     name: 'Reel',
     tag: 'Pictures and a song, cut to the beat',
     about: 'Add pictures in order and pick a song. IV Studio finds its beat and cuts them on its bars, with a slow move on each picture, as an edit you can finish in Edit.',
@@ -92,6 +152,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'musicvideo',
+    group: 'new',
+    starts: ['song'],
+    input: 'A song',
+    output: 'Scenes where your cast sings',
+    runs: 'free',
     name: 'Music video',
     tag: 'A song, cut into scenes that sing along',
     about: 'Pick a song from Music or your own. IV Studio finds its beat, bars and parts and cuts it into scenes of up to 15 s. Your cast sings and plays along to each scene’s own stretch of the song, and the finished scenes land in Edit over the song.',
@@ -110,6 +175,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'keyframes',
+    group: 'pictures',
+    starts: ['pictures'],
+    input: 'Pictures in order',
+    output: 'One smooth moving video',
+    runs: 'free',
     name: 'Keyframes',
     tag: 'Pictures, brought to life in one moving video',
     about: 'Put pictures in order: a photoshoot, poses, product angles. IV Studio makes one smooth video that moves from each picture to the next, and loops back to the first if you like, in one take or as a chain of moves.',
@@ -124,6 +194,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'animalcam',
+    group: 'pictures',
+    starts: ['photo'],
+    input: 'A photo of your pet',
+    output: 'A phone-style clip',
+    runs: 'free',
     name: 'Animal Cam',
     tag: 'Animal videos that look filmed on a phone',
     about: 'Seven steps from your pet to a clip that looks like a stranger filmed it: a reference sheet from a photo, an unseen filmer, one task for everyone in frame, timed beats, only real sounds and a checklist before H3 films it.',
@@ -142,6 +217,12 @@ export const WORKFLOWS = [
   },
   {
     page: 'shinobi',
+    group: 'change',
+    starts: ['video'],
+    input: 'Your footage',
+    output: 'A finished edit on the beat',
+    runs: 'agent',
+    runsLabel: 'Claude, ChatGPT or a one-click style',
     name: 'Shinobi',
     tag: 'Edits your agent cuts',
     about: 'Hand footage to an agent (or a one-click style) and get a finished edit: cuts on the beat, speed ramps, typography, effects and sound.',
@@ -156,6 +237,11 @@ export const WORKFLOWS = [
   },
   {
     page: 'rebuild',
+    group: 'change',
+    starts: ['video'],
+    input: 'A video you made',
+    output: 'New shots, a first cut in Edit',
+    runs: 'agent',
     name: 'Rebuild',
     tag: 'A video, taken apart and rebuilt',
     about: 'Bring a video you made. IV Studio reads it shot by shot, your agent plans how each shot is remade, you approve the plan and the frames, H3 renders the new shots and a first cut lands in Edit beside the original.',
@@ -173,5 +259,27 @@ export const WORKFLOWS = [
     }
   }
 ]
+
+// The Workflows page's groups, in order, and its "I'm starting with" chips (each tool's starts lists its chips).
+export const WORKFLOW_GROUPS = [
+  ['change', 'Change a video', 'Keep the shot, change what’s in it.'],
+  ['pictures', 'Bring pictures to life', 'Start from a photo or a set of pictures.'],
+  ['new', 'Make something new', 'Start from an idea, a song or a website.']
+]
+export const WORKFLOW_STARTS = [
+  ['video', 'A video'],
+  ['photo', 'A photo'],
+  ['pictures', 'Several pictures'],
+  ['song', 'A song'],
+  ['idea', 'An idea'],
+  ['website', 'A website']
+]
+// what each tool runs on, as one coloured dot on its card
+export const WORKFLOW_RUNS = {
+  free: 'Free on your PC',
+  agent: 'Your agent plans, your PC renders',
+  paid: 'Paid, price shown first',
+  mixed: 'Your PC, plus a picture model'
+}
 
 export const NEEDS = Object.fromEntries(WORKFLOWS.map((w) => [w.page, w.needs]))

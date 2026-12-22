@@ -4,7 +4,11 @@
 // back (2026-11-23). And only when a start can bring the address up, once at a time.
 //   node test/ollama-start.mjs
 import assert from 'node:assert/strict'
-import { OLLAMA_RETRY_MS, ollamaCanStart, ollamaStartCommand, ollamaStartDue } from '../src/service/prompter.js'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { OLLAMA_RETRY_MS, ollamaCanStart, ollamaSpawnOptions, ollamaStartCommand, ollamaStartDue } from '../src/service/prompter.js'
 
 let n = 0
 let failed = 0
@@ -48,6 +52,30 @@ ok('not started again within two minutes of the last start', () => {
   assert.equal(ollamaStartDue(t + 1000, t), false)
   assert.equal(ollamaStartDue(t + OLLAMA_RETRY_MS, t), true)
 })
+
+ok('Windows doesn’t detach the PowerShell (a detached one starts nothing); Mac and Linux detach as before', () => {
+  assert.deepEqual(ollamaSpawnOptions('win32'), { detached: false, stdio: 'ignore', windowsHide: true })
+  assert.deepEqual(ollamaSpawnOptions('darwin'), { detached: true, stdio: 'ignore', windowsHide: true })
+  assert.deepEqual(ollamaSpawnOptions('linux'), { detached: true, stdio: 'ignore', windowsHide: true })
+})
+
+// For real, on Windows: the command and options IV Studio uses start a console program (node.exe standing in for
+// ollama.exe, running a `serve` script that notes it ran). Before 2026-12-08 the detached PowerShell exited 0 and
+// nothing started.
+if (process.platform === 'win32') {
+  n++
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-ollama-start-'))
+  const mark = path.join(dir, 'ran.txt')
+  fs.writeFileSync(path.join(dir, 'serve'), `require('fs').writeFileSync(${JSON.stringify(mark)}, 'ran')`)
+  const { command, args } = ollamaStartCommand(process.execPath, 'win32')
+  const child = spawn(command, args, { ...ollamaSpawnOptions('win32'), cwd: dir })
+  child.on('error', () => {})
+  child.unref()
+  for (let i = 0; i < 75 && !fs.existsSync(mark); i++) await new Promise((r) => setTimeout(r, 200))
+  if (fs.existsSync(mark)) console.log('ok the Windows start really starts the program')
+  else (failed++, console.log('FAIL the Windows start really starts the program - nothing ran within 15 s'))
+  fs.rmSync(dir, { recursive: true, force: true })
+}
 
 console.log(`${n - failed}/${n} passed`)
 process.exit(failed ? 1 : 0)

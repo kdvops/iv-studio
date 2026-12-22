@@ -30,3 +30,15 @@ export const AUDIO_TOOLS = [
     needs: ['The sound model on this PC (Setup)']
   }
 ]
+
+// The Audio home's Make bar hands its words to the tool it opens: giveWords before go(page), and the page takes them
+// once when it opens (takeWords returns '' for any other page, and clears them either way).
+let handoff = null
+export const giveWords = (page, words) => {
+  handoff = { page, words: String(words || '').trim() }
+}
+export function takeWords(page) {
+  const h = handoff
+  handoff = null
+  return h && h.page === page ? h.words : ''
+}

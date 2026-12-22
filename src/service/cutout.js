@@ -2,6 +2,7 @@
 // Edit. SAM 3.1 (already used by Replace) finds and tracks "the woman", "the dog" or "the car" on this PC's
 // ComfyUI and saves only the mask; the bundled ffmpeg joins that mask with the full-quality original into a PNG
 // or a WebM (VP9) with a see-through background, keeping the video's sound. Free, local.
+import { notOnIvCloud } from './ivcloudgates.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
@@ -51,6 +52,7 @@ export class Cutouts {
   async make({ file, what = 'person', soften = 1.2, name }) {
     if (!file || !fs.existsSync(file)) throw new Error('Pick a picture or a video.')
     const studio = this.studio()
+    notOnIvCloud(studio.comfy, 'Cut-outs', { plural: true })
     if (studio.comfy.hosted) throw new Error('Cut-outs run on this PC’s ComfyUI or on your own cloud (RunPod, Modal).')
     const kind = IMAGE.test(file) ? 'image' : 'video'
     const info = await probe(this.edits.ffprobe, file)

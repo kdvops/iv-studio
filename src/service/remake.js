@@ -1,3 +1,4 @@
+import { notOnIvCloud, notOnIvCloudSentence } from './ivcloudgates.js'
 import { isHarness } from './harness.js'
 // Remake: Replace's engine for swapping people and changing the scene, on Viggle Remake
 // (huggingface.co/Viggle/Viggle-Remake, revision 21665fa): two LoRAs on MiniMax H3 (fl2va), merged into int8 files,
@@ -232,6 +233,7 @@ export class Remake {
 
   // The int8 file for a kind on this ComfyUI (any folder), and what else Remake needs that it lacks.
   async check(kind = 'swap') {
+    if (this.studio.comfy?.ivCloud) return { ready: false, cloud: true, error: notOnIvCloudSentence('Replace'), packs: [], models: [], unet: null }
     // Comfy Cloud has no Viggle Remake; the person's own cloud (RunPod, Modal) downloads it the first time it's used
     if (this.studio.comfy.hosted) return { ready: false, cloud: true, error: 'Replace doesn’t run on Comfy Cloud: it needs its own model there. Use this PC, or your own cloud on RunPod or Modal.', packs: [], models: [], unet: null }
     const info = await this.studio.comfy.objectInfo()
@@ -453,6 +455,7 @@ export class Remake {
   // Replace's nodes can (pack version 2), else the voice track. Matthew picked it over the track, 2026-11-22: the lips
   // follow the new voice, where with the track they still follow the source's mouth.
   async render(id, { takes = 1, seed = null, character = null, voice = true, h3voice = null } = {}) {
+    notOnIvCloud(this.studio.comfy, 'Replace')
     let s = this.get(id)
     const check = await this.check(s.kind)
     if (h3voice == null) h3voice = !!(voice && check.h3voice && this.voice?.wanted(s))

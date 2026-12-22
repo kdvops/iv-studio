@@ -219,7 +219,8 @@ export function lintPrompt(prompt, { mode = 'text', seconds = 5, media = [], cha
       add('error', 'previs-look', `<Video ${previsAt}> is a previs: only its camera move and where people stand count. The prompt describes its mannequins or grey stage, so H3 may draw them; describe the real people and place instead.`)
   }
   // References mode makes a new scene from the person: keeping a person-picture's setting rebuilds its place
-  if (mode === 'reference' && s.retention_analysis) {
+  // (unless the person marked a reference as the place on its card: then keeping a place is the point)
+  if (mode === 'reference' && s.retention_analysis && !media.some((m) => m.card?.role === 'place')) {
     const PLACE = /\b(?:setting|background|backdrop|surroundings|scene|location|environment|lighting|sunlight|light)\b/i
     const PERSON = /\b(?:hair|face|skin|eyes|build|wear|wearing|dress|outfit|shirt|top|jacket|headdress|necklace|wardrobe|costume)\b/i
     let fixed = text

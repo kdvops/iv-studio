@@ -104,7 +104,9 @@ await ok('a shot’s cover: picked and kept on the shot, checked, and the list k
   assert.match(main, /\$\{o\.kind === 'final' \? 'Finished' : `Take \$\{o\.candidate\}`\}/)
 })
 
-await ok('Shots: waiting for a pick first, then rendering, then the newest; Start new opens Create on its way', async () => {
+// the all-pages redesign (2026-12-21) made Shots' six posters four New shot from buttons and its Continue row the
+// Pick a take / Rendering / Finished groups; the order and the way into Create are the same
+await ok('Shots: waiting for a pick first, then rendering, then the newest; New shot from opens Create on its way', async () => {
   const ui = read('../src/renderer/src/components/Library.jsx')
   const rank = (p) => (p.previews && !p.finals && !p.running ? 0 : p.running ? 1 : 2)
   assert.match(ui, /export const shotRank = \(p\) => \(p\.previews && !p\.finals && !p\.running \? 0 : p\.running \? 1 : 2\)/)
@@ -117,9 +119,8 @@ await ok('Shots: waiting for a pick first, then rendering, then the newest; Star
   assert.deepEqual([...shots].sort((a, b) => rank(a) - rank(b) || String(b.updatedAt).localeCompare(String(a.updatedAt))).map((s) => s.id), ['pick', 'run', 'done', 'old'])
   for (const m of ['text', 'frames', 'reference', 'continue']) assert.match(ui, new RegExp(`\\{ id: '${m}', name:`))
   assert.match(ui, /new CustomEvent\('iv:go', \{ detail: \{ page: 'create', create: 'video', mode: k\.id \} \}\)/)
-  assert.match(ui, /page: 'keyframes'/)
-  assert.match(ui, /page: 'sequences'/)
-  assert.match(ui, /<ShotRails projects=\{projects\}/)
+  assert.match(ui, /Keyframes and Sequences live in Workflows/)
+  assert.match(ui, /<StartButtons label="New shot from"/)
 })
 
 await ok('Edit: a blank timeline, a film’s cut, your shots, a website promo; the pickers and the cover', () => {
@@ -142,7 +143,6 @@ await ok('one set of rows for all three pages: wheel, keys, a take that plays un
   // a tall take aims at its top, where faces are (Matthew: "not be a head cut off")
   assert.match(rails, /export const focusOf = \(aspect\) => \(TALL\.includes\(aspect\) \? '12%'/)
   assert.match(read('../src/renderer/src/studio.css'), /object-position: center var\(--focus, 38%\)/)
-  assert.match(read('../src/renderer/src/components/Library.jsx'), /aspect=\{p\.coverPicture \? null : p\.aspect\}/)
   assert.doesNotMatch(rails, /—/, 'no em dashes')
 })
 

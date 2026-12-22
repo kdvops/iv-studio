@@ -30,7 +30,8 @@ check('the seed and “n of n” stay whole', /\.image-viewer-keep \{[^}]*white-
 const images = src('src/renderer/src/components/Images.jsx')
 const viewer = images.slice(images.indexOf('function ImageViewer'))
 check('the viewer puts the seed and the count in their own unbroken parts', (viewer.match(/image-viewer-keep/g) || []).length === 2 && viewer.includes('image-viewer-model'))
-check('the viewer’s other actions are small buttons, the first stays primary', (viewer.match(/className="btn btn-small"/g) || []).length === 5 && viewer.includes('className="btn btn-primary" onClick={() => onShot(file)}'))
+// six since Use as a reference (image references, 2026-12-13)
+check('the viewer’s other actions are small buttons, the first stays primary', (viewer.match(/className="btn btn-small"/g) || []).length === 6 && viewer.includes('className="btn btn-primary" onClick={() => onShot(file)}'))
 check('on a narrow window the viewer stacks', /@media \(max-width: 900px\) \{\s*\.image-viewer \{\s*grid-template-columns: minmax\(0, 1fr\)/.test(css))
 
 // ---------- #52 ----------
@@ -114,7 +115,7 @@ const mcp = src('src/mcp/server.js')
 const speakTool = mcp.slice(mcp.indexOf("tool('speak_line'"), mcp.indexOf("tool('list_lines'"))
 check('speak_line takes control, cfg and steps', /control: z\.string\(\)\.max\(200\)/.test(speakTool) && /cfg: z\.number\(\)\.min\(1\)\.max\(3\)/.test(speakTool) && /steps: z\.number\(\)\.int\(\)\.min\(4\)\.max\(30\)/.test(speakTool) && speakTool.includes('voices.speak({ voiceId: id, text, seed, control, cfg, steps })'))
 const vjsx = src('src/renderer/src/components/Voices.jsx')
-check('Lines has the How it’s said panel by the line', vjsx.includes('<LineTuning key={tuneKey} value={tune} onChange={setTune} />') && vjsx.includes('Style, in words') && vjsx.includes('min="1" max="3" step="0.1"') && vjsx.includes('min="4" max="30" step="1"'))
+check('Lines has the How it’s said panel by the line', vjsx.includes('<LineTuning key={tuneKey} value={tune} onChange={setTune}') && vjsx.includes('In words') && vjsx.includes('min="1" max="3" step="0.1"') && vjsx.includes('min="4" max="30" step="1"'))
 check('Say it again brings a line’s settings back', /Say it again in this voice'[^\n]*setTune\(\{ control: l\.control/.test(vjsx))
 
 // ---------- #53 ----------

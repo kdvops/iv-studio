@@ -1,3 +1,4 @@
+import { noOwnLorasOnIvCloud } from './ivcloudgates.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -107,6 +108,7 @@ export class RefMods {
   // the person ("a woman in her thirties"), kept as the RefMod's prompt hint. Waits for ComfyUI (seconds to a
   // couple of minutes) and returns { character, refmod, seconds }.
   async make({ name, pictures = [], audio = null, who = '', consent = false, onStatus } = {}) {
+    noOwnLorasOnIvCloud(this.studio.comfy)
     if (!String(name || '').trim()) throw new Error('Give the character a name.')
     if (!consent) throw new Error('Tick that these are your own pictures, an invented person, or someone who agreed to it.')
     const pics = pictures.filter(Boolean)

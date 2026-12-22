@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fileUrl } from './edit/model'
 import { Step } from './FlowKit'
 import VoiceLines from './VoiceLines'
 import { track } from '../renders'
+import MicButton from './MicButton'
 
 // Replace's Remake engine (remake.js): swap people or change the scene. IV Studio paints a frame of each shot, the
 // person approves them, the writer writes the prompt, and Remake renders with the source's motion and soundtrack.
 // The voice swap (remakevoice.js): who goes in says the source's words in their character's saved voice.
-export default function RemakeFlow({ kind, video, notify, onStarted }) {
+// from: the first step's number (Replace's How to swap is step 2 in Swap people). onAction gets the page's one button
+// ({ label, disabled, onClick, who }): Paint the frames until there are painted frames, then Swap them / Change it,
+// for Replace's Your result card and the bar under narrow windows.
+export default function RemakeFlow({ kind, video, notify, onStarted, from = 2, onAction }) {
   const X = window.ivstudio.remake
   const [check, setCheck] = useState(null)
   const [faces, setFaces] = useState([])
@@ -129,9 +133,23 @@ export default function RemakeFlow({ kind, video, notify, onStarted }) {
       if (kind === 'swap' && JSON.stringify((session.people || []).map((p) => p.voiceId || null)) !== JSON.stringify(people.map((p) => (voiceReady ? p.voiceId || null : null)))) await X.paint(session.id, { ...paintInput(), only: [] })
       const r = await track(X.render(session.id, { takes, characterId: kind === 'swap' && useLora && people.length === 1 ? face?.characterId : null, voice: true, h3voice: voiced && voiceReady && h3voice }), { open: { page: 'replace' }, what: 'video' })
       setSession(r.session)
-      notify(`Started ${r.jobs.length === 1 ? 'the remake' : `${r.jobs.length} takes`}: it shows under Runs when it’s done (a few minutes each).`, 'info')
+      notify(`Started ${r.jobs.length === 1 ? 'the remake' : `${r.jobs.length} takes`}: it shows under Your runs when it’s done (a few minutes each).`, 'info')
       onStarted?.()
     })
+
+  // the one button: paint first, then remake
+  const paintWords = `Painting… ${Object.values(progress).filter((x) => x === 'painted').length}/${session?.keyframes?.length || '?'}`
+  const act =
+    painted.length === 0
+      ? { label: busy === 'Painting the frames' ? paintWords : !video ? 'Add the video first' : check && !check.ready ? 'Set up Remake first' : !ready ? (kind === 'swap' ? 'Pick who goes in' : 'Say what changes') : 'Paint the frames', disabled: !ready || !!busy, run: paint }
+      : { label: busy === 'Starting' ? (session?.prompt ? 'Starting…' : 'Writing the prompt…') : kind === 'swap' ? 'Swap them' : 'Change it', disabled: !!busy || !check?.ready, run: render }
+  const runRef = useRef(null)
+  runRef.current = act.run
+  const who = kind === 'swap' ? people.map((p) => p.name).filter(Boolean).join(' and ') : ''
+  useEffect(() => {
+    onAction?.({ label: act.label, disabled: act.disabled, onClick: () => runRef.current?.(), who })
+  }, [act.label, act.disabled, who])
+  useEffect(() => () => onAction?.(null), [])
 
   return (
     <>
@@ -157,7 +175,7 @@ export default function RemakeFlow({ kind, video, notify, onStarted }) {
       )}
 
       {kind === 'swap' ? (
-        <Step n={2} title="Who goes in" sub="One or two people: your characters, or a picture of who should appear.">
+        <Step n={from} title="Who goes in" sub="One or two people: your characters, or a picture of who should appear.">
           <label className="soft-mouth small" title="Blurs the mouths in the source before Remake sees it, so the new person doesn’t mouth the source’s words. For a silent swap, or one you’ll give new words later. Needs the face models (Characters).">
             <input type="checkbox" checked={soft} onChange={(e) => (setSoft(e.target.checked), setSession(null))} />
             Soft mouth: the new person doesn’t mouth the source’s words
@@ -209,15 +227,20 @@ export default function RemakeFlow({ kind, video, notify, onStarted }) {
           )}
         </Step>
       ) : (
-        <Step n={2} title="What changes" sub="Say it in plain words. The people stay as they are; for new people use Swap people.">
+        <Step n={from} title="What changes" sub="Say it in plain words. The people stay as they are; for new people use Swap people.">
           <textarea className="remake-ask" rows={2} value={ask} placeholder={'a snowy winter evening · remove the wind turbines · it’s a rainy neon city at night · the car is a bright red 1960s convertible'} onChange={(e) => setAsk(e.target.value)} />
+          <MicButton />
         </Step>
       )}
 
-      <Step n={3} title="The painted frames" sub="IV Studio paints a frame of each shot the way the result should look. They decide how it turns out, so check them: paint one again, use your own picture, or leave one out.">
-        <button className="btn" disabled={!ready || !!busy} onClick={paint}>
-          {busy === 'Painting the frames' ? `Painting… ${Object.values(progress).filter((x) => x === 'painted').length}/${session?.keyframes?.length || '?'}` : session?.keyframes?.some((k) => k.painted) ? 'Paint them all again' : 'Paint the frames'}
-        </button>
+      <Step n={from + 1} title="The painted frames" sub="IV Studio paints a frame of each shot the way the result should look. They decide how it turns out, so check them: paint one again, use your own picture, or leave one out.">
+        {session?.keyframes?.some((k) => k.painted) ? (
+          <button className="btn remake-repaint" disabled={!ready || !!busy} onClick={paint}>
+            {busy === 'Painting the frames' ? paintWords : 'Paint them all again'}
+          </button>
+        ) : (
+          <p className="small dim">{busy === 'Painting the frames' ? paintWords : 'Press Paint the frames to start.'}</p>
+        )}
         {session?.keyframes?.length > 0 && (
           <div className="remake-frames">
             {session.keyframes.map((k) => (
@@ -250,13 +273,13 @@ export default function RemakeFlow({ kind, video, notify, onStarted }) {
       </Step>
 
       {painted.length > 0 && voiced && voiceReady && (
-        <Step n={4} title="The voice" sub={h3voice ? `The same words, at the same moments: H3 says them in ${people.filter((p) => p.voiceId).map((p) => voiceName(p.voiceId)).join(' and ')} while it remakes, so the lips follow the new voice. Check the words below; the track is a preview of the voice.` : `The same words, at the same moments, in ${people.filter((p) => p.voiceId).map((p) => voiceName(p.voiceId)).join(' and ')}. Listen before you remake; change a line’s words or say it again.`}>
+        <Step n={from + 2} title="The voice" sub={h3voice ? `The same words, at the same moments: H3 says them in ${people.filter((p) => p.voiceId).map((p) => voiceName(p.voiceId)).join(' and ')} while it remakes, so the lips follow the new voice. Check the words below; the track is a preview of the voice.` : `The same words, at the same moments, in ${people.filter((p) => p.voiceId).map((p) => voiceName(p.voiceId)).join(' and ')}. Listen before you remake; change a line’s words or say it again.`}>
           <VoiceLines voice={v} busy={busy} step={voiceStep} names={people.map((p) => p.name)} onMake={(opts) => makeVoice(session.id, opts)} onPhrase={setPhrase} onSetupSplitter={setupSplitter} settingUp={busy === 'Setting up the voice splitter'} />
         </Step>
       )}
 
       {painted.length > 0 && (
-        <Step n={voiced && voiceReady ? 5 : 4} title="Remake it" sub="Each take takes a few minutes; they show under Runs when done.">
+        <Step n={voiced && voiceReady ? from + 3 : from + 2} title="Remake it" sub="Each take takes a few minutes; they show under Your runs when done. Start them with the button on Your result.">
           <div className="row">
             <span className="row-label">Takes</span>
             <div className="segmented">
@@ -285,11 +308,6 @@ export default function RemakeFlow({ kind, video, notify, onStarted }) {
               </label>
             )}
           </details>
-          <div className="replace-go">
-            <button className="btn btn-primary" disabled={!!busy || !check?.ready} onClick={render}>
-              {busy === 'Starting' ? (session.prompt ? 'Starting…' : 'Writing the prompt…') : kind === 'swap' ? 'Swap them' : 'Change it'}
-            </button>
-          </div>
         </Step>
       )}
       {busy && busy !== 'Painting the frames' && busy !== 'Starting' && busy !== 'Making the voice' && <p className="small dim">{busy}…</p>}

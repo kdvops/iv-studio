@@ -293,7 +293,8 @@ export function writeZip(zipFile, entries) {
 const safe = (s) => String(s || 'edit').replace(/\s*·\s*/g, ' - ').replace(/[^\w -]+/g, '').replace(/\s+/g, ' ').trim() || 'edit'
 // Writes "<edit> - for Premiere and Resolve" into outDir: Media\ (copies of every file the timeline uses), the
 // three timeline files and README.txt; zip: also "<that>.zip" beside it. Returns what was written.
-export async function exportInterchange(e, outDir, { zip = true, stamp = new Date() } = {}) {
+// clean: async (file) => strips each copy's prompt and settings (cleanexport.js; Incognito's clean exports)
+export async function exportInterchange(e, outDir, { zip = true, stamp = new Date(), clean = null } = {}) {
   const clips = usable(e)
   if (!clips.length) throw new Error('The timeline is empty.')
   const used = [...new Set(clips.filter((c) => c.track !== 'T1').map((c) => c.media))].map((id) => e.media[id])
@@ -313,6 +314,7 @@ export async function exportInterchange(e, outDir, { zip = true, stamp = new Dat
     taken.add(name.toLowerCase())
     const to = path.join(mediaDir, name)
     await fs.promises.copyFile(m.path, to)
+    if (clean) await clean(to)
     copies.set(m.id, to)
   }
   const mediaPath = (m) => copies.get(m.id) || m.path
