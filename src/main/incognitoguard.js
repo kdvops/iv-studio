@@ -43,7 +43,7 @@ export function helloWords(result) {
   return `${HELLO_NAME} didn’t confirm it’s you.`
 }
 
-export function createGuard({ base, incognitoFolder, incognito, testCopy = false, canWrite = true, readSettings, writeSettings, mainWindow, chatWindow, loadPage, leave, busy, handle }) {
+export function createGuard({ base, incognitoFolder, incognito, testCopy = false, canWrite = true, readSettings, writeSettings, mainWindow, chatWindow, loadPage, leave, busy, handle, send = null }) {
   const settings = () => readSettings(base)
   const save = (patch) => {
     if (!canWrite) return
@@ -71,10 +71,15 @@ export function createGuard({ base, incognitoFolder, incognito, testCopy = false
   if (incognito && !locked) stampOpen()
   else clearOpen()
 
+  // the app's send() when it gives one, so a browser in a container hears the guard's events too; otherwise
+  // the guard talks to the windows itself, the way it always has
+  // the app's send when it gives one (index.js sends through the sinks, so a browser in a container hears the
+  // guard's events too); without it the guard talks to the windows itself, the way it always has
   const tell = (channel, payload) => {
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload)
   }
-  const changed = () => tell('guard:changed', null)
+  const emitGuard = (channel, payload) => (send ? send(channel, payload) : tell(channel, payload))
+  const changed = () => send ? send('guard:changed', null) : tell('guard:changed', null)
 
   // ---------- Hello ----------
   let helloCheck = null
@@ -126,7 +131,7 @@ export function createGuard({ base, incognitoFolder, incognito, testCopy = false
   function activity() {
     const r = idleInput(idle)
     idle = r.state
-    if (r.action === 'cancel') tell('guard:notice', { show: false })
+    if (r.action === 'cancel') send('guard:notice', { show: false })
   }
   const INPUT = /^(mouseDown|mouseUp|mouseMove|mouseWheel|rawKeyDown|keyDown|keyUp|char|touch|gesture)/
   if (incognito)
@@ -141,10 +146,10 @@ export function createGuard({ base, incognitoFolder, incognito, testCopy = false
     // already locked: locking again does nothing; leaving still can
     const r = idleStep(idle, { now: Date.now(), minutes: locked && what === 'lock' ? 0 : minutes, busy: isBusy(), minuteMs, noticeMs })
     idle = r.state
-    if (r.action === 'notice') tell('guard:notice', { show: true, seconds: Math.round(noticeMs / 1000), action: what })
-    else if (r.action === 'cancel') tell('guard:notice', { show: false })
+    if (r.action === 'notice') send('guard:notice', { show: true, seconds: Math.round(noticeMs / 1000), action: what })
+    else if (r.action === 'cancel') send('guard:notice', { show: false })
     else if (r.action === 'act') {
-      tell('guard:notice', { show: false })
+      send('guard:notice', { show: false })
       if (what === 'lock') lock()
       else
         leave().catch(() => {

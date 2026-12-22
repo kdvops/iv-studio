@@ -4460,7 +4460,8 @@ app.whenReady().then(async () => {
     loadPage,
     leave: () => switchIncognito(false),
     busy: () => [...busy(), pending.size && 'a render is running', (trainings?.active || trainQueue.busy()) && 'a character is training'].filter(Boolean),
-    handle
+    handle,
+    send // the guard's events cross the sinks too: desktop windows and the browser (src/service/webbridge.js)
   })
   createWindow()
   // Start ComfyUI when IV Studio opens (Settings → ComfyUI), only for a ComfyUI on this PC that isn't up yet.
