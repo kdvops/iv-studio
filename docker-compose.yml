@@ -5,10 +5,9 @@
 # address in Settings to ComfyUI (the self-hosted target) and both the models and the work stay on
 # that machine, for example on an NVIDIA DGX Spark. Never publish 8188 here.
 #
-#   docker compose up -d --build      then open http://127.0.0.1:4188
-#
-# Reaching it from anywhere else is a job for a reverse proxy or Tailscale in front of the loopback
-# address below, not a reason to bind 0.0.0.0.
+#   docker compose up -d --build      then open http://127.0.0.1:4188 locally or
+#   http://<host-LAN-IP>:4188 from another device on your local network.
+# Ensure the host firewall allows inbound TCP traffic on port 4188.
 
 services:
   iv-studio:
@@ -18,7 +17,8 @@ services:
     # init keeps the process group tidy so docker stop reaches IV Studio as SIGTERM.
     init: true
     ports:
-      - "${IV_STUDIO_BIND_IP:-127.0.0.1}:4188:4188"
+      #- "4188:4188"
+      - "0.0.0.0:4188:4188"
     environment:
       # Without a token IV Studio prints a fresh one in the container log at every start.
       IV_STUDIO_WEB_TOKEN: ${IV_STUDIO_WEB_TOKEN:-}
