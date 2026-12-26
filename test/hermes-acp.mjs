@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { acpErrorText, findHermes, hermesTool, hermesTurn, modelOption } from '../src/service/hermesacp.js'
+import { acpErrorText, findHermes, hermesTool, hermesTurn, listHermesModels, modelOption } from '../src/service/hermesacp.js'
 import { applyChatEvent, newChat, startChatTurn } from '../src/service/agentchat.js'
 
 let n = 0
@@ -160,6 +160,22 @@ await ok('the chat runs a Hermes turn and keeps it as a conversation', async () 
   // the MCP server gets the chat's flags
   const env = reqs().find((m) => m.method === 'session/new').params.mcpServers[0].env.map((e) => e.name)
   assert.ok(env.includes('IV_STUDIO_AGENT_RUN') && env.includes('IV_STUDIO_AGENT_ASK'))
+})
+
+await ok('a picked model that Hermes no longer has is an error, never another model', async () => {
+  const events = []
+  const r = await hermesTurn({ exe, cwd: tmp, server: null, text: 'hi', model: 'gone:model', emit: (e) => events.push(e) }).done
+  assert.equal(r.ok, false)
+  assert.match(r.error, /isn't in your Hermes any more/)
+  assert.ok(events.some((e) => e.type === 'models' && e.models.length > 0 && e.current === 'a:one'))
+})
+
+await ok('the list of models is read without sending a message', async () => {
+  fs.writeFileSync(log, '')
+  const h = await listHermesModels({ exe, cwd: tmp, timeoutMs: 15000 })
+  assert.equal(h.current, 'a:one')
+  assert.ok(h.models.length > 0 && h.models.every((m) => m.id))
+  assert.ok(!reqs().some((m) => m.method === 'session/prompt'))
 })
 
 await ok("#31: Hermes's error.data.details shows with its message", () => {

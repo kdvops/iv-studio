@@ -1,14 +1,17 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import { CLAUDE_MODELS, codexConfigured } from './harness.js'
+import { priceShort } from './openrouter.js'
 
 // The chat's model picker (ChatPanel.jsx ModelPicker): every model each agent can chat on, and the options each one
 // really has. Claude Code takes --effort (low to max) on any model. Each Codex model lists its own efforts and speeds in
-// Codex's models cache (the same list Codex's own picker shows). Hermes chats on the model set in Hermes. Local AI is
-// any model in the person's Ollama.
+// Codex's models cache (the same list Codex's own picker shows). Hermes lists the models of every provider the person
+// set up in it (hermesacp.js). Local AI is any model in the person's Ollama that can use tools. OpenRouter is any of its
+// models that can, on the person's own key (openrouter.js).
 // The chat's choices are kept apart from the prompt writer's (claudeModel, codexModel): settings.chatModels =
-// { claude: { model, effort }, codex: { model, effort, speed } }. Nothing chosen yet falls back to the writer's model,
+// { claude: { model, effort }, codex: { model, effort, speed }, hermes: { model }, openrouter: { model } }. Nothing chosen yet falls back to the writer's model,
 // as the chat did before it had a picker.
 
 export const EFFORT_LABELS = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
@@ -41,9 +44,84 @@ export function codexChatModels(env = process.env, home = os.homedir()) {
   }))
 }
 
+// Has Codex fetch its model list again: its app server answers model/list and writes the models cache read above, so a
+// model that came out today shows without opening Codex first. Nothing is sent to a model. True when it answered.
+export function refreshCodexModels(exe, { env = process.env, timeoutMs = 15000, spawnFn = spawn } = {}) {
+  return new Promise((resolve) => {
+    const shell = process.platform === 'win32' && /\.cmd$/i.test(exe)
+    let child
+    try {
+      child = spawnFn(shell ? `"${exe}"` : exe, ['app-server'], { env, shell, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    } catch {
+      return resolve(false)
+    }
+    let buf = ''
+    const send = (m) => child.stdin.write(`${JSON.stringify(m)}\n`)
+    const done = (ok) => {
+      clearTimeout(timer)
+      resolve(ok)
+      // a moment to write its cache, then its input closes and it leaves
+      setTimeout(() => {
+        try {
+          child.stdin.end()
+        } catch {}
+        setTimeout(() => child.exitCode == null && child.kill(), 2000).unref?.()
+      }, 300)
+    }
+    const timer = setTimeout(() => done(false), timeoutMs)
+    child.on('error', () => done(false))
+    child.on('close', () => done(false))
+    child.stdin.on('error', () => {})
+    child.stdout.on('data', (d) => {
+      buf += d
+      let i
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i)
+        buf = buf.slice(i + 1)
+        let m = null
+        try {
+          m = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (m.id === 1) (send({ method: 'initialized' }), send({ id: 2, method: 'model/list', params: { limit: 100 } }))
+        else if (m.id === 2) done(!m.error)
+      }
+    })
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'iv-studio', title: 'IV Studio', version: '1' } } })
+  })
+}
+// When Codex last wrote its list, or 0
+export function codexModelsAt(env = process.env, home = os.homedir()) {
+  try {
+    return fs.statSync(path.join(codexHome(env, home), 'models_cache.json')).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+// The person's Hermes list, kept in the data folder (it takes Hermes up to half a minute to answer): { at, current, models }
+const hermesFile = (dir) => path.join(dir, 'hermes-models.json')
+export function readHermesModels(dir) {
+  try {
+    const h = JSON.parse(fs.readFileSync(hermesFile(dir), 'utf8'))
+    return Array.isArray(h.models) ? { at: h.at || 0, current: h.current || '', models: h.models } : null
+  } catch {
+    return null
+  }
+}
+export function saveHermesModels(dir, { current, models = [] }, now = Date.now()) {
+  if (!models.length) return readHermesModels(dir)
+  const next = { at: now, current: current ?? readHermesModels(dir)?.current ?? '', models }
+  fs.writeFileSync(hermesFile(dir), JSON.stringify(next))
+  return next
+}
+
+const plain = { efforts: [], defaultEffort: null, speeds: [] }
 // Every model the picker shows, grouped by agent. installed: which agents are on this PC (chat:status).
-// ollamaModels: names in the person's Ollama.
-export function chatModelGroups({ installed = {}, ollamaModels = [], env = process.env, home = os.homedir() } = {}) {
+// ollamaModels: names in the person's Ollama, or { name, tools } (tools false: it can't work IV Studio, shown but off).
+// hermes: readHermesModels(). openrouter: { hasKey, models } (chatModelsOf); without a key the group only asks for one.
+export function chatModelGroups({ installed = {}, ollamaModels = [], hermes = null, openrouter = null, env = process.env, home = os.homedir() } = {}) {
   const groups = []
   const claudeEfforts = CLAUDE_EFFORTS.map((id) => ({ id, name: EFFORT_LABELS[id] }))
   if (installed.claude)
@@ -60,8 +138,26 @@ export function chatModelGroups({ installed = {}, ollamaModels = [], env = proce
       models: [{ id: '', name: configured ? `Your ChatGPT default (${configured})` : 'Your ChatGPT default', efforts: fallback?.efforts || [], defaultEffort: fallback?.defaultEffort || null, speeds: fallback?.speeds || [] }, ...models]
     })
   }
-  if (installed.hermes) groups.push({ engine: 'hermes', models: [{ id: '', name: 'Your Hermes model', efforts: [], defaultEffort: null, speeds: [], fixed: true }] })
-  if (installed.local) groups.push({ engine: 'local', models: [{ id: '', name: 'Same as the prompt writer', efforts: [], defaultEffort: null, speeds: [] }, ...ollamaModels.map((n) => ({ id: n, name: n, efforts: [], defaultEffort: null, speeds: [] }))] })
+  if (installed.hermes) {
+    const now = hermes?.models.find((m) => m.id === hermes.current)
+    groups.push({ engine: 'hermes', models: [{ id: '', name: now ? `Your Hermes default (${now.name})` : 'Your Hermes default', ...plain }, ...(hermes?.models || []).map((m) => ({ ...m, ...plain }))] })
+  }
+  if (installed.local)
+    groups.push({
+      engine: 'local',
+      models: [{ id: '', name: 'Same as the prompt writer', ...plain }, ...ollamaModels.map((m) => (typeof m === 'string' ? { name: m } : m)).map((m) => ({ id: m.name, name: m.name, ...plain, ...(m.tools === false ? { off: 'Can’t use IV Studio’s tools' } : {}) }))]
+    })
+  if (openrouter)
+    groups.push({
+      engine: 'openrouter',
+      needsKey: !openrouter.hasKey,
+      models: openrouter.hasKey
+        ? (openrouter.models || []).map((m) => {
+            const [by, ...rest] = String(m.name).split(': ')
+            return { id: m.id, name: rest.length ? rest.join(': ') : m.name, by: rest.length ? by : '', price: priceShort(m), ...plain }
+          })
+        : []
+    })
   return groups
 }
 
@@ -72,7 +168,8 @@ export function chatChoice(settings = {}, engine) {
   if (engine === 'claude') return { model: c.model ?? settings.claudeModel ?? '', effort: c.effort || '', speed: '' }
   if (engine === 'codex') return { model: c.model ?? settings.codexModel ?? '', effort: c.effort || CODEX_DEFAULT_EFFORT, speed: c.speed || '' }
   if (engine === 'local') return { model: settings.localChatModel || '', effort: '', speed: '' }
-  return { model: settings.hermesModel || '', effort: '', speed: '' }
+  if (engine === 'openrouter') return { model: c.model ?? settings.openrouterModel ?? '', effort: '', speed: '' }
+  return { model: c.model ?? settings.hermesModel ?? '', effort: '', speed: '' }
 }
 
 // A pick from the picker, checked against what that model really takes. Returns the settings patch to save.
@@ -82,12 +179,12 @@ export function choicePatch(settings = {}, { engine, model = '', effort = '', sp
   if (!group) throw new Error('That agent isn’t on this PC.')
   const m = group.models.find((x) => x.id === model)
   if (!m) throw new Error('That model isn’t available any more. Refresh models and pick again.')
+  if (m.off) throw new Error(`${m.name} can’t use IV Studio’s tools, so it can’t run the chat.`)
   if (effort && !m.efforts.some((e) => e.id === effort)) throw new Error(`${m.name} doesn’t take that effort.`)
   if (speed && !m.speeds.some((s) => s.id === speed)) throw new Error(`${m.name} doesn’t have that speed.`)
   if (engine === 'local') return { localChatModel: model }
-  if (engine === 'hermes') return {}
   const all = { ...(settings.chatModels || {}) }
-  all[engine] = engine === 'claude' ? { model, effort } : { model, effort, speed }
+  all[engine] = engine === 'claude' ? { model, effort } : engine === 'codex' ? { model, effort, speed } : { model }
   return { chatModels: all }
 }
 

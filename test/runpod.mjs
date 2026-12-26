@@ -9,7 +9,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RunPod, GPUS, VOLUME_NAME } from '../src/service/runpod.js'
+import { RunPod, GPUS, VOLUME_NAME, volumePerGbMonth } from '../src/service/runpod.js'
+import { SetupProgress } from '../src/service/setupprogress.js'
 import { Comfy } from '../src/service/comfy.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -90,6 +91,25 @@ async function serviceTests() {
 
   ok(await rp.pickDataCenter('NVIDIA L40S').then(() => false, (e) => e.gpuTaken && /No L40S · 48 GB is free right now/.test(e.message) && /nothing was made or billed/.test(e.message) && /RTX 4090 · 24 GB \(\$0\.89 an hour\), RTX 6000 Ada · 48 GB \(\$0\.99 an hour\), A100 · 80 GB \(\$2\.09 an hour\)/.test(e.message)), 'data center: the chosen GPU free nowhere with storage stops setup before anything is made, listing what is free, cheapest first')
   ok(!api.calls.some((c) => c.method === 'POST'), 'data center: so no volume or pod was made')
+  {
+    const e = await rp.pickDataCenter('NVIDIA L40S').catch((x) => x)
+    ok(e.free.length === 3 && e.free[0].id === 'NVIDIA GeForce RTX 4090' && e.free[0].perHour === 0.89, 'data center: the free GPUs come with it, cheapest first, for the setup’s buttons')
+    const p = new SetupProgress('runpod')
+    p.start('storage', 'Finding a data center with network storage and a free GPU')
+    p.fail(e)
+    const s = p.snapshot()
+    ok(s.ok === false && s.gpuTaken && s.freeGpus.length === 3 && s.steps[0].status === 'failed' && !/Finding/.test(s.steps[0].detail), 'setup: it reads as stopped, not as still finding a data center')
+    const quiet = new RunPod({ resourcesDir: RES, key: () => 'rpa_good', readTimeout: 60, fetchImpl: (u, i) => new Promise((_, no) => i.signal.addEventListener('abort', () => no(i.signal.reason))) })
+    const t0 = Date.now()
+    const awake = setInterval(() => {}, 20) // the timeout's own timer doesn't keep Node running
+    ok(await quiet.pickDataCenter('NVIDIA L40S').then(() => false, (x) => x.code === 'timeout' && /didn’t answer/.test(x.message) && Date.now() - t0 < 5000), 'a RunPod that never answers ends the wait with a plain message')
+    clearInterval(awake)
+    let signal = 'none'
+    const maker = new RunPod({ resourcesDir: RES, key: () => 'rpa_good', fetchImpl: async (u, i) => ((signal = i.signal), new Response('{}', { status: 201 })) })
+    await maker.req('/pods', { method: 'POST', json: {} })
+    ok(signal === undefined, 'making a pod is never given up on halfway')
+    ok(volumePerGbMonth({ type: 'STANDARD' }) === 0.09 && volumePerGbMonth({ type: 'HIGH_PERFORMANCE' }) === 0.14 && volumePerGbMonth(null) === 0.09, 'storage: priced by its kind')
+  }
   api.state.l40sOnlyWithoutStorage = false
   ok((await rp.pickDataCenter('NVIDIA L40S')) === 'US-NC-1', 'data center: has the chosen GPU and network storage (not US-MO-1, which has no storage)')
   ok((await rp.pickDataCenter('NVIDIA RTX 6000 Ada Generation')) === 'US-NC-1', 'data center: of those with the chosen GPU, the one with most of ours')

@@ -49,9 +49,77 @@ export function modelOption(configOptions = []) {
   return (configOptions || []).find((o) => o && (o.category === 'model' || o.id === 'model') && Array.isArray(o.options)) || null
 }
 
+// Hermes's model list as the chat's picker shows it: [{ id: 'provider:model', name, by }]. Hermes names them
+// "Provider · model"; a custom provider's come as 'custom:<provider>:<model>' with the bare model name.
+export function hermesModels(option) {
+  return (option?.options || [])
+    .filter((o) => o && o.value)
+    .map((o) => {
+      const id = String(o.value)
+      const cut = String(o.name || '').split(' · ')
+      const custom = /^custom:([^:]+):(.+)$/.exec(id)
+      if (cut.length > 1) return { id, name: cut.slice(1).join(' · ').trim(), by: cut[0].trim() }
+      if (custom) return { id, name: String(o.name || custom[2]).trim(), by: custom[1].replace(/^./, (c) => c.toUpperCase()) }
+      return { id, name: String(o.name || id).trim(), by: id.includes(':') ? id.split(':')[0] : '' }
+    })
+}
+
+// Asks Hermes which models the person can use: an empty session is opened (that's where Hermes lists them) and closed
+// again, with nothing sent to a model. It takes Hermes up to half a minute, so index.js keeps the answer.
+// -> { current: 'provider:model', models }
+export async function listHermesModels({ exe, cwd, env = process.env, timeoutMs = 90000, spawnFn = startExe }) {
+  const child = spawnFn(exe, [], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  let buf = ''
+  let id = 0
+  const pending = new Map()
+  const failAll = (e) => (pending.forEach((p) => p.reject(e)), pending.clear())
+  child.on('error', (e) => failAll(new Error(`Hermes couldn't start: ${e.message}`)))
+  child.on('close', () => failAll(new Error('Hermes stopped before it listed its models.')))
+  child.stdin.on('error', () => {})
+  child.stdout.on('data', (d) => {
+    buf += d
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim()
+      buf = buf.slice(i + 1)
+      let m = null
+      try {
+        m = JSON.parse(line)
+      } catch {
+        continue
+      }
+      const p = m.method ? null : pending.get(m.id)
+      if (!p) continue
+      pending.delete(m.id)
+      m.error ? p.reject(new Error(acpErrorText(m.error))) : p.resolve(m.result)
+    }
+  })
+  const request = (method, params) =>
+    new Promise((resolve, reject) => {
+      pending.set(++id, { resolve, reject })
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    })
+  const timer = setTimeout(() => (failAll(new Error('Hermes took too long to list its models.')), child.kill()), timeoutMs)
+  try {
+    await request('initialize', { protocolVersion: ACP_PROTOCOL, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'iv-studio', version: '1' } })
+    const opened = await request('session/new', { cwd, mcpServers: [] })
+    const option = modelOption(opened?.configOptions)
+    if (opened?.sessionId) await Promise.race([request('session/close', { sessionId: opened.sessionId }).catch(() => null), new Promise((r) => setTimeout(r, 3000))])
+    return { current: option?.currentValue || '', models: hermesModels(option) }
+  } finally {
+    clearTimeout(timer)
+    try {
+      child.stdin.end()
+    } catch {}
+    // it leaves by itself once its input closes; this is for one that doesn't
+    setTimeout(() => child.exitCode == null && child.kill(), 4000).unref?.()
+  }
+}
+
 // One message's turn with Hermes. server: IV Studio's MCP server ({ command, args, env }). session: Hermes's session
 // id to continue, or null. text: the message (the first one carries the chat's instructions). model: a "provider:model"
-// value from Hermes's list, or '' for the person's Hermes default. emit(e) gets the chat's events. Returns
+// value from Hermes's list, or '' for the person's Hermes default (home: that default's value, to go back to it in a
+// conversation that had another model). emit(e) gets the chat's events. Returns
 // { child, done } where done resolves { ok, error, session }.
 // A .cmd (a wrapper, or a test's stand-in) only runs through the shell on Windows.
 const startExe = (exe, args, opts) => {
@@ -76,7 +144,7 @@ export function acpErrorText(error) {
 
 // server: IV Studio's MCP server for the chat, or null for a plain answer (the prompt writer). images: [{ data, mimeType }]
 // sent with the text when Hermes says its model takes pictures (promptCapabilities.image); otherwise left out.
-export function hermesTurn({ exe, cwd, server, session = null, text, images = [], model = '', emit = () => {}, env = process.env, spawnFn = startExe }) {
+export function hermesTurn({ exe, cwd, server, session = null, text, images = [], model = '', home = '', emit = () => {}, env = process.env, spawnFn = startExe }) {
   const child = spawnFn(exe, [], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   let buf = ''
   let id = 0
@@ -202,8 +270,14 @@ export function hermesTurn({ exe, cwd, server, session = null, text, images = []
       }
       emit({ type: 'session', id: sessionId })
       const option = modelOption(opened?.configOptions)
-      if (model && option && option.currentValue !== model && option.options.some((o) => o.value === model)) {
-        await request('session/set_config_option', { sessionId, configId: option.id, value: model }).catch(() => null)
+      // Hermes lists its models every time: the chat's picker keeps the newest list. A new session shows the default.
+      if (option) emit({ type: 'models', models: hermesModels(option), ...(session && sessionId === session ? {} : { current: option.currentValue }) })
+      const want = model || (session ? home : '')
+      if (want && option && option.currentValue !== want) {
+        const listed = option.options.some((o) => o.value === want)
+        const set = listed && (await request('session/set_config_option', { sessionId, configId: option.id, value: want }).then(() => true, () => false))
+        // never answer on another model than the one picked without saying so
+        if (!set && model) throw new Error(listed ? `Hermes couldn't switch to ${want}. Pick another model.` : `${want} isn't in your Hermes any more. Pick another model.`)
       }
       const pictures = seesPictures ? images.map((im) => ({ type: 'image', mimeType: im.mimeType || 'image/jpeg', data: im.data })) : []
       emit({ type: 'pictures', sent: pictures.length })
@@ -231,4 +305,4 @@ export function hermesTurn({ exe, cwd, server, session = null, text, images = []
   }
 }
 
-export const HERMES_NOTE = `\n\nYou're Hermes here, inside IV Studio's chat. Use IV Studio's tools (the iv-studio MCP server) for everything; don't use your shell, files, browser or other tools in this chat, and don't load other skills for IV Studio work.`
+export const HERMES_NOTE = `\n\nYou're Hermes here, inside IV Studio's chat. Use IV Studio's tools (the iv-studio MCP server this chat gave you: its tools' names start with mcp__editor_iv_studio) for everything, and never another IV Studio server or plugin set up in your own config, which isn't connected to this chat and can't show the person its Allow cards; don't use your shell, files, browser or other tools in this chat, and don't load other skills for IV Studio work.`

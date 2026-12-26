@@ -1,0 +1,45 @@
+# Does updating IV Studio on Windows keep a person's files? Builds the installer from this commit on a disposable
+# GitHub machine, installs released versions there, updates them with it and checks (scripts/setup-upgrade-check.mjs):
+# for one user and for all users, as the app updates itself and as running Setup.exe by hand. Publishes nothing.
+# scripts/release.mjs runs it on every release candidate; by hand: Actions -> Windows updates -> Run workflow.
+name: Windows updates
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows]
+
+permissions:
+  contents: read
+
+jobs:
+  updates:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the installer (not signed)
+        run: npm run dist
+      - name: The released installers to update from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          # 1.3.1 is the last version whose uninstaller deletes everything in its folder
+          latest="$(gh release view --json tagName --jq .tagName)"
+          for tag in $(printf '%s\n' v1.3.1 "$latest" | sort -u); do
+            gh release download "$tag" --pattern IV-Studio-Setup.exe --dir "old/$tag"
+          done
+          ls -l old/*
+      - name: Update them and check
+        shell: bash
+        run: |
+          for old in old/*/IV-Studio-Setup.exe; do
+            echo "== from $old"
+            node scripts/setup-upgrade-check.mjs "IV Studio" "$old" dist/IV-Studio-Setup.exe
+          done

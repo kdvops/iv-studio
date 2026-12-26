@@ -401,7 +401,9 @@ const request = {
   mode: z.enum(Object.keys(MODES)).default('text').describe('text, frames (first/last frame), reference (ref2va), continue (extend a video)'),
   prompt: z.string().describe('H3 prompt. Write {char} where the character trigger word goes, e.g. "{char} (S1) says: <d>[English] Hi.</d>". For seedance: plain sentences, references named @image1, @video1, @audio1 in attach order (write_prompt with target seedance writes them)'),
   character: z.string().default('tess').describe('Character preset id from list_characters, or "none"'),
-  with: z.array(z.string()).optional().describe('H3: other character preset ids in the shot with the main one. They come along as their face pictures (the shot renders in References mode); their names in the prompt become @ mentions'),
+  with: z.array(z.string()).optional().describe('H3: other character preset ids in the shot with the main one. In text mode, when everyone (up to 3) has an H3 LoRA, each LoRA stays on its own person: name each person in the prompt, say who is on the left and right, and give each their own sentences. Otherwise the others come along as their face pictures (the shot renders in References mode) and their names become @ mentions'),
+  boxes: z.record(z.string(), z.array(z.number().min(0).max(1)).length(4)).optional().describe('H3 text mode with several characters: where each stands, { characterId: [left, top, right, bottom] } from 0 to 1. Leave out for side by side, in the order the prompt puts them. The boxes hold for the whole clip'),
+  ownLoras: z.boolean().optional().describe('H3 with several characters: false brings the others in as their face pictures instead of their own LoRAs'),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   speed: z.enum(SPEED_IDS).optional().describe(`Speed preset (get_speeds), H3 only: sets megapixels, steps and previews when you leave them out, and the finish later. Default: the one saved in Settings → Your PC. ${SPEED_HELP}`),
   megapixels: z.number().min(0.1).max(2.5).optional().describe('Preview size; default from the speed preset (Quality 0.4). With secondPass false, the size every take is rendered at and kept (up to 2 MP).'),
@@ -1780,7 +1782,10 @@ studio.beforeRender = () => voices.release()
 // The Unload address comes from Settings; its own key from this server's environment (IV_STUDIO_UNLOAD_KEY), since
 // only the app can unseal the one saved in Settings. The unload is checked against this PC's free GPU memory.
 const unloadGpuFree = gpuFreeReader({ comfy: () => studio.comfy })
-studio.releaseWriter = () => releaseWriterServer({ ...openaiServerOf(readSettings(BASE)), unloadUrl: readSettings(BASE).openaiUnloadUrl || '', unloadKey: process.env.IV_STUDIO_UNLOAD_KEY || '' }, { gpuFree: unloadGpuFree })
+studio.releaseWriter = ({ now = false } = {}) => {
+  const w = { ...openaiServerOf(readSettings(BASE)), unloadUrl: readSettings(BASE).openaiUnloadUrl || '', unloadKey: process.env.IV_STUDIO_UNLOAD_KEY || '' }
+  return releaseWriterServer({ ...w, unload: w.unload || (now && w.provider === 'openai') }, { gpuFree: unloadGpuFree, onlyHere: now && !w.unload })
+}
 // Seedance and other partner nodes run on the key in this server's environment (the app keeps its own sealed); in
 // IV Studio's chat, the key the app lends for a paid step (chatPaid)
 studio.partnerKey = () => process.env.COMFY_ORG_API_KEY || chatKey || null
@@ -2009,6 +2014,8 @@ tool('make_image', "Make pictures on this PC (free, local), or with ChatGPT thro
   textEncoder: z.string().optional().describe("One of list_image_models' textEncoders (the family's fits.textEncoders are made for it); leave out for the family's own (its te field). Not for SDXL"),
   vae: z.string().optional().describe("One of list_image_models' vaes (the family's fits.vaes are made for it); leave out for the family's own (its vae field)"),
   character: z.string().optional().describe("A character's id (list_characters): the model loads that character's own LoRAs for it (get_character models.<family>) and {char} in the prompt becomes their trigger word and name. With no LoRA for this model, a family that can make a picture from references is shown their face picture (a generate becomes a reference), else their look in words. Cloud models get their name and look in words"),
+  with: z.array(z.string()).max(3).optional().describe('generate on Krea 2 or Moss: more characters in the picture with that one, each with their own LoRA on their own body (list_image_models: cast.ready says whether this ComfyUI can, cast.need what it lacks). On Moss it is experimental: one person\'s style can spread to the others, so prefer Krea 2 when both are ready. Name each person in the prompt and give each their own sentences'),
+  boxes: z.record(z.string(), z.array(z.number().min(0).max(1)).length(4)).optional().describe('With several characters: where each is, { characterId: [left, top, right, bottom] } from 0 to 1. Leave out for side by side, in the order the prompt puts them'),
   name: z.string().optional()
 }, async ({ roles, ...args }) => (readSettings(BASE).target === 'cloud' || (await voices.release()), images.create({ ...Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)), ...(roles?.length ? { cards: roles } : {}) })))
 tool('picture_tools_status', 'Which one-step picture tools this PC\'s ComfyUI can run (inpaint, relight, removebg, upscale, depth) and what each still needs; also the relight presets and depth outputs.', {}, () => images.toolsStatus())

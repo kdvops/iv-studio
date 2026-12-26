@@ -151,7 +151,22 @@ export async function ivCloudSignOut({ settings: s, unseal, makeApi, save }) {
   return { revoked, switchedToLocal, note }
 }
 
-// The finished jobs worth timing from, newest 200 in a data folder's jobs (timing.js samples)
+// IV Cloud prices a run from its seconds on an RTX 4090 (pricing.ts there); a 5090 takes about 0.7 of them.
+const TIME_ON = { rtx5090: 0.7 }
+// Real IV Cloud runs before this person has any of their own: three 5 s takes at 864x480 and 8 steps took 392 s on a
+// 4090 (loading the models included), a 2 MP finish of one 210 s (2026-11-24; on a 5090, 294 s and 137 s, 2026-12-21).
+// More work takes longer in step; the first part is loading, which doesn't grow.
+export function referenceSeconds(shape) {
+  if (shape?.kind === 'previews') return Math.round(120 + shape.work * 0.22)
+  if (shape?.kind !== 'finish') return null
+  const frames = Number(/\|(\d+)f$/.exec(shape.key || '')?.[1])
+  const mp = Number.parseFloat(shape.how)
+  if (!(frames > 0)) return null
+  return Math.round(60 + (mp > 0 ? mp : 2) * frames * 0.6 * (/\+2x/.test(shape.how) ? 1.5 : 1))
+}
+
+// This person's finished IV Cloud jobs worth timing from (their own RunPod or Modal GPU says nothing about IV Cloud's),
+// in RTX 4090 seconds, from the newest 200 in a data folder's jobs (timing.js samples)
 export function readSamples(dir) {
   let jobs = []
   try {
@@ -169,16 +184,16 @@ export function readSamples(dir) {
         }
       })
   } catch {}
-  return samples(jobs)
+  return samples(jobs.filter((j) => j?.ivcloudGpu).map((j) => ({ ...j, seconds: j.seconds / (TIME_ON[j.ivcloudGpu] ?? 1) })))
 }
 
-// IvCloudComfy's estimator: how long a job should take, from this person's own cloud renders like it (timing.js).
-// null when there is nothing to go on (IV Cloud then holds for its default). history: () => samples.
+// IvCloudComfy's estimator: how long a job should take, from this person's own IV Cloud renders like it (timing.js), or
+// from the reference runs above. null for kinds nobody has timed (IV Cloud then holds for its default).
 export function ivCloudEstimator(history) {
   return (_graph, { plan } = {}) => {
     const shape = plan?.kind ? shapeOf({ kind: plan.kind, where: 'cloud', plan: plan.plan }) : null
     if (!shape) return null
-    return estimate(shape, history() || [])?.seconds ?? null
+    return estimate(shape, history() || [])?.seconds ?? referenceSeconds(shape)
   }
 }
 

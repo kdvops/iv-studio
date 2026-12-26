@@ -53,6 +53,9 @@ export class SetupProgress {
     this.finishedAt = null
     this.ok = null
     this.error = null
+    // the setup stopped because the chosen GPU isn't free: the ones that are ({ id, label, perHour }), for its buttons
+    this.gpuTaken = false
+    this.freeGpus = []
     this.steps = (SETUP_PLANS[provider] || []).map((s) => ({ ...s, status: 'waiting', startedAt: null, doneAt: null, percent: null, detail: '', eta: null }))
     // the GPU's price an hour (RunPod), for what a slow download would cost; the slow warning, when there is one
     this.perHour = null
@@ -108,8 +111,9 @@ export class SetupProgress {
   }
   fail(err) {
     const s = this.steps.find((x) => x.status === 'running')
-    if (s) s.status = 'failed'
-    Object.assign(this, { ok: false, error: String(err?.message || err), finishedAt: this.now() })
+    // what it was doing is over: a step left reading "Finding a data center…" at 0% looked like it was still going
+    if (s) Object.assign(s, { status: 'failed', detail: err?.gpuTaken ? 'The GPU you picked isn’t free' : 'Stopped here' })
+    Object.assign(this, { ok: false, gpuTaken: !!err?.gpuTaken, freeGpus: err?.free || [], error: String(err?.message || err), finishedAt: this.now() })
     this.changed()
   }
   changed() {
@@ -232,6 +236,8 @@ export class SetupProgress {
       overall: Math.round(this.overall() * 1000) / 10,
       ok: this.ok,
       error: this.error,
+      gpuTaken: this.gpuTaken,
+      freeGpus: this.freeGpus,
       perHour: this.perHour,
       slow: this.finishedAt ? null : this.slow,
       steps: this.steps.map(({ id, label, typical, status, startedAt, doneAt, percent, detail }) => ({ id, label, typical, status, percent, detail, seconds: startedAt ? Math.round(((doneAt || t) - startedAt) / 1000) : null }))

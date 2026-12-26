@@ -5,20 +5,11 @@ import StageBoard from './StageBoard'
 import { cameraWords, defaultStage, previsWords, stagingWords } from '../../../service/staging'
 import { ideaFromCards } from '../../../service/refcards'
 import MicButton from './MicButton'
+import WriterPicker from './WriterPicker'
+import { WRITER_CHOICES, WRITER_INFO } from '../writers'
 import { referenceIdea } from '../../../service/imagerefs'
 
 const HARNESS_NAME = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes' }
-// The writers the header's menu switches between (the same setting as Settings → Prompt writer). Context IR is paid per
-// prompt, so it's chosen in Settings only; the menu shows it only while it's the one in use.
-const WRITERS = [
-  ['local', 'Local writer · free'],
-  ['claude', 'Claude · your plan'],
-  ['codex', 'ChatGPT · your plan'],
-  ['hermes', 'Hermes · your plan'],
-  ['openai', 'OpenAI-compatible · your server'],
-  ['openrouter', 'OpenRouter · your key'],
-  ['contextir', 'Context IR · paid']
-]
 // OpenRouter is an OpenAI-compatible server with its address built in: it writes, sees pictures and reports its state
 // the same way (prompts:status's openai block covers either). Like the OpenAI-compatible writer, a tool's menu offers
 // it while it's the writer chosen in Settings.
@@ -119,22 +110,20 @@ export function useToolWriter(tool) {
   return { status, engine, pick, remembered: !!(tool && writers[tool]) }
 }
 
-// The menu of writers for one tool (Write it for me's corner, Music video, Films)
-export function WriterMenu({ status, engine, onPick, title = 'Who writes the prompt here. Settings → Prompt writer sets the one every tool starts with.' }) {
-  return (
-    <select className="writer-engine mono small" aria-label="Who writes the prompt" title={title} value={engine} disabled={!status} onChange={(e) => onPick(e.target.value)}>
-      {WRITERS.filter(([id]) => id === engine || (id !== 'contextir' && (!viaOpenAi(id) || (status?.engine === id && status?.openai?.url)))).map(([id, label]) => {
-        const missing = !status ? false : id === 'local' ? !status.installed : HARNESS_NAME[id] ? !status.harnesses?.[id]?.installed : viaOpenAi(id) ? !status.openai?.model : false
-        const text = id === 'contextir' ? `Context IR · ${status?.contextIrPrice?.split(' (')[0] || 'paid'}` : viaOpenAi(id) && status?.openai?.model ? `${status.openai.model} · ${id === 'openrouter' ? 'OpenRouter' : 'your server'}` : label
-        return (
-          <option key={id} value={id}>
-            {text}
-            {missing ? ' (not set up)' : ''}
-          </option>
-        )
-      })}
-    </select>
-  )
+// The menu of writers for one tool (Write it for me's corner, Music video, Films): the same setting as Settings →
+// Prompt writer, for this tool. Context IR is paid per prompt, so it's chosen in Settings only; the menu shows it only
+// while it's the one in use.
+const missingWriter = (status, id) => (!status ? false : id === 'local' ? !status.installed : HARNESS_NAME[id] ? !status.harnesses?.[id]?.installed : viaOpenAi(id) ? !status.openai?.model : false)
+export function WriterMenu({ status, engine, onPick }) {
+  const writers = WRITER_CHOICES.filter(([id]) => id === engine || (id !== 'contextir' && (!viaOpenAi(id) || (status?.engine === id && status?.openai?.url)))).map(([id, name, , off]) => ({
+    id,
+    name: id === 'local' ? 'Local writer' : viaOpenAi(id) && status?.openai?.model ? status.openai.model : name,
+    ...WRITER_INFO[id],
+    ...(id === 'contextir' && status?.contextIrPrice ? { uses: status.contextIrPrice.split(' (')[0] } : null),
+    ...(id === 'local' && status?.local === false ? { line: 'Your Ollama on another PC.' } : null),
+    off: missingWriter(status, id) ? off : null
+  }))
+  return <WriterPicker writers={writers} value={engine} disabled={!status} onPick={onPick} />
 }
 export function ToolWriter({ tool, notify }) {
   const w = useToolWriter(tool)
@@ -540,7 +529,7 @@ export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [
       <div className="writer-head">
         <span className="mono label writer-label">✦ Write it for me</span>
         <span className="writer-engine-pick">
-          <WriterMenu status={status} engine={engine} onPick={(id) => pick(id).catch((err) => notify(err.message))} title="Who writes the prompt on the Images page. Settings → Prompt writer sets the one every tool starts with." />
+          <WriterMenu status={status} engine={engine} onPick={(id) => pick(id).catch((err) => notify(err.message))} />
           <span className="mono dim small"> · {familyLabel} guide</span>
         </span>
       </div>

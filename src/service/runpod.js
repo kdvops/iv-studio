@@ -15,8 +15,14 @@ export const API = 'https://api.runpod.io/v2' // REST v1 (rest.runpod.io/v1) is 
 export const IMAGE = 'runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404'
 export const VOLUME_NAME = 'iv-studio'
 export const VOLUME_GB = 100 // the H3 models are about 60 GB; ComfyUI, its Python and renders take the rest
-// RunPod's network storage price (per GB a month, under 1 TB; runpod.io/pricing, 2026-11-10), for the grow question
-export const VOLUME_PER_GB_MONTH = 0.07
+// RunPod's network storage prices (per GB a month; its data center catalog, 2026-12-22), for the grow question. A data
+// center has one kind or the other: a new volume gets what its data center offers.
+export const VOLUME_PER_GB_MONTH = 0.09
+export const VOLUME_PER_GB_MONTH_FAST = 0.14
+export const volumePerGbMonth = (volume) => (volume?.type === 'HIGH_PERFORMANCE' ? VOLUME_PER_GB_MONTH_FAST : VOLUME_PER_GB_MONTH)
+// How long RunPod gets to answer a question. Without it a call RunPod never answered left the setup waiting for minutes
+// on "Finding a data center" (2026-12-22). Only reads: a pod or volume that is being made is never given up on halfway.
+const READ_TIMEOUT = 30000
 export const POD_PREFIX = 'iv-studio'
 const PORT = 8189
 const CHUNK = 64 * 1024 * 1024 // RunPod's proxy refuses request bodies over 100 MB
@@ -48,8 +54,9 @@ export const GPUS = [
 
 export class RunPod {
   // key: () => the user's RunPod API key. fetchImpl and api are for tests.
-  constructor({ resourcesDir, key, onLog, fetchImpl = fetch, api = API, chunk = CHUNK }) {
+  constructor({ resourcesDir, key, onLog, fetchImpl = fetch, api = API, chunk = CHUNK, readTimeout = READ_TIMEOUT }) {
     this.chunk = chunk
+    this.readTimeout = readTimeout
     this.resourcesDir = resourcesDir
     this.key = key
     this.onLog = onLog || (() => {})
@@ -60,10 +67,15 @@ export class RunPod {
   async req(route, { method = 'GET', json } = {}) {
     const key = this.key()
     if (!key) throw new Error('Add your RunPod API key first.')
+    const read = method === 'GET'
     const res = await this.fetch(this.api + route, {
       method,
+      ...(read ? { signal: AbortSignal.timeout(this.readTimeout) } : {}),
       headers: { Authorization: `Bearer ${key}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
       body: json ? JSON.stringify(json) : undefined
+    }).catch((err) => {
+      if (read && /Timeout|Abort/.test(err?.name)) throw Object.assign(new Error('RunPod didn’t answer. Nothing was started by this. Check your connection and status.runpod.io, then try again.'), { code: 'timeout' })
+      throw err
     })
     const text = await res.text()
     let body = null
@@ -94,7 +106,7 @@ export class RunPod {
   // free there now. A GPU free only where there's no network storage is no use to IV Studio.
   async storageCenters() {
     const dcs = RunPod.list(await this.req('/catalog/datacenters?include=GPU_AVAILABILITY'), 'dataCenters')
-    return dcs.filter((d) => (d.networkVolumeTypes || []).length).map((d) => ({ id: d.id, free: (d.gpuAvailability || []).filter((g) => g.availability !== 'NONE').map((g) => g.id) }))
+    return dcs.filter((d) => (d.networkVolumeTypes || []).length).map((d) => ({ id: d.id, standard: d.networkVolumeTypes.includes('STANDARD'), free: (d.gpuAvailability || []).filter((g) => g.availability !== 'NONE').map((g) => g.id) }))
   }
 
   // The curated GPUs with RunPod's live price, and whether each is free now in a data center with network
@@ -116,14 +128,19 @@ export class RunPod {
       .join(', ')
   }
 
+  // the same, for the setup's buttons (SetupProgress.jsx)
+  static choices(list) {
+    return [...list].sort((a, b) => a.perHour - b.perHour).map(({ id, label, perHour }) => ({ id, label, perHour }))
+  }
+
   // A data center that can hold a network volume and has the chosen GPU free now, preferring the one with the
-  // most of our GPUs so later wakes have somewhere to fall back to. When the chosen GPU isn't free in any of
+  // most of our GPUs so later wakes have somewhere to fall back to, then the cheaper kind of storage. When the chosen GPU isn't free in any of
   // them, nothing is made: the person is told what is free, and at what price, and chooses. strict: false (training,
   // which falls back across its own GPU list) takes the data center with the most of ours instead.
   async pickDataCenter(gpu, { strict = true } = {}) {
     const [centers, cat] = await Promise.all([this.storageCenters(), this.catalog().catch(() => GPUS)])
     const ours = new Set(GPUS.map((g) => g.id))
-    const withChosen = centers.filter((c) => c.free.includes(gpu)).sort((a, b) => b.free.filter((id) => ours.has(id)).length - a.free.filter((id) => ours.has(id)).length)
+    const withChosen = centers.filter((c) => c.free.includes(gpu)).sort((a, b) => b.free.filter((id) => ours.has(id)).length - a.free.filter((id) => ours.has(id)).length || b.standard - a.standard)
     if (withChosen.length) return withChosen[0].id
     if (!strict) {
       const most = centers.map((c) => ({ id: c.id, n: c.free.filter((id) => ours.has(id)).length })).filter((c) => c.n > 0).sort((a, b) => b.n - a.n)[0]
@@ -137,6 +154,7 @@ export class RunPod {
         (free.length ? ` Free now: ${RunPod.priced(free)}. Choose one of those, or try again in a little while.` : ' No other H3-ready GPU is free there either. Try again in a little while.')
     )
     err.gpuTaken = true
+    err.free = RunPod.choices(free)
     throw err
   }
 
@@ -234,6 +252,7 @@ export class RunPod {
         (pricier.length ? ` Free there: ${RunPod.priced(pricier)}. Choose one on the Cloud page to use it, or try again in a few minutes.` : ' Try again in a few minutes.')
     )
     err.gpuTaken = true
+    err.free = RunPod.choices(pricier)
     err.detail = last?.message
     throw err
   }

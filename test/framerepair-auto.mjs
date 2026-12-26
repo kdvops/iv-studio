@@ -6,7 +6,7 @@ import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import binaries from 'ffmpeg-ffprobe-static'
 import { Edits } from '../src/service/edits.js'
-import { FrameRepair } from '../src/service/framerepair.js'
+import { FrameRepair, neighbourOf } from '../src/service/framerepair.js'
 import { inspectAnatomy, mergeSuggestions, poseMap, quickDetector, suggestion } from '../src/service/repairscan.js'
 
 const info = { width: 320, height: 180 }
@@ -40,6 +40,18 @@ move.fill(233, 0, 40)
 const boxes = [{ x: 1, y: 1 }, { x: 1, y: 1 }]
 assert.deepEqual(poseMap(Buffer.concat([staticPatch, move]), boxes), [0, 1])
 assert.deepEqual(poseMap(Buffer.concat([staticPatch, staticPatch]), [boxes[0], { x: 2, y: 1 }]), [0, 1])
+// the clean frame next to the damage: before first, after when the damage starts the clip, never another shot, never a
+// frame the scan flagged too
+const grey = v => Buffer.alloc(4096, v)
+const range = { start: 5, count: 2, first: 0, last: 9 }
+const near = { 4: grey(90), 5: grey(95), 6: grey(96), 7: grey(92) }
+assert.deepEqual(neighbourOf(range, near), { frame: 4, side: 'before' })
+assert.deepEqual(neighbourOf({ ...range, first: 5 }, near), { frame: 7, side: 'after' })
+assert.deepEqual(neighbourOf(range, near, [{ start: 3, count: 2 }]), { frame: 7, side: 'after' })
+assert.deepEqual(neighbourOf(range, { ...near, 4: grey(220) }), { frame: 7, side: 'after' }, 'a cut before the damage')
+assert.deepEqual(neighbourOf(range, { ...near, 5: grey(0), 6: grey(0) }), { frame: 4, side: 'before' }, 'a black flash')
+assert.equal(neighbourOf(range, { ...near, 4: grey(220), 7: grey(5) }), null, 'a shot that is only the damage')
+assert.equal(neighbourOf({ start: 0, count: 1, first: 0, last: 0 }, { 0: grey(9) }), null)
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ivs-auto-'))
 const edits = new Edits({ dataDir, ffmpeg: binaries.ffmpegPath, ffprobe: binaries.ffprobePath })
 const repairs = new FrameRepair(edits, dataDir)

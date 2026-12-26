@@ -76,7 +76,7 @@ export function BetaJoin({ status, setStatus, notify, compact = false }) {
   if (status.betaJoined)
     return (
       <p className="small">
-        <Pill tone="ok">You’re on the cloud beta list</Pill> We’ll email you when it opens.
+        <Pill tone="ok">You’re on the IV Cloud list</Pill> We’ll email you when it opens.
       </p>
     )
   const join = async (e) => {
@@ -84,7 +84,7 @@ export function BetaJoin({ status, setStatus, notify, compact = false }) {
     setBusy(true)
     try {
       setStatus(await U().joinBeta(email))
-      notify?.('You’re on the cloud beta list.')
+      notify?.('You’re on the IV Cloud list.')
     } catch (err) {
       notify?.(err.message)
     }
@@ -92,11 +92,11 @@ export function BetaJoin({ status, setStatus, notify, compact = false }) {
   }
   return (
     <form className="beta-join" onSubmit={join}>
-      {!compact && <p className="small dim">Rendering on our GPUs, with nothing to set up, is coming as a beta. Leave an email address and we’ll tell you when it opens. It’s used for that and nothing else.</p>}
+      {!compact && <p className="small dim">Your shots on our graphics cards, with no keys and nothing to set up. It’s optional: your own graphics card, keys and subscriptions keep working. Leave an email address and we’ll tell you when it opens. It’s used for that and nothing else.</p>}
       <div className="beta-join-row">
         <input type="email" className="input" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email address for the cloud beta" autoComplete="email" />
         <button className="btn btn-primary" disabled={busy || !email.trim()}>
-          {busy ? 'Joining…' : 'Join the cloud beta'}
+          {busy ? 'Joining…' : 'Tell me when it opens'}
         </button>
       </div>
     </form>

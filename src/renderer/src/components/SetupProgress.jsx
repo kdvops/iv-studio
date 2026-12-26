@@ -39,7 +39,8 @@ export function useSetupProgress(initial) {
 // seconds since the snapshot was made, so the clock runs smoothly between updates
 const since = (p) => (p && !p.finishedAt ? Math.max(0, Math.round((Date.now() - p.startedAt) / 1000) - p.elapsed) : 0)
 
-export default function SetupProgress({ progress: p, log = [], name }) {
+// onSetUp(gpuId?): runs the setup again, on another GPU when one is given; busy: something else is running
+export default function SetupProgress({ progress: p, log = [], name, onSetUp = null, busy = false }) {
   const [details, setDetails] = useState(false)
   const logEl = useRef(null)
   // braces: scrollTo returns a Promise in Electron's Chromium, and React would take it for a cleanup function
@@ -57,8 +58,8 @@ export default function SetupProgress({ progress: p, log = [], name }) {
     <div className={`setup-progress ${done ? 'is-done' : failed ? 'is-failed' : 'is-running'}`}>
       <div className="setup-progress-head">
         <div>
-          <span className="setup-progress-kicker mono">{done ? 'Ready' : failed ? 'Stopped' : `Setting up ${who}`}</span>
-          <strong className="setup-progress-pct">{done ? '100%' : `${Math.floor(p.overall)}%`}</strong>
+          <span className="setup-progress-kicker mono">{done ? 'Ready' : failed ? 'Not set up yet' : `Setting up ${who}`}</span>
+          <strong className="setup-progress-pct">{done ? '100%' : failed ? 'Stopped' : `${Math.floor(p.overall)}%`}</strong>
         </div>
         <div className="setup-progress-times">
           <span>
@@ -82,7 +83,7 @@ export default function SetupProgress({ progress: p, log = [], name }) {
       )}
       {p.slow && !p.finishedAt && p.provider === 'runpod' && <SlowDownload p={p} />}
       {done && <p className="setup-progress-leave ok">Set up and ready. Switch on The cloud to render there.</p>}
-      {failed && <p className="setup-progress-leave pink">{p.error?.split('\n')[0]}</p>}
+      {failed && <SetupStopped p={p} onSetUp={onSetUp} busy={busy} />}
 
       <ol className="setup-steps">
         {p.steps.map((s, i) => (
@@ -134,6 +135,28 @@ export default function SetupProgress({ progress: p, log = [], name }) {
               {log.join('\n')}
             </pre>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// The setup stopped: why, and what to do next. When the GPU was the problem, the free ones are buttons with their price.
+function SetupStopped({ p, onSetUp, busy }) {
+  const free = p.freeGpus || []
+  return (
+    <div className="setup-slow setup-stopped" role="alert">
+      <p className="small">{p.error?.split('\n')[0]}</p>
+      {onSetUp && (
+        <div className="setup-slow-row">
+          {free.map((g) => (
+            <button key={g.id} className="btn btn-small" disabled={busy} onClick={() => onSetUp(g.id)}>
+              Use the {g.label.split(' ·')[0]}, ${g.perHour.toFixed(2)} an hour
+            </button>
+          ))}
+          <button className="btn btn-small" disabled={busy} onClick={() => onSetUp()}>
+            Try again
+          </button>
         </div>
       )}
     </div>

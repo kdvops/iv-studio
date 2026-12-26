@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PORTABLE_FEED, PORTABLE_ZIP, cannotReplace, checkFile, cleanUpOld, feedText, feedUrls, installScript, newer, parseFeed, pickFile, stage } from '../src/service/portableupdate.js'
+import { HAND_UPDATE_HEADING, OLD_PORTABLE_FEED, PORTABLE_FEED, PORTABLE_ZIP, cannotReplace, checkFile, cleanUpOld, feedText, feedUrls, installScript, newer, oldFeedText, parseFeed, pickFile, stage } from '../src/service/portableupdate.js'
 
 let n = 0
 let failed = 0
@@ -28,6 +28,15 @@ await ok('the feed it writes reads back, and names the portable zip', () => {
   assert.deepEqual(pickFile(f.files), { url: PORTABLE_ZIP, sha512: 'abc==', size: 42 })
   assert.equal(pickFile([{ url: 'IV-Studio-Setup.exe', sha512: 'x' }]), null)
   assert.ok(newer('1.2.3', '1.1.1') && !newer('1.1.1', '1.1.1'))
+})
+
+await ok('versions up to 1.3.1 are told of a new version but get no zip, so they can’t swap themselves', () => {
+  assert.equal(OLD_PORTABLE_FEED, 'latest-portable.yml', 'the name those versions read')
+  assert.notEqual(PORTABLE_FEED, OLD_PORTABLE_FEED)
+  const f = parseFeed(oldFeedText({ version: '1.3.2' }))
+  assert.ok(newer(f.version, '1.3.1'))
+  assert.equal(pickFile(f.files), null)
+  assert.ok(fs.readFileSync(new URL('../docs/portable-by-hand.md', import.meta.url), 'utf8').startsWith(HAND_UPDATE_HEADING), 'the steps the release notes must have')
 })
 
 await ok('the feed comes from the newest release, or a test folder', () => {

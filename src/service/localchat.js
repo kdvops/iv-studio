@@ -4,10 +4,13 @@
 // work as for the others), offers the model a short list of everyday tools (all of them would swamp a small model's
 // memory), and goes round: the model answers or asks for tools, the tools run, their results go back, until it
 // answers in words or reaches the step limit. The conversation is kept in the chat's folder between messages.
+// OpenRouter in the chat goes round the same loop with one of its models on the person's own key (openrouterAsk): the
+// same everyday tools and Allow cards, but online and paid per message.
 import fs from 'node:fs'
 import path from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { OPENROUTER_API, OPENROUTER_HEADERS } from './openrouter.js'
 import { cpuOptions, DEFAULT_LOCAL_MODEL, ensureOllama, ollamaUrl } from './prompter.js'
 
 // The tools a small model is offered: looking things up, prompts, shots, pictures, music, lines, the editor and
@@ -45,6 +48,7 @@ export const GPU_TOOLS = new Set(['make_shot', 'finish_candidate', 'make_image',
 
 export const LOCAL_WINDOW = 24576
 const MAX_STEPS = 14
+const CLOUD_STEPS = 30
 const MAX_RESULT = 6000
 const KEEP_MESSAGES = 40
 
@@ -64,10 +68,88 @@ If they ask for something your tools can't do (films, sequences, training a char
 
 Keep replies short and plain, for someone who isn't technical: a few sentences, no tables, no code.`
 
+// The same instructions for OpenRouter, where the model is a big one, online
+export const OPENROUTER_PROMPT = LOCAL_PROMPT.replace('You are Local AI, the assistant', 'You are the assistant').replace(' You run on a small model on their own PC.', ' You run on a model they picked on OpenRouter, paid for with their own key, so keep the number of steps down.')
+
+// The conversation as OpenAI's chat API wants it: every tool call has an id its result names, and arguments are text.
+// see: the model takes pictures. A model's own reasoning (Gemini and others need it back with their tool calls) only
+// goes to the model that wrote it.
+export function openaiMessages(system, history, { model = '', see = false } = {}) {
+  const out = [{ role: 'system', content: system }]
+  let waiting = []
+  history.forEach((m, i) => {
+    if (m.role === 'assistant') {
+      const calls = (m.tool_calls || []).map((c, k) => ({ id: c.id || `call_${i}_${k}`, type: 'function', function: { name: c.function?.name || '', arguments: JSON.stringify(argsOf(c)) } }))
+      waiting = calls.map((c) => c.id)
+      out.push({ role: 'assistant', content: m.content || (calls.length ? null : ''), ...(calls.length ? { tool_calls: calls } : {}), ...(m.reasoning_details && m.by === model ? { reasoning_details: m.reasoning_details } : {}) })
+    } else if (m.role === 'tool') out.push({ role: 'tool', tool_call_id: waiting.shift() || `call_${i}`, content: m.content })
+    else if (m.images?.length && see) out.push({ role: 'user', content: [{ type: 'text', text: m.content }, ...m.images.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } }))] })
+    // a picture for a model that can't see is only its note, which would puzzle it
+    else if (!m.fromTool) out.push({ role: 'user', content: m.content })
+  })
+  return out
+}
+
+// One round with OpenRouter, answered in the shape the loop reads (Ollama's), with what it cost in dollars.
+export async function openrouterAsk({ key, see = false, fetchFn, name, system, history, tools, signal }) {
+  const r = await fetchFn(`${OPENROUTER_API}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...OPENROUTER_HEADERS },
+    body: JSON.stringify({ model: name, tools, max_tokens: 8000, usage: { include: true }, messages: openaiMessages(system, history, { model: name, see }) }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10 * 60 * 1000)])
+  })
+  const text = await r.text()
+  let j = {}
+  try {
+    j = JSON.parse(text)
+  } catch {}
+  const why = String(j.error?.metadata?.raw || j.error?.message || (r.ok ? '' : text)).slice(0, 300)
+  const code = Number(j.error?.code) || r.status
+  if (!r.ok || j.error) {
+    if (code === 401 || code === 403) throw new Error('OpenRouter refused your key. Check it in Settings → Providers.')
+    if (code === 402) throw new Error('Your OpenRouter credits have run out, or this message needs more than is left. Add credits at openrouter.ai, or pick a cheaper model.')
+    if (code === 429) throw new Error(`${name} is busy or over its limit on OpenRouter. Wait a moment, or pick another model.`)
+    if (/support tool use|No endpoints found/i.test(why)) throw new Error(`${name} can't use IV Studio's tools on OpenRouter right now. Pick another model.`)
+    throw new Error(`OpenRouter: ${why || `it answered ${r.status}`}`)
+  }
+  const m = j.choices?.[0]?.message || {}
+  return {
+    message: { content: typeof m.content === 'string' ? m.content : '', tool_calls: (m.tool_calls || []).filter((c) => c.function?.name), ...(m.reasoning_details ? { reasoning_details: m.reasoning_details, by: name } : {}) },
+    prompt_eval_count: j.usage?.prompt_tokens || 0,
+    eval_count: j.usage?.completion_tokens || 0,
+    cached: j.usage?.prompt_tokens_details?.cached_tokens || 0,
+    usd: Number(j.usage?.cost) || 0
+  }
+}
+
 // An MCP tool as Ollama's function definition (its description cut down; the schema as it is).
 export function toOllamaTool(t) {
   const description = String(t.description || '').replace(/\s+/g, ' ').slice(0, 420)
   return { type: 'function', function: { name: t.name, description, parameters: t.inputSchema || { type: 'object', properties: {} } } }
+}
+
+// A long JSON result made shorter by leaving out detail, never whole entries: cut off at a length, a list of three
+// characters read as two (2026-12-22). Long texts are cut, then deep parts become a count, until it fits.
+export function shorten(text, max = MAX_RESULT) {
+  if (text.length <= max) return text
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const slim = (v, words, depth) => {
+    if (typeof v === 'string') return v.length > words ? `${v.slice(0, words)}…` : v
+    if (!v || typeof v !== 'object') return v
+    if (depth <= 0) return Array.isArray(v) ? `(${v.length} items)` : '(details left out)'
+    if (Array.isArray(v)) return v.map((x) => slim(x, words, depth - 1))
+    return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== '' && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, slim(x, words, depth - 1)]))
+  }
+  for (const [words, depth] of [[240, 6], [120, 4], [80, 3], [50, 2]]) {
+    const out = JSON.stringify(slim(data, words, depth))
+    if (out.length <= max) return out
+  }
+  return null
 }
 
 // A tool's result as text for the model (and any pictures it returned, for a model that sees).
@@ -81,6 +163,7 @@ export function toolResult(result) {
   }
   if (!parts.length && result?.structuredContent) parts.push(JSON.stringify(result.structuredContent))
   let text = parts.join('\n').trim() || '(no result)'
+  text = shorten(text) || text
   if (text.length > MAX_RESULT) text = `${text.slice(0, MAX_RESULT)}\n… (cut here; ask a narrower question for the rest)`
   return { text: result?.isError ? `Error: ${text}` : text, images, error: !!result?.isError }
 }
@@ -119,50 +202,57 @@ export function trimHistory(h, keep = KEEP_MESSAGES) {
 
 // One message's turn. server: { command, args, env } for IV Studio's MCP server. emit(e): the chat's events
 // (session, step, stepError, say, end, usage). cpu: start off the graphics card (a render is running).
+// cloud: { key, see, window } to run on OpenRouter (model: its id) instead of Ollama.
 // Returns { done: Promise<{ ok, error, session }>, cancel() }.
-export function localTurn({ server, dir, system, text, model = '', cpu = false, emit = () => {}, fetchFn = fetch, connect = null, maxSteps = MAX_STEPS }) {
+export function localTurn({ server, dir, system, text, model = '', cpu = false, cloud = null, emit = () => {}, fetchFn = fetch, connect = null, maxSteps = cloud ? CLOUD_STEPS : MAX_STEPS }) {
   const ctl = new AbortController()
   let client = null
-  const name = model || DEFAULT_LOCAL_MODEL
+  const name = model || (cloud ? '' : DEFAULT_LOCAL_MODEL)
+  const me = cloud ? 'openrouter' : 'local'
   const done = (async () => {
     let onCpu = !!cpu
+    const totals = { input: 0, output: 0, cached: 0, usd: 0 }
     try {
-      if (!connect) await ensureOllama()
+      if (cloud && !name) throw new Error('Pick an OpenRouter model for the chat first: click the model’s name in the message box.')
+      if (!connect && !cloud) await ensureOllama()
       client = connect ? await connect() : await openServer(server)
       const offered = new Set(LOCAL_TOOLS)
       const tools = (await client.listTools()).tools.filter((t) => offered.has(t.name)).map(toOllamaTool)
       const history = trimHistory(readHistory(dir))
       history.push({ role: 'user', content: text })
-      emit({ type: 'session', id: 'local' })
-      const totals = { input: 0, output: 0 }
+      emit({ type: 'session', id: me })
+
+      const spent = () => emit({ type: 'usage', turn: { input: totals.input, cached: totals.cached, output: totals.output, apiUsd: totals.usd } })
       const failed = new Set() // tool calls that failed this turn, as tool + arguments
       let n = 0
       for (let step = 0; ; step++) {
         if (ctl.signal.aborted) return { ok: false, error: 'Stopped.' }
-        const reply = await ask({ fetchFn, name, system, history, tools, onCpu, signal: ctl.signal })
+        const reply = cloud ? await openrouterAsk({ ...cloud, fetchFn, name, system, history, tools, signal: ctl.signal }) : await ask({ fetchFn, name, system, history, tools, onCpu, signal: ctl.signal })
+        totals.cached += reply.cached || 0
+        totals.usd += reply.usd || 0
         totals.input += reply.prompt_eval_count || 0
         totals.output += reply.eval_count || 0
-        emit({ type: 'usage', context: reply.prompt_eval_count || 0, window: LOCAL_WINDOW, model: name })
+        emit({ type: 'usage', context: reply.prompt_eval_count || 0, window: cloud ? cloud.window || null : LOCAL_WINDOW, model: name })
         const msg = reply.message || {}
         const calls = msg.tool_calls || []
-        history.push({ role: 'assistant', content: msg.content || '', ...(calls.length ? { tool_calls: calls } : {}) })
+        history.push({ role: 'assistant', content: msg.content || '', ...(calls.length ? { tool_calls: calls } : {}), ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details, by: msg.by } : {}) })
         if (msg.content?.trim() && calls.length) emit({ type: 'say', text: msg.content.trim() })
         if (!calls.length) {
           save(dir, history)
-          emit({ type: 'usage', turn: { input: totals.input, cached: 0, output: totals.output, apiUsd: 0 } })
+          spent()
           const said = (msg.content || '').trim()
           emit({ type: 'end', ok: true, text: said || 'Done.' })
           return { ok: true, error: null }
         }
         if (step >= maxSteps) {
           save(dir, history)
-          emit({ type: 'usage', turn: { input: totals.input, cached: 0, output: totals.output, apiUsd: 0 } })
-          return { ok: false, error: `Local AI took ${maxSteps} steps without finishing, so it stopped. Try asking for one thing at a time.` }
+          spent()
+          return { ok: false, error: `${cloud ? 'The model' : 'Local AI'} took ${maxSteps} steps without finishing, so it stopped. Try asking for one thing at a time.` }
         }
         const started = [] // renders this step started: [tool, its result]
         for (const call of calls) {
           const tool = call.function?.name || ''
-          const id = `local-${++n}`
+          const id = `${me}-${++n}`
           emit({ type: 'step', tool, id })
           let out
           const key = `${tool} ${JSON.stringify(argsOf(call))}`
@@ -171,7 +261,7 @@ export function localTurn({ server, dir, system, text, model = '', cpu = false, 
           else if (failed.has(key)) out = { text: 'Error: you already tried exactly this and it failed. Change what you send, or answer the person in words now.', images: [], error: true }
           else {
             // a render wants the graphics card: the model leaves it now and answers from the CPU after
-            if (GPU_TOOLS.has(tool) && !onCpu) {
+            if (!cloud && GPU_TOOLS.has(tool) && !onCpu) {
               await unload(fetchFn, name)
               onCpu = true
             }
@@ -188,22 +278,25 @@ export function localTurn({ server, dir, system, text, model = '', cpu = false, 
         }
         // A render has started and nothing failed: the turn ends with IV Studio's own words. Another answer from the
         // model would now come from the CPU, competing with the render, and take minutes to say "it's on its way".
-        if (started.length && !calls.some((c) => failed.has(`${c.function?.name || ''} ${JSON.stringify(argsOf(c))}`))) {
+        // One on OpenRouter isn't on this PC, so it carries on (the person may have asked for more than the render).
+        if (!cloud && started.length && !calls.some((c) => failed.has(`${c.function?.name || ''} ${JSON.stringify(argsOf(c))}`))) {
           const said = startedReply(started)
           history.push({ role: 'assistant', content: said })
           save(dir, history)
-          emit({ type: 'usage', turn: { input: totals.input, cached: 0, output: totals.output, apiUsd: 0 } })
+          spent()
           emit({ type: 'end', ok: true, text: said })
           return { ok: true, error: null }
         }
       }
     } catch (e) {
+      // what the rounds before the problem (or the Stop) cost still counts
+      if (cloud && totals.usd) emit({ type: 'usage', turn: { input: 0, cached: 0, output: 0, apiUsd: totals.usd } })
       if (ctl.signal.aborted) return { ok: false, error: 'Stopped.' }
-      return { ok: false, error: /fetch failed|ECONNREFUSED/.test(e.message) ? `Ollama isn't answering at ${ollamaUrl()}.` : e.message }
+      return { ok: false, error: /fetch failed|ECONNREFUSED/.test(e.message) ? (cloud ? 'OpenRouter didn’t answer. Check your connection.' : `Ollama isn't answering at ${ollamaUrl()}.`) : e.message }
     } finally {
       await client?.close?.().catch(() => {})
     }
-  })().then((r) => ({ ...r, session: 'local' }))
+  })().then((r) => ({ ...r, session: me }))
   return {
     done,
     cancel() {

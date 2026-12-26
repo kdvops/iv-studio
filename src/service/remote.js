@@ -15,6 +15,12 @@ export function upscalerPick(s = {}) {
   return { use: s.latentUpscaler === '3d' ? '3d' : '2d', sharpness }
 }
 
+// What adaptGraph's 2D node sends. LBH's pack had another 2D node before 2026-11-10 (the commit Setup installed until 1.3.1 is one):
+// it wants "scale" and takes none of the size, sharpness or chunking inputs, so ComfyUI refuses the whole finish after
+// it (GitHub #145). A node that requires anything not in this list counts as too old, and finishes use the 3D one.
+const SENT_2D = ['latent', 'model_name', 'mode', 'sharpness', 'align', 'temporal_chunking', 'force_unload', 'device', 'precision']
+const takes2d = (node) => !!node && Object.keys(node.input?.required || {}).every((k) => SENT_2D.includes(k))
+
 const isLink = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
 const MODEL_FILE = /\.(safetensors|gguf|sft|pth|pt|ckpt|bin)$/i
 
@@ -32,9 +38,12 @@ export function capabilities(objectInfo, systemStats) {
     // ComfyUI 0.44+ has the H3 latent upscaler built in (the same LBH weights, from models/latent_upscale_models)
     coreUpscaler: !!(objectInfo.MiniMaxH3LatentUpscaleWithModel && objectInfo.LatentUpscaleModelLoader),
     // LBH's 2D latent upscaler (Seed Hunter v3.6's pick: sharper and closer than the 3D one at most sizes, with a
-    // sharpness 1 to 6): its node from the same LBH pack, and the file ComfyUI lists for it (null until downloaded)
-    upscaler2dNode: !!objectInfo.MinimaxH3LatentUpscalerNode2D,
-    upscaler2d: comboOptions(objectInfo.MinimaxH3LatentUpscalerNode2D?.input?.required?.model_name).find((o) => UPSCALER_2D_FILE.test(String(o).replace(/\\/g, '/').split('/').pop())) || null,
+    // sharpness 1 to 6): its node from the same LBH pack, and the file ComfyUI lists for it (null until downloaded, and
+    // while the pack is too old to run it)
+    upscaler2dNode: takes2d(objectInfo.MinimaxH3LatentUpscalerNode2D),
+    upscaler2d: !takes2d(objectInfo.MinimaxH3LatentUpscalerNode2D) ? null : comboOptions(objectInfo.MinimaxH3LatentUpscalerNode2D?.input?.required?.model_name).find((o) => UPSCALER_2D_FILE.test(String(o).replace(/\\/g, '/').split('/').pop())) || null,
+    // several characters in one shot, each with their own LoRA (castloras.js): IV Studio's own node, pack version 6
+    h3Cast: !!objectInfo.IVH3Cast,
     // KJNodes' per-step preview with H3's tiny VAE (models/vae_approx/taeh3.safetensors), for live previews
     livePreview: comboOptions(objectInfo.ModelPreviewOverrideKJ?.input?.optional?.tiny_vae).includes(LIVE_TAE),
     // the same node for everything else (sequences, pictures, Replace, effects...), with whichever tiny VAEs there are

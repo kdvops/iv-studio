@@ -13,6 +13,7 @@ import Create from './components/Create'
 import ivMark from './assets/iv-mark.png'
 import ivMarkClosed from './assets/iv-mark-closed.png'
 import { ConfirmHost, ask } from './components/Confirm'
+import { FeedbackHost, openFeedback } from './components/Feedback'
 import { BulkConfirmHost } from './components/MultiSelect'
 import IncognitoIntro from './components/IncognitoIntro'
 import { IncognitoIdleNotice } from './components/IncognitoLock'
@@ -56,6 +57,7 @@ import Images from './components/Images'
 import { CreateKind } from './components/CreateKit'
 import Shot from './components/Shot'
 import Welcome from './components/Welcome'
+import CloudNews from './components/CloudNews'
 import CloudWizard from './components/CloudWizard'
 import { UpdateButton } from './components/Update'
 import { UpdatesChip } from './components/ComfyUpdates'
@@ -634,8 +636,12 @@ export default function App() {
     if (kind === 'shots') return (switchSection('video'), setPage('library'))
     if (kind === 'images') return (pickCreateKind('image'), switchSection('video'), setPage('create'))
     if (['music', 'lines', 'voices'].includes(kind)) return (switchSection('audio'), setPage(kind))
-    // the chat's model picker: Agent settings…
-    if (kind === 'settings') return setPage('settings')
+    // the chat's model picker: Agent settings…, or one card there (Providers, for an OpenRouter key)
+    if (kind === 'settings') {
+      setPage('settings')
+      if (id) setTimeout(() => window.dispatchEvent(new CustomEvent('iv:set-open', { detail: id })), 500)
+      return
+    }
   }
   const openRefNow = useRef(openRef)
   openRefNow.current = openRef
@@ -736,6 +742,9 @@ export default function App() {
             ))}
           </div>
           <UpdateButton notify={notify} />
+          <button className="link-btn mono nav-site nav-feedback" onClick={() => openFeedback()} title="Tell us what's broken, or what you'd like">
+            Send feedback
+          </button>
           <button className="link-btn mono nav-site" onClick={() => window.ivstudio.links.open(info?.links?.website || 'https://infinitevariance.ai')}>
             infinitevariance.ai ↗
           </button>
@@ -801,6 +810,7 @@ export default function App() {
           openRef={openRef}
         />
       )}
+      <FeedbackHost />
       <ConfirmHost />
       <BulkConfirmHost />
       <IncognitoIntro open={incogIntro} onClose={() => setIncogIntro(false)} onGo={goIncognito} />
@@ -814,6 +824,7 @@ export default function App() {
       <TourHost />
       {welcome && <Welcome first={welcome === 'first'} onClose={() => (setWelcome(null), recheck?.())} go={setPage} notify={notify} />}
       <RenderHub openShot={openShot} openImage={openImage} openTarget={openTarget} notify={notify} />
+      <CloudNews go={setPage} quiet={page !== 'home' || !!welcome || cloudWiz} />
       {toast && (
         <div className={`toast ${toast.kind}`} onClick={() => setToast(null)}>
           {toast.text}

@@ -55,8 +55,11 @@ export function suggestFolder(drives = []) {
 }
 
 // Checks a folder before anything is downloaded: empty or new, and enough room for the download and the unpacked copy.
-export function checkFolder(folder, { size = 2.1e9, freeOf } = {}) {
+// refuse(folder): a reason this folder can't be used, or null (IV Studio's own program folder, which updates replace).
+export function checkFolder(folder, { size = 2.1e9, freeOf, refuse } = {}) {
   if (!folder || !path.isAbsolute(folder)) return 'Pick a folder.'
+  const no = refuse?.(folder)
+  if (no) return no
   if (/\s/.test(folder) && /\\Program Files/i.test(folder)) return 'Pick a folder outside Program Files: ComfyUI writes into its own folder.'
   if (fs.existsSync(folder) && fs.readdirSync(folder).some((n) => !/\.part$|\.7z$/i.test(n) && n !== 'ComfyUI_windows_portable')) return 'That folder isn’t empty. Pick an empty or new folder.'
   const free = freeOf?.(folder)

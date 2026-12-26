@@ -24,6 +24,7 @@ import { fillDefaults } from './nodeschema.js'
 import { REFERENCE_FAMILIES, cardsFor, maxRefsFor, withReference } from './imagerefs.js'
 import { refName, untagged } from './imagewriter.js'
 import { picturePrompt, showFor, wordsFor } from './bible.js'
+import { CAST_NODES, CAST_NOTES, PICTURE_CAST_MAX, namesOf, pictureCast } from './castloras.js'
 
 // the bundled ffprobe, outside the asar in a packaged app (an upscale reads the picture's size)
 const FFPROBE = ffmpegStatic.ffprobePath?.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
@@ -189,7 +190,7 @@ export const IMAGE_FAMILIES = [
     // a storyboard sketch at 0.5 MP in 9:16 came out as two stacked panels (GitHub #114): it's made around 1 to 2 MP
     sketchMp: 1,
     loras: /qwen[ _-]?(image[ _-]?)?2\.1|qwen 2\.1/i,
-    licence: 'Apache-2.0',
+    licence: 'Qwen Research License (non-commercial use only)',
     note: 'Strong at text in pictures; edits with up to three references.'
   },
   {
@@ -338,7 +339,7 @@ export const familyScheduler = (f) => (f?.id === 'flux2' ? null : f?.scheduler |
 
 // Builds the API graph. refs: picture names already in ComfyUI's input folder (Edit). sampler / scheduler: the
 // person's pick from ComfyUI's lists, or null for the family's own.
-export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [], prompt, negative = '', width, height, count = 1, seed, steps, cfg, refs = [], megapixels = 1, editLora = null, turbo = null, prefix, keepAspect = false, sampler: pickedSampler = null, scheduler: pickedScheduler = null }) {
+export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [], prompt, negative = '', width, height, count = 1, seed, steps, cfg, refs = [], megapixels = 1, editLora = null, turbo = null, prefix, keepAspect = false, sampler: pickedSampler = null, scheduler: pickedScheduler = null, cast = null }) {
   const f = IMAGE_FAMILIES.find((x) => x.id === family)
   // Reference (imagerefs.js): a new picture from every picture, at width x height whatever picture 1's shape: the
   // edit graph with keepAspect, and Krea 2's two-picture form
@@ -401,6 +402,31 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
   const loadRefs = () => refs.map((name) => [add('LoadImage', { image: name }), 0])
   const sized = (img) => [add('ImageScaleToTotalPixels', { image: img, upscale_method: 'lanczos', megapixels, resolution_steps: 16 }), 0]
   const repeat = (latent) => (batch > 1 ? [add('RepeatLatentBatch', { samples: latent, amount: batch }), 0] : latent)
+
+  // several characters, each with their own LoRA on their own body (castloras.js pictureCast): Cast Canvas gives the
+  // model, both conditionings and the latent; the person's other LoRAs are already on the model, for the whole picture
+  if (cast && CAST_NODES[family]) {
+    const canvas = add(CAST_NODES[family], {
+      model,
+      clip,
+      width: Math.round(width / 16) * 16,
+      height: Math.round(height / 16) * 16,
+      scene: cast.scene,
+      negative: negative || f.negative || '',
+      separation: 1,
+      ...(family === 'krea2' ? { plan_steps: 2, placement: 0.5, prompt_style: 'words' } : {}),
+      softness: 0,
+      batch_size: 1,
+      follow_bodies: true,
+      scan_step: 2,
+      draft: true,
+      segmenter: 'SAM 3.1',
+      canvas: cast.canvas
+    })
+    // it finds the bodies in one picture at a time, so several pictures are separate samplers, each on its own seed
+    for (let i = 0; i < batch; i++) save([add('KSampler', { model: [canvas, 0], seed: seed + i * 1000, steps, cfg, sampler_name: sampler, scheduler, denoise: 1, positive: [canvas, 1], negative: [canvas, 2], latent_image: [canvas, 3] }), 0])
+    return g
+  }
 
   if (family === 'flux2') {
     let pos = encode(prompt)
@@ -503,6 +529,12 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
   return g
 }
 
+// Can this ComfyUI put several characters in one picture, each with their own LoRA: { ready, max, need: what's missing }
+export function castStatus(info, family, checkpoints = []) {
+  const need = [...(info[CAST_NODES[family]] ? [] : ['the Cast Canvas nodes (ComfyUI-AusBoss)']), ...(checkpoints.some((c) => /^sam3/i.test(fileBase(c))) ? [] : ['SAM 3.1'])]
+  return { ready: !need.length, max: PICTURE_CAST_MAX, need }
+}
+
 export class Images {
   constructor({ studio, dataDir }) {
     this.studio = studio
@@ -574,7 +606,9 @@ export class Images {
         if (!turbo) missing.push('the DMAD 4-step turbo LoRA (Settings → Setup)')
         if (!info.MiniMaxH3ImageToVideo || !info.LTXVSeparateAVLatent) missing.push('ComfyUI’s MiniMax H3 nodes (update ComfyUI)')
       }
-      return { ...strip(f), models, te, vae, fits, editLora, turbo, ready: models.length > 0 && !missing.length, missing, edit: edit && models.length > 0 && !missing.length, canEdit: f.edit !== false, editNote }
+      // several characters, each with their own LoRA (castloras.js): Cast Canvas, and SAM 3.1 to find each body
+      const cast = CAST_NODES[f.id] ? { cast: castStatus(info, f.id, checkpoints) } : {}
+      return { ...strip(f), ...cast, models, te, vae, fits, editLora, turbo, ready: models.length > 0 && !missing.length, missing, edit: edit && models.length > 0 && !missing.length, canEdit: f.edit !== false, editNote }
     })
     // what each family downloads from Settings → Setup (models.json pictureFamilies), and which of those files this
     // ComfyUI already has, so a family that isn't set up can say what it needs and get it in one click (GitHub #22)
@@ -602,15 +636,22 @@ export class Images {
   // for it (bible.js models.<family>) and {char} in the prompt becomes them. Without a LoRA a model that can make a
   // picture from references is shown their face picture (a Generate becomes a Reference), else it reads their look
   // in words. The set keeps characterNote saying how they were shown.
-  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, sampler = null, scheduler = null, textEncoder = null, vae = null, refs = [], cards = null, name, tag = null, keepAspect = false, spend = null, character = null } = {}) {
+  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, sampler = null, scheduler = null, textEncoder = null, vae = null, refs = [], cards = null, name, tag = null, keepAspect = false, spend = null, character = null, with: also = [], boxes = null } = {}) {
     let text = String(prompt || '').trim()
     if (!text) throw new Error(mode === 'edit' ? 'Say what to change in the picture.' : mode === 'reference' ? 'Describe the new picture first.' : 'Describe the picture first.')
     const who = character && character !== 'none' ? this.studio.characters().find((c) => c.id === character) : null
     if (character && character !== 'none' && !who) throw new Error(`No character "${character}". Pick one from list_characters.`)
+    // more characters in the picture with that one: Krea 2 and Moss, each with their own LoRA (castloras.js)
+    const together = [...new Set([character, ...(also || [])].filter((id) => id && id !== 'none'))].map((id) => {
+      const c = this.studio.characters().find((x) => x.id === id)
+      if (!c) throw new Error(`No character "${id}". Pick one from list_characters.`)
+      return c
+    })
     let kept = cardsFor(refs, cards || [])
     let keptCards = kept.some(Boolean) ? { cards: kept } : {}
     // cloud picture models take no LoRAs: the character comes in by name and their look in words
     const cloud = model === CODEX_MODEL || model === CODEX_FAMILY.id || falFamilyOf(model) || model === 'hf-nano-banana-3' || model === 'comfy-nano-banana-3'
+    if (together.length > 1 && cloud) throw new Error('Several characters with their own LoRAs work on Krea 2 and Moss. Pick one of those, or one character.')
     if (who && cloud) text = picturePrompt(text, who, { way: 'words', words: wordsFor(who) })
     if (model === CODEX_MODEL || model === CODEX_FAMILY.id) return this.codexCreate({ mode, prompt: text, aspect, count, refs, name, tag, keptCards })
     if (falFamilyOf(model)) return this.falCreate({ family: model, mode, prompt: text, aspect, count, refs, name, tag, seed, spend, keptCards })
@@ -623,7 +664,19 @@ export class Images {
     if (!fam.models.includes(model)) throw new Error(`${fam.label} has no checkpoint "${model}" in ComfyUI.`)
     if (!fam.ready) throw new Error(`${fam.label} needs ${fam.missing.join(', ')}.`)
     let characterNote = null
-    if (who) {
+    let cast = null
+    if (together.length > 1) {
+      if (!CAST_NODES[fam.id]) throw new Error(`${fam.label} can’t give each character their own LoRA. Krea 2 and Moss can.`)
+      if (mode !== 'generate' || refs.length) throw new Error('Several characters with their own LoRAs make a new picture from words. Take the pictures out, or pick one character.')
+      if (together.length > PICTURE_CAST_MAX) throw new Error(`Up to ${PICTURE_CAST_MAX} characters in one picture.`)
+      if (!fam.cast?.ready) throw new Error(`Several characters in one picture need ${(fam.cast?.need || ['the Cast Canvas nodes']).join(' and ')}. Add ${fam.cast?.need?.length > 1 ? 'them' : 'it'} in Settings → Setup.`)
+      const have = await this.studio.loraNames().catch(() => null)
+      const same = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase()
+      cast = pictureCast({ family: fam.id, prompt: text, characters: together, boxes, exists: (n) => !have || have.some((l) => same(l, n)) })
+      const lora = cast.people.filter((p) => p.way === 'lora')
+      const words = cast.people.filter((p) => p.way !== 'lora')
+      characterNote = `Left to right: ${cast.people.map((p) => p.name.split(/\s+/)[0]).join(', ')}. ${lora.length ? `${namesOf(lora)} ${lora.length > 1 ? 'each have' : 'has'} their own ${fam.label} LoRA. ` : ''}${words.length ? `${namesOf(words)} ${words.length > 1 ? 'have' : 'has'} none, so ${fam.label} reads their look in words. ` : ''}${CAST_NOTES[fam.id] || ''}`.trim()
+    } else if (who) {
       const have = await this.studio.loraNames().catch(() => null)
       const same = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase()
       let shown = showFor(fam.id, who, { exists: (n) => !have || have.some((l) => same(l, n)), canRef: !!fam.reference })
@@ -683,12 +736,12 @@ export class Images {
     }
     const id = randomUUID().slice(0, 8)
     const title = String(name || '').trim() || text.split(/[.,\n]/)[0].slice(0, 48)
-    const graph = imageGraph({ family: fam.id, mode, unet: model, te: textEncoder || fam.te, vae: vae || fam.vae, loras: loras.filter((l) => l?.name), prompt: text, negative, width, height, count, seed: s, steps: usedSteps, cfg: usedCfg, refs: uploaded, megapixels: Number(megapixels) || 1, editLora: fam.editLora, turbo: fam.turbo || null, keepAspect: keepAspect && mode === 'edit' && ['flux2', 'flux3', 'h3image', 'qwen21'].includes(fam.id), sampler, scheduler, prefix: `iv_studio/images/${slug(title)}_${id}` })
+    const graph = imageGraph({ family: fam.id, mode, unet: model, te: textEncoder || fam.te, vae: vae || fam.vae, loras: loras.filter((l) => l?.name), prompt: text, negative, width, height, count, seed: s, steps: usedSteps, cfg: usedCfg, refs: uploaded, megapixels: Number(megapixels) || 1, editLora: fam.editLora, turbo: fam.turbo || null, cast, keepAspect: keepAspect && mode === 'edit' && ['flux2', 'flux3', 'h3image', 'qwen21'].includes(fam.id), sampler, scheduler, prefix: `iv_studio/images/${slug(title)}_${id}` })
     // a picked text encoder or VAE is sent as picked, never swapped for the version Settings chose (comfy.js)
     keepFiles(graph, Object.entries(graph).flatMap(([nid, x]) => (textEncoder && x.class_type === 'CLIPLoader' ? [[nid, 'clip_name']] : vae && x.class_type === 'VAELoader' ? [[nid, 'vae_name']] : [])))
     const project = this.studio.createProject(`Image · ${title}`, null, null, 'image')
     const job = await this.studio.submitGraph({ kind: `picture:${fam.id}`, graph, projectId: project.id, name: title, plan: { images: true, request: { prompt: text } } })
-    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, ...(sampler ? { sampler } : {}), ...(scheduler ? { scheduler } : {}), ...(textEncoder ? { textEncoder } : {}), ...(vae ? { vae } : {}), refs, ...keptCards, ...(tag ? { tag } : {}), ...(who ? { character: who.id, characterNote } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
+    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, ...(sampler ? { sampler } : {}), ...(scheduler ? { scheduler } : {}), ...(textEncoder ? { textEncoder } : {}), ...(vae ? { vae } : {}), refs, ...keptCards, ...(tag ? { tag } : {}), ...(who ? { character: who.id, characterNote } : {}), ...(cast ? { with: together.slice(1).map((c) => c.id), boxes: Object.fromEntries(cast.people.map((p) => [p.id, p.box])) } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
     this.saveAll([record, ...this.all()])
     return record
   }

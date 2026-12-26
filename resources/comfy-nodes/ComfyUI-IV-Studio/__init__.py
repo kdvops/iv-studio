@@ -8,6 +8,7 @@ IV Free Memory  - unloads every model from the GPU, then passes its input on. IV
                   workflow's sampler, so a big text encoder is gone before the video model loads.
 IV Multishot Take - H3 Multishot's own sampler, with the voice sample left off shots that have no spoken line
                   (quiet_shots.py). Needs the H3 Multishot pack.
+IV H3 Cast      - several characters in one H3 shot, each one's LoRA kept to their own body, words and voice (h3_cast.py).
 """
 import gc
 import hashlib
@@ -220,21 +221,28 @@ class IVFreeMemory:
         return (value,)
 
 
-# quiet_shots.py sits next to this file; loaded by path so the pack also works when this file is loaded on its own
-def _quiet_shots():
+# these sit next to this file; loaded by path so the pack also works when this file is loaded on its own
+def _beside(name):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("iv_studio_quiet_shots", os.path.join(os.path.dirname(os.path.abspath(__file__)), "quiet_shots.py"))
+    spec = importlib.util.spec_from_file_location("iv_studio_" + name, os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-IVMultishotTake = _quiet_shots().IVMultishotTake
+IVMultishotTake = _beside("quiet_shots").IVMultishotTake
 
-NODE_CLASS_MAPPINGS = {"IVLatentCache": IVLatentCache, "IVShotList": IVShotList, "IVFreeMemory": IVFreeMemory, "IVMultishotTake": IVMultishotTake}
+NODES = {"IVLatentCache": IVLatentCache, "IVShotList": IVShotList, "IVFreeMemory": IVFreeMemory, "IVMultishotTake": IVMultishotTake}
+try:
+    NODES["IVH3Cast"] = _beside("h3_cast").IVH3Cast
+except Exception as err:  # an older ComfyUI without H3's parts it builds on: the other nodes still load
+    print("[IV Studio] IV H3 Cast isn't available on this ComfyUI:", err, flush=True)
+
+NODE_CLASS_MAPPINGS = NODES
 NODE_DISPLAY_NAME_MAPPINGS = {
     "IVLatentCache": "IV Latent Cache",
     "IVShotList": "IV Shot List",
     "IVFreeMemory": "IV Free Memory",
     "IVMultishotTake": "IV Multishot Take (quiet shots)",
+    "IVH3Cast": "IV H3 Cast (a LoRA per person)",
 }

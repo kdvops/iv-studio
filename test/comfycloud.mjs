@@ -2,6 +2,7 @@
 // header, its /api routes and history_v2, its error codes in words, and the "what works there" summary. No network.
 //   node test/comfycloud.mjs
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import http from 'node:http'
 import { Comfy, COMFY_CLOUD } from '../src/service/comfy.js'
 import { summarise } from '../src/service/comfycloud.js'
@@ -84,6 +85,16 @@ await ok('the summary: shots blocked by missing packs, pictures and music by fam
   assert.equal(s.music[0].note, 'needs ACE-Step 1.5')
   const down = summarise({ setup: { ready: false, items: [{ id: 'comfyui', status: 'missing', detail: 'refused' }] } })
   assert.deepEqual([down.reached, down.error, down.shots.note], [false, 'refused', null])
+})
+
+await ok('the sign-up link is IV Studio’s own, says so, and is used wherever Comfy Cloud is set up', () => {
+  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+  assert.equal(JSON.parse(read('../resources/links.json')).comfyCloudSignup, 'https://www.comfy.org?via=matthew')
+  for (const f of ['Cloud', 'CloudWizard']) {
+    const s = read(`../src/renderer/src/components/${f}.jsx`)
+    assert.match(s, /links\.open\((info\?\.)?links\?\.comfyCloudSignup \|\| 'https:\/\/www\.comfy\.org'\)/, f)
+    assert.match(s, /comfyCloudSignup && <span className="cloud-support"> This is IV Studio’s referral link/, f)
+  }
 })
 
 server.close()

@@ -17,6 +17,11 @@ import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { POINTER_FILE, readPointer } from './paths.js'
 
+// An update sets the person's own folders aside in "<program folder> (kept while updating)" and puts them back
+// (build/installer.nsh, the same words there).
+export const KEPT_SUFFIX = ' (kept while updating)'
+const OLD_POINTER = `${POINTER_FILE}.old`
+
 const WIN = process.platform === 'win32'
 // Chromium's files in Electron's user data folder (the default data folder), lower case. They stay where they are.
 const BROWSER = new Set(
@@ -26,7 +31,7 @@ const BROWSER = new Set(
     'blob_storage', 'shared_proto_db', 'DIPS', 'DIPS-wal', 'DIPS-journal', 'DevToolsActivePort', 'lockfile', 'IndexedDB', 'WebStorage',
     'Service Worker', 'databases', 'Partitions', 'Crashpad', 'Cookies', 'Cookies-journal', 'Trust Tokens', 'Trust Tokens-journal',
     'TransportSecurity', 'Dictionaries', 'Network Persistent State', 'Origin Trials', 'declarative_performance_observer.db',
-    'declarative_performance_observer.db-journal', '.updaterId', POINTER_FILE
+    'declarative_performance_observer.db-journal', '.updaterId', POINTER_FILE, OLD_POINTER
   ].map((n) => n.toLowerCase())
 )
 const REWRITE = (name) => /\.json$/i.test(name) || name.toLowerCase() === 'pyvenv.cfg'
@@ -42,6 +47,31 @@ export function inside(p, dir) {
   const rel = path.relative(norm(dir), norm(p))
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
+
+// A path with the links in the part of it that exists followed, so a shortcut into a folder counts as that folder.
+function realPath(p) {
+  let head = path.resolve(p)
+  const tail = []
+  while (!fs.existsSync(head) && path.dirname(head) !== head) {
+    tail.unshift(path.basename(head))
+    head = path.dirname(head)
+  }
+  try {
+    return path.join(fs.realpathSync.native(head), ...tail)
+  } catch {
+    return path.resolve(p)
+  }
+}
+
+// Is `p` inside IV Studio's own program folder (paths.js programDir), which an update or uninstall replaces?
+// except: a folder in there that updates keep (the portable copy's "data").
+export function inProgram(p, program, { except = null } = {}) {
+  if (!p || !program) return false
+  const real = realPath(p)
+  if (except && (inside(p, except) || inside(real, realPath(except)))) return false
+  return inside(p, program) || inside(real, realPath(program))
+}
+export const programReason = (program) => `Pick a folder outside ${program}. That’s where IV Studio itself is installed, and an update replaces it.`
 
 // The top-level names in `dir` that belong to IV Studio (everything but Chromium's files and the pointer).
 export function movableEntries(dir) {
@@ -81,9 +111,11 @@ const isEmptyDir = (p) => {
 // The folder a move copies into, from the folder the person picked: the picked folder itself when it is empty
 // (or doesn't exist yet), else a new "IV Studio" folder inside it. The default folder qualifies when it holds
 // no IV Studio files (only Electron's), which is moving back. Throws with a plain reason when it can't be used.
-export function chooseTarget(picked, { from, defaultDir }) {
+// program: IV Studio's own program folder, never used (an update replaces it).
+export function chooseTarget(picked, { from, defaultDir, program = null }) {
   if (!picked || !path.isAbsolute(picked)) throw new Error('Pick a folder.')
   const resolved = path.resolve(picked)
+  if (inProgram(resolved, program)) throw new Error(programReason(program))
   if (same(resolved, from)) throw new Error('That is already IV Studio’s data folder.')
   if (inside(resolved, from)) throw new Error('Pick a folder outside IV Studio’s current data folder.')
   if (inside(from, resolved) && !same(resolved, defaultDir)) throw new Error('Pick a folder that isn’t around IV Studio’s current data folder.')
@@ -247,6 +279,43 @@ export function writePointer(defaultDir, { to, from, entries }) {
   const file = path.join(defaultDir, POINTER_FILE)
   fs.writeFileSync(file + '.tmp', JSON.stringify({ dir: to, from, entries, movedAt: new Date().toISOString() }, null, 2))
   fs.renameSync(file + '.tmp', file)
+}
+
+// An update stopped part way (a power cut, a crash) can leave the moved data folder set aside. Puts it back and
+// returns true. Nothing changes while an update may still be running: the set-aside folder has to be 2 minutes old.
+export function recoverKept(dir, { now = Date.now() } = {}) {
+  if (!dir || fs.existsSync(dir)) return false
+  for (let p = path.dirname(path.resolve(dir)); path.dirname(p) !== p; p = path.dirname(p)) {
+    const kept = p + KEPT_SUFFIX
+    const rel = path.relative(p, path.resolve(dir))
+    try {
+      if (!fs.existsSync(path.join(kept, rel)) || now - fs.statSync(kept).mtimeMs < 2 * 60 * 1000) continue
+      const top = rel.split(path.sep)[0]
+      if (fs.existsSync(path.join(p, top))) continue
+      fs.mkdirSync(p, { recursive: true })
+      fs.renameSync(path.join(kept, top), path.join(p, top))
+      if (isEmptyDir(kept)) fs.rmdirSync(kept)
+      return fs.existsSync(dir)
+    } catch {
+      /* asked about at start, as any missing folder is */
+    }
+  }
+  return false
+}
+
+// Goes back to the default folder for good when the moved one is gone. The pointer is kept beside it, renamed.
+export function forgetPointer(defaultDir) {
+  fs.renameSync(path.join(defaultDir, POINTER_FILE), path.join(defaultDir, OLD_POINTER))
+}
+
+// Marks that the person was told their data sits in the program folder, so it is said once. True the first time.
+export function warnOnce(defaultDir) {
+  const p = readPointer(defaultDir)
+  if (!p || p.warnedProgram) return false
+  const file = path.join(defaultDir, POINTER_FILE)
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ ...p, warnedProgram: true }, null, 2))
+  fs.renameSync(file + '.tmp', file)
+  return true
 }
 
 // The old copy left by a move, if any of it is still there: { dir, entries }.

@@ -16,6 +16,8 @@ export function ivstudioShape(call, on, pathFor) {
     learn: { openGuide: call('learn:openGuide') },
     // Report a problem (src/service/report.js): make shows the text; save and copy use that same text
     report: { make: call('report:make'), save: call('report:save'), copy: call('report:copy'), openIssues: call('report:openIssues') },
+    // Send feedback (src/renderer/src/components/Feedback.jsx): a bug, an idea or praise, emailed to the maker
+    feedback: { send: call('feedback:send') },
     update: { state: call('update:state'), check: call('update:check'), install: call('update:install'), onChange: on('update:changed'), comfyState: call('update:comfyState'), comfyCheck: call('update:comfyCheck'), run: call('update:run'), notice: call('update:notice'), onComfy: on('update:comfy'), onProgress: on('update:progress') },
     incognito: { set: call('incognito:set') },
     // the Incognito guard (src/main/incognitoguard.js): the lock, hiding from capture, the panic key, leaving when idle

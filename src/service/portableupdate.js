@@ -1,6 +1,6 @@
 // IV Studio's own updater for the portable Windows copy (the zip with a "data" folder beside IV Studio.exe). The
 // installer can't update it (it would put a second copy in Program Files), so the portable copy reads
-// latest-portable.yml from the newest release, downloads IV-Studio-Portable-win-x64.zip into data\updates, checks it
+// latest-portable-2.yml from the newest release, downloads IV-Studio-Portable-win-x64.zip into data\updates, checks it
 // against the feed's SHA-512 and size, unpacks it with Windows' own tar, checks the new IV Studio.exe and its
 // version, and after IV Studio quits a small PowerShell script swaps the program files in place (never the data
 // folder) and opens IV Studio again. The old files are kept aside until the new ones are in, and put back if not.
@@ -13,7 +13,13 @@ export { checkFile, download, newer, parseFeed } from './macupdate.js'
 
 export const RELEASES = 'https://github.com/hollisorg/iv-studio/releases'
 export const PORTABLE_ZIP = 'IV-Studio-Portable-win-x64.zip'
-export const PORTABLE_FEED = 'latest-portable.yml'
+export const PORTABLE_FEED = 'latest-portable-2.yml'
+// The feed that versions up to 1.3.1 read. Their swap deletes every folder beside IV Studio.exe except data, and it
+// runs by itself when IV Studio quits, so this feed never names a zip again: those copies then show the update with
+// "This release has no portable zip." and a button to the release page, whose notes have the steps
+// (HAND_UPDATE_HEADING, docs/portable-by-hand.md). Publish it with every release, for as long as such copies exist.
+export const OLD_PORTABLE_FEED = 'latest-portable.yml'
+export const HAND_UPDATE_HEADING = '## Portable Windows copy: update this one by hand'
 export const UPDATES_FOLDER = 'updates'
 
 // where the feed and its zip are: GitHub's newest release, or a test feed (a folder URL)
@@ -28,10 +34,13 @@ export function feedUrls(testFeed) {
 // the portable zip in the feed
 export const pickFile = (files) => files.find((f) => /portable.*\.zip$/i.test(f.url)) || null
 
-// latest-portable.yml for a built zip (scripts/portable-feed.mjs, at release time): the same shape as latest.yml
+// latest-portable-2.yml for a built zip (scripts/portable-feed.mjs, at release time): the same shape as latest.yml
 export function feedText({ version, sha512, size, releaseDate = new Date().toISOString() }) {
   return [`version: ${version}`, 'files:', `  - url: ${PORTABLE_ZIP}`, `    sha512: ${sha512}`, `    size: ${size}`, `path: ${PORTABLE_ZIP}`, `sha512: ${sha512}`, `releaseDate: '${releaseDate}'`, ''].join('\n')
 }
+
+// latest-portable.yml, for versions up to 1.3.1: the version and no file, so they can't swap themselves
+export const oldFeedText = ({ version, releaseDate = new Date().toISOString() }) => [`version: ${version}`, 'files: []', `releaseDate: '${releaseDate}'`, ''].join('\n')
 
 // Why this copy can't replace itself, or null when it can: the folder IV Studio.exe is in has to be writable.
 export function cannotReplace(appDir, { access = fs.accessSync } = {}) {
@@ -86,10 +95,15 @@ export function cleanUpOld(appDir) {
   return left
 }
 
+// The program's own files in the folder IV Studio.exe is in. A swap moves only these and what the new version
+// brings; anything else there is the person's and stays where it is. build/installer.nsh has the same list
+// (test/update-keeps-data.mjs compares them); .dll and .pak files count too.
+export const PROGRAM_NAMES = ['IV Studio.exe', 'Uninstall IV Studio.exe', 'uninstallerIcon.ico', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader_icd.json', 'locales', 'resources']
+
 const ps = (s) => `'${String(s).replace(/'/g, "''")}'`
 
-// The PowerShell script that swaps the program files once IV Studio (pid) has quit. Every item in the app folder
-// except data moves into data\updates\old-<stamp> (a rename on the same drive, which Windows allows even for an
+// The PowerShell script that swaps the program files once IV Studio (pid) has quit. Every program file
+// (PROGRAM_NAMES) moves into data\updates\old-<stamp> (a rename on the same drive, which Windows allows even for an
 // .exe another process still has open, such as an agent's MCP server), the new items move in, and the old ones are
 // deleted (or left for cleanUpOld when something still holds them). If anything fails, the moved items go back.
 // Then IV Studio opens again.
@@ -124,8 +138,10 @@ export function installScript({ pid, appDir, staged, log, relaunch = true, stamp
     '  }',
     '  return @{ ok = $true; done = $done }',
     '}',
-    '$oldNames = @(Get-ChildItem -LiteralPath $app -Force | Where-Object { $_.Name -ne $keep } | ForEach-Object { $_.Name })',
+    `$program = @(${PROGRAM_NAMES.map(ps).join(', ')})`,
     '$newNames = @(Get-ChildItem -LiteralPath $new -Force | Where-Object { $_.Name -ne $keep } | ForEach-Object { $_.Name })',
+    // the person's own files and folders beside IV Studio.exe aren't in this list, so they never move
+    '$oldNames = @(Get-ChildItem -LiteralPath $app -Force | Where-Object { $_.Name -ne $keep -and (($program -contains $_.Name) -or ($newNames -contains $_.Name) -or (-not $_.PSIsContainer -and (".dll", ".pak") -contains $_.Extension)) } | ForEach-Object { $_.Name })',
     '$out = MoveAll $app $old $oldNames',
     'if (-not $out.ok) {',
     '  Say "putting the old files back"',

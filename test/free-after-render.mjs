@@ -48,9 +48,11 @@ const job = (s, promptId, extra = {}) => {
   const j = s.recordJob({ kind: 'previews', projectId: null, name: `case_${promptId}`, promptId, plan: { resolved: {}, ...extra } })
   return j.id
 }
+// a finish's saved video (node 51): one without it counts as failed (finish-no-video.mjs)
+const FINAL = { 51: { text: ['C:/ComfyUI/output/H3/final/case_final.mp4'] } }
 // a render that finished: ComfyUI's history has it, nothing else is queued
-const finish = (promptId) => {
-  comfy.history[promptId] = done
+const finish = (promptId, outputs = {}) => {
+  comfy.history[promptId] = { ...done, outputs }
   comfy.running = []
   comfy.pending = []
 }
@@ -104,7 +106,7 @@ try {
   j = await studio.refreshJob(id)
   check('One final: no free while its finish is queued', j.status === 'success' && j.autoFinishJob === 'auto-finish-job' && comfy.frees.length === 0, JSON.stringify({ frees: comfy.frees, auto: j.autoFinishJob }))
   const fin = studio.recordJob({ kind: 'finish', projectId: null, name: 'case_finish', promptId: 'p-auto-finish', plan: { resolved: {}, finish: { enhancer: 'dlss' } } }).id
-  finish('p-auto-finish')
+  finish('p-auto-finish', FINAL)
   j = await studio.refreshJob(fin)
   check('and it frees once that finish is done', j.status === 'success' && comfy.frees.length === 1)
 
@@ -115,7 +117,7 @@ try {
     return { id: 'enhance-job' }
   }
   const sv = studio.recordJob({ kind: 'finish', projectId: null, name: 'case_sv', promptId: 'p-sv-finish', plan: { resolved: {}, finish: { enhancer: 'seedvr2' } } }).id
-  finish('p-sv-finish')
+  finish('p-sv-finish', FINAL)
   j = await studio.refreshJob(sv)
   check('a SeedVR2 finish: no free while its enhance step is queued', j.enhanceJob === 'enhance-job' && comfy.frees.length === 0, JSON.stringify(j.enhanceError || ''))
 

@@ -11,14 +11,16 @@ import ChatModelPicker from './ChatModelPicker'
 
 const fileUrl = (p) => mediaUrl(`ivfile://local/?p=${encodeURIComponent(p)}`)
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0))
+// a chat's cost on OpenRouter: small sums need their cents' fractions
+const dollars = (n = 0) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${(n || 0).toFixed(2)}`)
 const timeOf = (at) => (at ? new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '')
 
 // The chat with the person's own Claude Code, Codex or Hermes (src/service/agentchat.js): a panel down the right side, over
 // whatever page is open. Every IV Studio tool; anything that deletes, costs money, installs or changes Settings shows
 // an Allow card first.
-const NAMES = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Local AI' }
+const NAMES = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Local AI', openrouter: 'OpenRouter' }
 // whose plan or models a chat runs on
-const PLAN = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Ollama' }
+const PLAN = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Ollama', openrouter: 'OpenRouter' }
 const RENDER = { queued: 'waiting', running: 'rendering', success: 'done', error: 'failed', cancelled: 'cancelled', unknown: '' }
 const KIND = { previews: 'Previews', finish: 'Finish', enhance: 'Enhance' }
 const IDEAS = ['Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'Make 10 takes of my last idea overnight', 'What can you do in IV Studio?']
@@ -423,9 +425,10 @@ function ContextMeter({ usage, engine }) {
           </p>
           <p>
             This chat: {tokens(usage.input)} tokens read ({tokens(usage.cached)} from cache), {tokens(usage.output)} written, over {usage.turns} {usage.turns === 1 ? 'turn' : 'turns'}.
-            {engine === 'local' ? ' It runs in Ollama on this PC: free, and nothing leaves your computer.' : engine === 'hermes' ? ' It runs on the model and plan you picked in Hermes.' : usage.apiUsd > 0 ? ` At API prices about $${usage.apiUsd.toFixed(2)}; on your ${plan} plan you aren’t charged per token.` : ` It runs on your ${plan} plan.`}
+            {engine === 'local' ? ' It runs in Ollama on this PC: free, and nothing leaves your computer.' : engine === 'hermes' ? ' It runs on your Hermes, on the plan or key of the model you picked.' : engine === 'openrouter' ? ` It has cost ${dollars(usage.apiUsd)} on your OpenRouter key.` : usage.apiUsd > 0 ? ` At API prices about $${usage.apiUsd.toFixed(2)}; on your ${plan} plan you aren’t charged per token.` : ` It runs on your ${plan} plan.`}
           </p>
-          {engine !== 'local' && <p className="dim">Your plan’s 5-hour and weekly limits aren’t shared with other apps; see them in {engine === 'claude' ? 'Claude (Settings → Usage)' : engine === 'hermes' ? 'Hermes (hermes status)' : 'ChatGPT'}.</p>}
+          {engine === 'openrouter' && <p className="dim">See every charge and your balance at openrouter.ai/activity.</p>}
+          {engine !== 'local' && engine !== 'openrouter' && <p className="dim">Your plan’s 5-hour and weekly limits aren’t shared with other apps; see them in {engine === 'claude' ? 'Claude (Settings → Usage)' : engine === 'hermes' ? 'Hermes (hermes status)' : 'ChatGPT'}.</p>}
         </div>
       )}
     </>
@@ -784,7 +787,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
 
           {!pick ? (
             <div className="chat-body chat-setup">
-              <p className="small">The chat uses your own Claude, ChatGPT or Hermes, on your own plan, or Local AI on your own Ollama, free on this PC. Install one here, or sign in if you already have it. For Hermes, install it from hermes-agent.nousresearch.com; for Local AI, Ollama from ollama.com. IV Studio finds them.</p>
+              <p className="small">The chat uses your own Claude, ChatGPT or Hermes, on your own plan, Local AI on your own Ollama, free on this PC, or any OpenRouter model on your own key (Settings → Providers). Install one here, or sign in if you already have it. For Hermes, install it from hermes-agent.nousresearch.com; for Local AI, Ollama from ollama.com. IV Studio finds them.</p>
               <AgentRows setup={setup} notify={notify} />
             </div>
           ) : (
@@ -798,7 +801,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     <h3 className="chat-hello">{status?.userName ? `Hi ${status.userName}. What are we making?` : 'What are we making?'}</h3>
                     <p className="small">
                       Ask {call(pick)} about IV Studio or your projects, or tell it what to make. Type, or press the mic and talk. It can do anything IV Studio does, and it knows what you’re looking at.
-                      {pick === 'local' ? ' Local AI has IV Studio’s everyday tools; Claude, ChatGPT or Hermes can do more.' : ''}
+                      {pick === 'local' || pick === 'openrouter' ? ` ${NAMES[pick]} has IV Studio’s everyday tools; Claude, ChatGPT or Hermes can do more.` : ''}
                     </p>
                     <div className="chat-ideas">
                       {ideasFor(context?.page).map((i) => (
@@ -918,7 +921,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                         busy={busy}
                         notify={notify}
                         onEngine={(e) => (chat ? fresh(e) : setEngine(e))}
-                        openSettings={() => go?.('settings')}
+                        openSettings={(at) => go?.('settings', at)}
                         inline={popped}
                       />
                       <ContextMeter usage={chat?.usage} engine={chat?.engine || pick} />
@@ -955,7 +958,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" />
                   </svg>
                   <p>
-                  {pick === 'local' ? `Local AI, on ${status?.localModel || 'your Ollama model'} in Ollama on this PC: free and private. It has IV Studio’s everyday tools; Claude, ChatGPT or Hermes can do more. It asks before it deletes, spends money or changes a setting.` : pick === 'hermes' ? 'Your own Hermes, on the model you picked in Hermes. Here it uses IV Studio’s tools only, and asks before it deletes, spends money or changes a setting.' : `Your own ${NAMES[pick]}, on your ${PLAN[pick]} plan. It asks before it deletes, spends money or changes a setting.`}
+                  {pick === 'local' ? `Local AI, on ${status?.localModel || 'your Ollama model'} in Ollama on this PC: free and private. It has IV Studio’s everyday tools; Claude, ChatGPT or Hermes can do more. It asks before it deletes, spends money or changes a setting.` : pick === 'hermes' ? 'Your own Hermes, on its default model or the one you pick here. It uses IV Studio’s tools only, and asks before it deletes, spends money or changes a setting.' : pick === 'openrouter' ? 'Your own OpenRouter key: each message is paid at the model’s price. It has IV Studio’s everyday tools, and asks before it deletes, spends money on a render or changes a setting.' : `Your own ${NAMES[pick]}, on your ${PLAN[pick]} plan. It asks before it deletes, spends money or changes a setting.`}
                   </p>
                   <button className="chat-foot-x" onClick={hideFoot} aria-label="Hide this note" title="Hide this note">
                     <svg viewBox="0 0 24 24" aria-hidden="true">

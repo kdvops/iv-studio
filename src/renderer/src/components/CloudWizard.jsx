@@ -70,10 +70,10 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [busy])
-  // RunPod's live prices and stock, once there's a key
+  // RunPod's live prices and stock, once there's a key, and again at the GPU step (stock changes by the minute)
   useEffect(() => {
-    if (st?.provider === 'runpod' && st.runpod?.hasKey && !rpGpus) window.ivstudio.cloud.runpodCatalog().then(setRpGpus, () => {})
-  }, [st?.provider, st?.runpod?.hasKey])
+    if (st?.provider === 'runpod' && st.runpod?.hasKey && (!rpGpus || step === 'gpu')) window.ivstudio.cloud.runpodCatalog().then(setRpGpus, () => {})
+  }, [st?.provider, st?.runpod?.hasKey, step])
 
   async function run(label, fn) {
     setBusy(label)
@@ -125,11 +125,14 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
       notify?.('Key saved (encrypted on this PC).', 'ok')
     })
   }
-  async function setUp() {
+  // again: another GPU, from the stopped setup's buttons
+  async function setUp(again = null) {
+    const use = again || pick
+    if (again) setGpu(again)
     setLog([])
     await run('Setting up', async () => {
-      if (p === 'runpod') await window.ivstudio.cloud.runpodSetUp({ gpu: pick, idleSeconds: idle })
-      else await window.ivstudio.cloud.setUp({ gpu: pick, idleSeconds: idle })
+      if (p === 'runpod') await window.ivstudio.cloud.runpodSetUp({ gpu: use, idleSeconds: idle })
+      else await window.ivstudio.cloud.setUp({ gpu: use, idleSeconds: idle })
     })
   }
   async function switchOn() {
@@ -178,7 +181,7 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
                 {onCloud && <p className="wel-note small">You’re rendering in the cloud now. Switch to This PC on the Cloud page to change the service.</p>}
                 <div className="wel-ways cw-services">
                   {[
-                    ['runpod', 'Rent a GPU by the second. Your storage stays between sessions (about $7 a month for 100 GB).', `from $${(cheapest(st.runpodGpus) ?? 0).toFixed(2)} an hour`, 'Shots, sequences and your characters', 'RunPod'],
+                    ['runpod', 'Rent a GPU by the second. Your storage stays between sessions (about $9 to $14 a month for 100 GB).', `from $${(cheapest(st.runpodGpus) ?? 0).toFixed(2)} an hour`, 'Shots, sequences and your characters', 'RunPod'],
                     ['modal', 'By the second, and the GPU scales to zero. Storage is free up to 1 TiB. Needs a small install (about 100 MB).', `from $${(cheapest(st.gpus) ?? 0).toFixed(2)} an hour`, 'Shots, sequences and your characters', 'Modal'],
                     ['comfycloud', 'Comfy’s own ComfyUI, on a paid Comfy Cloud plan. Billed per run. It has Comfy’s nodes and models only.', 'per run', 'Pictures and music; shots need IV Studio’s node packs, which it can’t take', 'Comfy Cloud']
                   ].map(([id, desc, price, works, name]) => {
@@ -251,11 +254,14 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
                       ) : (
                         <>
                           <li>
-                            Comfy Cloud’s API needs a paid plan:{' '}
+                            <button className="link-btn" onClick={() => window.ivstudio.links.open(info?.links?.comfyCloudSignup || 'https://www.comfy.org')}>
+                              Create a Comfy Cloud account
+                            </button>
+                            . Its API needs a paid plan:{' '}
                             <button className="link-btn" onClick={() => window.ivstudio.links.open('https://www.comfy.org/cloud/pricing')}>
                               plans and pricing
                             </button>
-                            .
+                            .{info?.links?.comfyCloudSignup && <span className="cloud-support"> This is IV Studio’s referral link: signing up through it supports the app.</span>}
                           </li>
                           <li>
                             <button className="link-btn" onClick={() => window.ivstudio.links.open('https://platform.comfy.org/profile/api-keys')}>
@@ -293,6 +299,12 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
                     </button>
                   ))}
                 </div>
+                {chosen?.inStock === false && (
+                  <p className="wel-note small" role="status">
+                    <strong>The {chosen.label.split(' ·')[0]} is busy right now,</strong> so setup can’t start on it.{' '}
+                    {gpus.some((g) => g.inStock) ? `Free now: ${gpus.filter((g) => g.inStock).map((g) => `${g.label.split(' ·')[0]} ($${g.perHour.toFixed(2)} an hour)`).join(', ')}.` : 'None of the others is free either. Try again in a little while.'}
+                  </p>
+                )}
                 <div className="wel-seg-row cw-idle">
                   <span className="mono small">Shut down after</span>
                   <div className="segmented">
@@ -327,7 +339,7 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
                 ) : (
                   <p className="wel-lede">
                     {p === 'runpod'
-                      ? 'Makes a 100 GB network volume in a data center that has your GPU, installs ComfyUI and every node pack matched to this version, downloads the H3 models onto it (about 60 GB, once) and uploads your characters. It takes 20–40 minutes, under about $1 of GPU time on an L40S. The volume costs about $7 a month while it exists.'
+                      ? 'Makes a 100 GB network volume in a data center that has your GPU, installs ComfyUI and every node pack matched to this version, downloads the H3 models onto it (about 60 GB, once) and uploads your characters. It takes 20–40 minutes, under about $1 of GPU time on an L40S. The volume costs about $9 to $14 a month while it exists, depending on the data center.'
                       : 'Builds IV Studio’s cloud image (ComfyUI and every node pack, matched to this version), downloads the H3 models into your Modal storage (about 60 GB, once) and uploads your characters. It takes 20–40 minutes and a few cents of CPU time.'}
                   </p>
                 )}
@@ -339,13 +351,13 @@ export default function CloudWizard({ onClose, notify, recheck, info }) {
                   />
                 )}
                 <div className="cw-setup-row">
-                  <button className="btn btn-primary" disabled={!!busy || !account || onCloud} onClick={setUp}>
+                  <button className="btn btn-primary" disabled={!!busy || !account || onCloud} onClick={() => setUp()}>
                     {busy === 'Setting up' ? 'Setting up…' : ready ? 'Set up again' : `Set up ${LABEL[p]}`}
                   </button>
                   {busy === 'Setting up' && <span className="mono small dim">Keeps going if you close this; the Cloud page and the top bar show it.</span>}
                 </div>
                 {progress && progress.provider === p && (!progress.finishedAt || Date.now() - progress.finishedAt < 30 * 60 * 1000) ? (
-                  <SetupProgress progress={progress} log={log} />
+                  <SetupProgress progress={progress} log={log} onSetUp={onCloud ? null : setUp} busy={!!busy} />
                 ) : (
                   (log.length > 0 || busy === 'Setting up') && (
                     <pre className="code cloud-log cw-log" ref={logEl}>

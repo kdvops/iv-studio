@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { AGENT_NAMES, SERVER, claudeArgs, codexChatArgs, killTree, parseLine, spawnAgent, stepLabel } from './agentrun.js'
 import { HERMES_NOTE, hermesTurn } from './hermesacp.js'
-import { LOCAL_PROMPT, localTurn } from './localchat.js'
+import { LOCAL_PROMPT, OPENROUTER_PROMPT, localTurn } from './localchat.js'
 import { checkLocalOnly, hermesIsLocal } from './localonly.js'
 
 export const TURN_LIMIT_MS = 45 * 60 * 1000
@@ -153,11 +153,12 @@ export function contextLine(ctx = {}) {
 // One message's turn. dir: the chat's own folder (kept, so the agent's session can resume from the same place).
 // session: the agent's session to continue, or null for the first message. onEvent(e) gets parseLine's events plus
 // { type: 'ask', ask } and { type: 'asked', id, allow }. Resolves { ok, error, session, jobs } when the turn ends.
-export function startChatTurn({ engine, exe, dir, session = null, message, context = null, mcp, model = '', effort = '', speed = '', names = {}, extraEnv = {}, onEvent = () => {}, limitMs = TURN_LIMIT_MS, pollMs = 400, cpu = false }) {
+export function startChatTurn({ engine, exe, dir, session = null, message, context = null, mcp, model = '', effort = '', speed = '', names = {}, home = '', cloud = null, extraEnv = {}, onEvent = () => {}, limitMs = TURN_LIMIT_MS, pollMs = 400, cpu = false }) {
   if (!AGENT_NAMES[engine]) throw new Error(`Unknown agent "${engine}".`)
   // Local only in Incognito (localonly.js): Claude and ChatGPT chat from their own servers; Local AI asks Ollama (held
   // by the fetch guard when it isn't on this PC)
-  if (engine !== 'local' && !(engine === 'hermes' && hermesIsLocal())) checkLocalOnly(engine === 'hermes' ? 'Hermes’ model' : `${AGENT_NAMES[engine]}`)
+  // Hermes counts as on this PC only on its own default model: one picked in the chat can be anywhere
+  if (engine !== 'local' && !(engine === 'hermes' && hermesIsLocal() && (!model || model === home))) checkLocalOnly(engine === 'hermes' ? 'Hermes’ model' : `${AGENT_NAMES[engine]}`)
   const work = path.join(dir, 'work')
   const askDir = path.join(dir, 'asks')
   const undoDir = path.join(dir, 'undo')
@@ -183,8 +184,8 @@ export function startChatTurn({ engine, exe, dir, session = null, message, conte
     args = codexChatArgs({ mcp: server, model, effort: effort || 'medium', speed, resume: session })
     // Codex has no system prompt of its own here: the first message carries it, and the session keeps it
     input = session ? text : `${chatPrompt()}${namesNote({ ...names, engine })}\n\n---\n\n${text}`
-  } else if (engine === 'local') {
-    // Local AI (localchat.js): IV Studio runs the loop itself, with its own short instructions
+  } else if (engine === 'local' || engine === 'openrouter') {
+    // Local AI and OpenRouter (localchat.js): IV Studio runs the loop itself, with its own short instructions
     input = text
   } else {
     // Hermes (hermesacp.js): its ACP server takes IV Studio's MCP server for the session; the first message carries
@@ -272,14 +273,15 @@ export function startChatTurn({ engine, exe, dir, session = null, message, conte
   let hermes = null
   let child
   let local = null
-  if (engine === 'local') {
+  if (engine === 'local' || engine === 'openrouter') {
     local = localTurn({
       server,
       dir,
-      system: LOCAL_PROMPT + namesNote({ ...names, engine }),
+      system: (engine === 'local' ? LOCAL_PROMPT : OPENROUTER_PROMPT) + namesNote({ ...names, engine }),
       text: input,
       model,
       cpu,
+      cloud: engine === 'openrouter' ? cloud || {} : null,
       emit: (e) => {
         if (e.type === 'session') newSession = e.id
         if (e.type === 'step') e = { ...e, label: stepLabel(e.tool) }
@@ -298,6 +300,7 @@ export function startChatTurn({ engine, exe, dir, session = null, message, conte
       session,
       text: input,
       model,
+      home,
       env: childEnv,
       emit: (e) => {
         if (e.type === 'session') newSession = e.id
@@ -438,7 +441,7 @@ export function applyUsage(chat, e) {
     u.input += e.turn.input || 0
     u.cached += e.turn.cached || 0
     u.output += e.turn.output || 0
-    u.apiUsd = Math.round((u.apiUsd + (e.turn.apiUsd || 0)) * 10000) / 10000
+    u.apiUsd = Math.round((u.apiUsd + (e.turn.apiUsd || 0)) * 1e6) / 1e6
     u.turns += 1
     if (chat.engine === 'codex') {
       u.context = Math.round((e.turn.input || 0) / ((chat.turnCalls || 0) + 1))

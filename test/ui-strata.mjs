@@ -200,7 +200,7 @@ check('#98 llmConfig carries the switch off', llmConfig().unload === false)
   await room(self)
   check('#98 no release set (older callers): as before', order.join() === 'before,free')
 }
-check('#98 the app and the MCP server both set it, from the saved switch', /studio\.releaseWriter = \(\) => releaseWriterServer\(writerUnloadOf\(readSettings\(BASE\)\)/.test(main) && /studio\.releaseWriter = \(\) => releaseWriterServer\(\{ \.\.\.openaiServerOf\(readSettings\(BASE\)\)/.test(mcp) && /unload: !!s\.openaiUnload/.test(main) && /unload: !!s\.openaiUnload/.test(mcp))
+check('#98 the app and the MCP server both set it, from the saved switch', /studio\.releaseWriter = \(\{ now = false \} = \{\}\) => \{\s*const w = writerUnloadOf\(readSettings\(BASE\)\)/.test(main) && /studio\.releaseWriter = \(\{ now = false \} = \{\}\) => \{\s*const w = \{ \.\.\.openaiServerOf\(readSettings\(BASE\)\)/.test(mcp) && /unload: !!s\.openaiUnload/.test(main) && /unload: !!s\.openaiUnload/.test(mcp))
 check('#98 the switch is kept as true or false, and Unload now runs the same call', /if \('openaiUnload' in safe\) safe\.openaiUnload = !!safe\.openaiUnload/.test(main) && /handle\('prompts:openaiUnload'/.test(main) && /openaiUnload: call\('prompts:openaiUnload'\)/.test(preload))
 check('#98 Settings → Prompt writer → OpenAI-compatible has the switch and Unload now', /label="Unload before renders"/.test(settingsJsx) && /save\(\{ openaiUnload: on \}\)/.test(settingsJsx) && /window\.ivstudio\.prompts\.openaiUnload\(\)/.test(settingsJsx))
 server.close()

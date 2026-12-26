@@ -1,4 +1,4 @@
-import { useEffect, useState, lazy, Suspense } from 'react'
+import { useEffect, useMemo, useState, lazy, Suspense } from 'react'
 import { fileUrl } from './edit/model'
 import { media, poster } from '../media'
 import { ART } from './Hero'
@@ -17,6 +17,7 @@ import { FlowCard, Group, RunsLegend, StartChips, WaitingCard, renderWords } fro
 import { shotRank } from './Library'
 import { STEPS } from './Projects'
 import { finalsWords, isFinal } from '../../../service/queuemath'
+import { suggestions } from '../suggest'
 
 // The home page (all-pages redesign, Matthew 2026-12-21 "lets build these into the new 1.3 update"): Waiting for you
 // first (takes to pick, renders running, a project's next step, tonight's finals, each with one button, and nothing at
@@ -218,6 +219,7 @@ export default function Dashboard(ctx) {
   const [items, setItems] = useState(null)
   const [edits, setEdits] = useState([])
   const [voices, setVoices] = useState([])
+  const [work, setWork] = useState(null) // the shots' cast and the projects, for the box's ideas
   const [ready, setReady] = useState([])
   const [open, setOpen] = useState(null)
   const [newsOpen, setNewsOpen] = useState(false)
@@ -237,7 +239,10 @@ export default function Dashboard(ctx) {
     window.ivstudio.edits.list().then(setEdits, () => {})
     window.ivstudio.voices.list().then(setVoices, () => {})
     window.ivstudio.characters.catalog().then(setReady, () => {})
+    Promise.all([window.ivstudio.projects.list(), window.ivstudio.productions.list()]).then(([shots, films]) => setWork({ shots, films }), () => setWork({}))
   }, [])
+  // what the empty box types: from the cast and the projects on this PC (suggest.js), nothing personal in Incognito
+  const ideas = useMemo(() => (work ? suggestions({ characters: characters || [], ...work, incognito: !!info?.incognito }) : null), [work, characters, info?.incognito])
   const sets = items ? toSets(items).slice(0, RECENT) : []
   const face = (c) => c.picture || ready.find((r) => r.id === c.id)?.picture
   const voiceOf = (c) => voices.find((v) => v.id === c.voiceId)
@@ -252,6 +257,8 @@ export default function Dashboard(ctx) {
           placeholder="What do you want to make? A fox crossing a frozen lake at dawn…"
           value={idea}
           onChange={setIdea}
+          typing={ideas}
+          onTry={(s) => (s.film ? openProject(s.film) : setIdea(s.text))}
           goLabel="Make it"
           disabled={!idea.trim()}
           onGo={() => (start('shot'), sendIdea(idea, true), setIdea(''))}

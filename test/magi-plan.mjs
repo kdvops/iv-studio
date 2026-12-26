@@ -16,6 +16,10 @@ const server = http.createServer((req, res) => (req.url.startsWith('/video/') ? 
 const port = await new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port)))
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-magi-plan-'))
+// its own temp folder, so prompt files of tests running beside this one aren't counted as left behind
+const ownTemp = path.join(tmp, 'temp')
+fs.mkdirSync(ownTemp)
+for (const k of ['TEMP', 'TMP', 'TMPDIR']) process.env[k] = ownTemp
 const stateFile = path.join(tmp, 'hf-state.json')
 const reset = (extra = {}) => fs.writeFileSync(stateFile, JSON.stringify({ calls: [], jobs: {}, next: 1, credits: 2225.58, base: `http://127.0.0.1:${port}`, workspace: 'ws-1111-2222', ...extra }))
 const state = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'))

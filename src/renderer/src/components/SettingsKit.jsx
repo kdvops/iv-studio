@@ -3,45 +3,21 @@ import { createContext, useContext, useState } from 'react'
 // The pieces Settings is built from: a numbered card per topic, a labelled row inside it, a switch, a small
 // status pill and a copyable code block. Kept apart so Update.jsx can use them too without a circular import.
 
-// The Settings page shows its topics as rows (Matthew 2026-12-20, "Use the grouped rows for Settings"): a row is the
-// topic, its current value and Change, and opens in place. The page gives SetRows { isOpen(id), toggle(id), hidden(id) };
-// anywhere else (Space) a SetCard stays a numbered card. The body stays in the page while closed (hidden), so a key
-// half typed, a pop-up's state and the tours' targets survive closing a row.
-export const SetRows = createContext(null)
+// The Settings page's search hides the topics that don't match: it gives { hidden(id) }. Every topic is an open,
+// numbered card (Matthew 2026-12-21, "I really liked how settings were before": the 1.3 rows with Change are gone).
+export const SetFind = createContext(null)
 
 export function SetCard({ id, n, title, sub, aside, value, children, foot }) {
-  const rows = useContext(SetRows)
-  if (rows) {
-    const open = rows.isOpen(id)
-    return (
-      <section id={`set-${id}`} className={`set-card set-row ${open ? 'open' : ''}`} data-set={id} hidden={rows.hidden(id)}>
-        <header className="set-row-head">
-          <h3 className="set-row-title">{title}</h3>
-          <div className="set-row-value small">
-            {aside && <span className="set-row-aside">{aside}</span>}
-            {value ? <span className="set-row-now">{value}</span> : sub && !open ? <span className="set-row-sub dim">{sub}</span> : null}
-          </div>
-          <button className="btn btn-small set-row-btn" aria-expanded={open} aria-controls={`set-body-${id}`} onClick={() => rows.toggle(id)}>
-            {open ? 'Close' : 'Change'}
-          </button>
-        </header>
-        <div id={`set-body-${id}`} className="set-row-body" hidden={!open}>
-          {sub && (value || open) && <p className="dim small set-row-about">{sub}</p>}
-          <div className="set-card-body">{children}</div>
-          {foot && <p className="set-card-foot small dim">{foot}</p>}
-        </div>
-      </section>
-    )
-  }
+  const find = useContext(SetFind)
   return (
-    <section id={`set-${id}`} className="set-card" data-set={id}>
+    <section id={`set-${id}`} className="set-card" data-set={id} hidden={!!find?.hidden(id)}>
       <header className="set-card-head">
         <span className="set-card-n">{String(n).padStart(2, '0')}</span>
         <div className="set-card-title">
           <h2>{title}</h2>
           {sub && <p className="dim small">{sub}</p>}
         </div>
-        {aside && <div className="set-card-aside">{aside}</div>}
+        {(aside || value) && <div className="set-card-aside">{value && <span className="set-card-now small">{value}</span>}{aside}</div>}
       </header>
       <div className="set-card-body">{children}</div>
       {foot && <p className="set-card-foot small dim">{foot}</p>}

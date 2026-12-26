@@ -17,6 +17,7 @@ with the app.
 | JetBrains Mono (JetBrains) | SIL OFL 1.1 | Monospace type |
 | Barlow Condensed SemiBold TTF (`resources/fonts`) | SIL OFL 1.1 | Titles in exported edits |
 | Viggle Remake ComfyUI nodes and prompt guide (Viggle AI; `resources/comfy-nodes/ComfyUI-Viggle-Remake`, `resources/remake`) | Apache 2.0; `ViggleRemake-Apache-2.0.txt`, `ViggleRemake-NOTICE.txt` | Replace (Remake) |
+| Cast Canvas's stand-in layer, adapted (ausboss, ComfyUI-AusBoss; `resources/comfy-nodes/ComfyUI-IV-Studio/h3_cast.py`) | MIT; `LICENSE-AusBoss` in the same folder | Several characters in one H3 shot |
 | FFmpeg 6.1.2 (`ffmpeg.exe`, `ffprobe.exe`) | GPL v3 (built with `--enable-gpl --enable-version3`); texts in `resources/licenses/GPL-3.0.txt` and `FFmpeg-LICENSE.md` | The editor's export and media probing |
 
 FFmpeg is the BtbN FFmpeg-Builds `n6.1.2-9-g4571c80b40-20241023` build, shipped through the npm

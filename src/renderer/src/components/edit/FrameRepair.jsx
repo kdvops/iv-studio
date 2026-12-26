@@ -37,6 +37,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
   const [grid, setGrid] = useState('')
   const [picture, setPicture] = useState('')
   const [reference, setReference] = useState('')
+  const [match, setMatch] = useState(true) // send the clean frame next to the damage too
   const [use, setUse] = useState([])
   const [prompt, setPrompt] = useState('')
   const [engine, setEngine] = useState(startEngine)
@@ -159,21 +160,22 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
     })
   }
   const provider = ENGINE_LABEL[engine]
+  const beside = match ? mapping?.neighbour : null
   function redraw() {
     task(paid ? 'Checking current price…' : 'Waiting for confirmation…', async () => {
-      const q = paid ? await api().frameRepair.quote(info.id, engine, reference ? 2 : 1) : null
+      const q = paid ? await api().frameRepair.quote(info.id, engine, 1 + (beside ? 1 : 0) + (reference ? 1 : 0)) : null
       const credits = q?.credits ?? null
       const usd = q?.usd ?? null
       const cost = q ? (q.credits != null ? `${q.credits} Higgsfield credits` : `${q.about ? 'about ' : ''}$${q.usd.toFixed(2)} on your ${engine === 'fal' ? 'fal.ai key' : 'Comfy credits'}`) : ''
       if (!active.current) return
       const yes = await ask({
         kicker: 'Frame repair', title: paid ? `Spend ${engine === 'hf' ? 'up to ' : ''}${cost}?` : 'Use one Codex image edit?',
-        message: `Send the crop grid${reference ? ' and reference image' : ''} and instructions to ${provider}. ${paid ? (engine === 'hf' ? 'A higher quote stops the request.' : 'A higher price stops the request.') : 'This counts toward your ChatGPT plan usage.'} The full video stays here. The resulting grid is saved in your image gallery.`,
+        message: `Send the crop grid${beside ? `, the same patch of frame ${beside.frame + 1}` : ''}${reference ? ', your reference picture' : ''} and your instructions to ${provider}. ${paid ? (engine === 'hf' ? 'A higher quote stops the request.' : 'A higher price stops the request.') : 'This counts toward your ChatGPT plan usage.'} The full video stays here. The resulting grid is saved in your image gallery.`,
         confirm: paid ? `Redraw · ${credits != null ? `${credits} credits` : `$${usd.toFixed(2)}`}` : 'Send to Codex'
       })
       if (!yes || !active.current) return
       setBusy('Redrawing the grid…')
-      let rec = await api().frameRepair.redraw(info.id, { grid, prompt, reference, engine, credits, usd })
+      let rec = await api().frameRepair.redraw(info.id, { grid, prompt, reference, neighbour: !!beside, engine, credits, usd })
       setJob(rec.id)
       while (active.current && !['success', 'error', 'cancelled'].includes(rec.status)) {
         await new Promise(resolve => setTimeout(resolve, 1300))
@@ -293,6 +295,11 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
               {Object.keys(ENGINE_LABEL).filter(k => engines[k] || k === engine).map(k => <option key={k} value={k}>{ENGINE_LABEL[k]}</option>)}
             </select></label>
             <label>What needs fixing?<textarea rows={3} value={prompt} placeholder="Restore the missing eyes. Keep the gaze and motion blur." onChange={e => setPrompt(e.target.value)} /></label>
+            {mapping?.neighbour ? <label className="fr-beside">
+              <img src={fileUrl(mapping.neighbour.file)} alt={`The same patch in frame ${mapping.neighbour.frame + 1}`} />
+              <span><b>Match frame {mapping.neighbour.frame + 1}</b><small>The clean frame just {mapping.neighbour.side}. It’s sent too, so the redraw copies its look.</small></span>
+              <input type="checkbox" checked={match} onChange={e => setMatch(e.target.checked)} />
+            </label> : <span className="small dim">No clean frame of this shot next to these. A reference picture helps the redraw match.</span>}
             <button className="btn btn-small" onClick={() => reference ? setReference('') : pick(setReference)}>{reference ? 'Remove reference · ' + reference.split(/[\\/]/).pop() : 'Add a reference picture'}</button>
             <span className="small dim">{info.localOnly ? 'Local only is on. Import a completed grid below.' : ENGINE_HINT[engine]} {poses < Math.ceil(Math.sqrt(poses)) ** 2 && 'Repeated cells at the end are ignored.'}</span>
             <button className="link-btn small" onClick={() => pick(setPicture)}>Load a completed grid from disk</button>

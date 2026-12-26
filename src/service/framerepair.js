@@ -34,6 +34,24 @@ export function layout(info, { start, size, points }) {
   return { start, size, boxes }
 }
 
+// The clean frame next to the damage: the one just before, or the one just after when the damage starts the clip.
+// thumbs: small grey copies { n: Buffer } of the frames around the range. A frame from another shot, or one the scan
+// flagged as damaged too, is never used. The two outer frames also vouch for each other, since the damaged frame itself
+// can look nothing like either (a flash, a black frame).
+export function neighbourOf({ start, count, first, last }, thumbs, flagged = []) {
+  const before = start - 1, after = start + count
+  const usable = n => n >= first && n <= last && thumbs[n] && !flagged.some(h => n >= h.start && n < h.start + h.count)
+  const near = (a, b) => {
+    if (!thumbs[a] || !thumbs[b]) return false
+    let sum = 0
+    for (let i = 0; i < thumbs[a].length; i++) sum += Math.abs(thumbs[a][i] - thumbs[b][i])
+    return sum / thumbs[a].length < 18
+  }
+  if (usable(before) && (near(before, start) || near(before, after))) return { frame: before, side: 'before' }
+  if (usable(after) && (near(after, after - 1) || near(before, after))) return { frame: after, side: 'after' }
+  return null
+}
+
 // Keep the crop and its inverse together. The last frame fills spare cells, never the next shot.
 function cropFilters({ start, size, boxes }) {
   const axis = key => boxes.reduceRight((rest, b, i) => `if(eq(n,${i}),${b[key]},${rest})`, '0')
@@ -126,6 +144,7 @@ export class FrameRepair {
       if (controller.signal.aborted) return
       this.valid(id)
       if (!deep) s.poses = result.poses
+      s.flagged = [...(s.flagged || []), ...(deep ? result : result.suggestions)]
       state.results = deep ? result : result.suggestions
     }).catch(err => {
       if (!controller.signal.aborted) state.error = err.message
@@ -156,8 +175,8 @@ export class FrameRepair {
   }
 
   // The price of one Nano Banana 3 redraw on the provider picked (ENGINES), asked before anything is sent:
-  // Higgsfield's own free quote in credits, fal.ai's listed price, or the Comfy node's price. refs: 1, or 2 with a
-  // reference picture. -> { engine, credits } or { engine, usd, about }
+  // Higgsfield's own free quote in credits, fal.ai's listed price, or the Comfy node's price. refs: the pictures sent
+  // (the grid, the clean frame next to it, a reference picture). -> { engine, credits } or { engine, usd, about }
   async quoteFor(id, images, localOnly, engine = 'hf', refs = 1) {
     this.valid(id)
     check(ENGINES[engine]?.paid, 'Pick a Nano Banana 3 provider.')
@@ -173,6 +192,28 @@ export class FrameRepair {
     const info = await images.studio.comfy.objectInfo()
     check(info?.[NB3_NODE], 'This ComfyUI has no Nano Banana 3 node yet. Update ComfyUI (the node came on 8 December 2026).')
     return { engine, usd: NB3_COMFY_USD, about: true }
+  }
+
+  // The same patch of the clean frame next to the range, as a picture the redraw copies the look from. None when
+  // there's no clean frame of the same shot, and never a reason for the grid to fail.
+  async neighbour(s, { start, size, boxes }) {
+    const count = boxes.length, from = Math.max(s.first, start - 1), to = Math.min(s.last, start + count)
+    const wanted = [...new Set([start - 1, start, start + count - 1, start + count])].filter(n => n >= from && n <= to)
+    const pick = list => `trim=start_frame=${from}:end_frame=${to + 1},select='${list.map(n => `eq(n,${n - from})`).join('+')}'`
+    try {
+      const raw = await this.edits.run(['-v', 'error', '-i', s.file, '-an', '-vf', `${pick(wanted)},scale=64:64:flags=area,format=gray`,
+        '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'])
+      if (raw.length !== wanted.length * 4096) return null
+      const thumbs = Object.fromEntries(wanted.map((n, i) => [n, raw.subarray(i * 4096, (i + 1) * 4096)]))
+      const found = neighbourOf({ start, count, first: s.first, last: s.last }, thumbs, s.flagged)
+      if (!found) return null
+      const { x, y } = boxes[found.side === 'before' ? 0 : count - 1]
+      const file = path.join(this.dir, `beside-${randomUUID()}.png`)
+      await this.edits.run(['-v', 'error', '-i', s.file, '-vf', `${pick([found.frame])},crop=${size}:${size}:${x}:${y},scale=1024:1024:flags=lanczos,setsar=1`, '-frames:v', '1', file])
+      return fs.existsSync(file) ? { ...found, file } : null
+    } catch {
+      return null
+    }
   }
 
   async prepare(id, request) {
@@ -191,27 +232,35 @@ export class FrameRepair {
     fs.mkdirSync(this.dir, { recursive: true })
     const file = path.join(this.dir, `grid-${randomUUID()}.png`)
     await this.edits.run(['-v', 'error', '-i', s.file, '-vf', sheetFilter(plan), '-frames:v', '1', file])
+    const beside = await this.neighbour(s, plan)
     if (!this.sessions.has(id)) {
       fs.rmSync(file, { force: true })
+      if (beside) fs.rmSync(beside.file, { force: true })
       throw new Error('Frame repair closed.')
     }
     check(fs.existsSync(file), 'Could not read all selected frames.')
-    if (s.grid && !s.saved) fs.rmSync(s.grid, { force: true })
+    this.discard(s)
     s.saved = false
     s.plan = plan
     s.grid = file
-    return { grid: file, cells: plan.cells, representatives: plan.representatives }
+    s.beside = beside
+    return { grid: file, cells: plan.cells, representatives: plan.representatives, neighbour: beside }
+  }
+
+  // Previews that were never sent. Sent ones belong to the saved picture set.
+  discard(s) {
+    if (s.saved) return
+    for (const file of [s.grid, s.beside?.file]) if (file) fs.rmSync(file, { force: true })
   }
 
   close(id) {
     const s = this.sessions.get(id)
     this.stop(id)
     this.sessions.delete(id)
-    // Grids used as image references belong to the saved picture set. Remove unsubmitted previews.
-    if (s?.grid && !s.saved && !s.sending) fs.rmSync(s.grid, { force: true })
+    if (s && !s.sending) this.discard(s)
   }
 
-  async redraw(id, { grid, prompt, reference, paid, credits, engine: picked, usd }, images, localOnly) {
+  async redraw(id, { grid, prompt, reference, neighbour = true, paid, credits, engine: picked, usd }, images, localOnly) {
     const engine = picked || (paid ? 'hf' : 'codex')
     check(ENGINES[engine], 'Pick who redraws the grid.')
     const s = this.valid(id)
@@ -221,17 +270,23 @@ export class FrameRepair {
     check(typeof prompt === 'string' && prompt.trim(), 'Describe what to fix.')
     check(engine !== 'hf' || (Number.isFinite(credits) && credits >= 0), 'Confirm the Higgsfield quote.')
     check(!['fal', 'comfy'].includes(engine) || (Number.isFinite(usd) && usd >= 0), 'Confirm the price first.')
+    // picture two is the same patch of the clean frame next to the damage; a person's own reference comes after it
+    const beside = neighbour ? s.beside : null
+    const look = [
+      beside && `Picture two is the same area of this video in the undamaged frame just ${beside.side} ${s.plan.boxes.length === 1 ? 'it' : 'these frames'}. Match its design, colours, materials, lighting and sharpness exactly, but keep the position, angle and motion blur of picture one.`,
+      reference && `Use picture ${beside ? 'three' : 'two'} for appearance only.`
+    ].filter(Boolean).join(' ')
     const side = s.plan.side
     const spare = side * side - s.plan.representatives.length
     const padding = spare ? `The last ${spare} cells are padding. Leave those duplicates in place. ` : ''
     const instruction = side === 1
-      ? `Repair this single video crop. Keep the exact framing, identity, lighting, pose, and background. ${reference ? 'Use picture two for appearance only.' : ''} Change only this detail: ${prompt.trim()}`
-      : `Edit this square ${side} by ${side} contact sheet of sequential video crops in reading order. Return one square image. Preserve the exact cell boundaries, crop positions, action, expression changes, lighting and occlusions of each distinct frame. No gutters, borders, lettering or new frames. Keep identity consistent. ${padding}${reference ? 'Use the second picture only as an appearance reference.' : ''} Change only this detail in each cell: ${prompt.trim()}`
+      ? `Repair this single video crop. Keep the exact framing, identity, lighting, pose, and background. ${look} Change only this detail: ${prompt.trim()}`
+      : `Edit this square ${side} by ${side} contact sheet of sequential video crops in reading order. Return one square image. Preserve the exact cell boundaries, crop positions, action, expression changes, lighting and occlusions of each distinct frame. No gutters, borders, lettering or new frames. Keep identity consistent. ${padding}${look} Change only this detail in each cell: ${prompt.trim()}`
     s.sending = true
     try {
       const spend = engine === 'hf' ? { provider: 'higgsfield-plan', approvedCredits: credits } : ENGINES[engine].paid ? { approvedUsd: usd } : null
       const rec = await images.create({ model: ENGINES[engine].model, mode: 'edit', count: 1, aspect: '1:1',
-        prompt: instruction, refs: reference ? [grid, reference] : [grid], name: `Frame repair ${s.plan.start + 1}–${s.plan.start + s.plan.boxes.length}`,
+        prompt: instruction, refs: [grid, beside?.file, reference].filter(Boolean), name: `Frame repair ${s.plan.start + 1}–${s.plan.start + s.plan.boxes.length}`,
         ...(spend ? { spend } : {}) })
       s.saved = true
       return rec

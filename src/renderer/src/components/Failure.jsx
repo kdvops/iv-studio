@@ -23,7 +23,7 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
   const raw = error ?? job?.error
   const reportBox = report && <ReportProblem failure={{ jobId: job?.id, kind: job?.kind, error: raw }} onClose={() => setReport(false)} />
   const reportBtn = (
-    <button className="link-btn small failure-report" onClick={() => setReport(true)} title="Makes a small text file for a GitHub issue. You read it first; IV Studio sends nothing.">
+    <button className="link-btn small failure-report" onClick={() => setReport(true)} title="Makes a small text file about what went wrong. You read it first, then send it to us or save it.">
       Report a problem
     </button>
   )

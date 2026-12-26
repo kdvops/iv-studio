@@ -2,6 +2,35 @@
 // version's once, until it's dismissed; Settings → Updates lists the last few versions'.
 export const NEWS = [
   {
+    version: '1.3.2',
+    items: [
+      { text: 'Updates no longer delete files kept in the folder IV Studio is installed in. The installer sets yours aside and puts them back, and uninstalling leaves them too.' },
+      { text: 'Settings won’t let you put your data, finished videos or ComfyUI inside IV Studio’s own folder. If your data is already in there, it tells you once and points you to where to move it.' },
+      { text: 'Portable copies replace only IV Studio’s own files when they update, and leave everything else in the folder alone.' },
+      { text: 'New to Comfy Cloud? The Cloud page and the setup wizard have a link to create an account. It’s IV Studio’s referral link, and both places say so.' },
+      { text: 'IV Cloud is coming, and it’s always optional: your own graphics card, API keys and subscriptions keep working. Leave your email if you’d like to know when it opens.' }
+    ]
+  },
+  {
+    version: '1.3.1',
+    items: [
+      { text: 'A finish could say it was ready with no video, since 1.2.8. IV Studio now picks an upscaler your ComfyUI can run, and a finish that saves nothing shows as failed and says why.' },
+      { text: 'More models in the chat: any model in your Hermes, OpenRouter models on your own key with prices, and Ollama. The ChatGPT list keeps itself up to date.' },
+      { text: 'Repair frames matches the shot: it finds the clean frame just before the damage (or just after) and sends the same patch along, so the redraw copies its look. You see the frame it picked and can leave it out.' },
+      { text: 'Local AI no longer misses entries in long lists, such as a character or a project.' },
+      { text: 'Settings is back to how it was: the big banner, open numbered cards and the plain list down the left, which now stays when the chat is open. Find a setting is beside the tabs.' },
+      { text: 'The Dashboard’s What if? box types ideas while it’s empty, from your characters’ first names, your unfinished projects and the time of year, never from your prompts. Try it uses the one showing.' },
+      { text: 'Who writes the prompt is a clearer menu: what each writer does, what it uses and whether it’s ready.' },
+      { text: 'Claude Opus 5.6, Sonnet 5.6 and Fable 5.2, in the chat and for writing prompts.' },
+      { text: 'Real pictures in the model picker: every picture model but Flux.2 Klein shows one it made, and MiniMax H3 and Muse Video 2 have new clips.' },
+      { text: 'Qwen Image 2.1’s licence is corrected: it’s non-commercial, not Apache-2.0. Check it if you’ve used the model for paid work.' },
+      { text: 'Send feedback, at the bottom of the sidebar: a bug, an idea or something you love, emailed to the person who makes IV Studio when you press Send.' },
+      { text: 'RunPod setup says when the GPU you picked isn’t free and offers the ones that are, with their prices, instead of sitting at 0%.' },
+      { text: 'Deleting from an open shot or picture in the Library asks in front of it, not behind.' },
+      { text: 'One thing at a time also unloads a writer running in LM Studio.' }
+    ]
+  },
+  {
     version: '1.3.0',
     items: [
       { text: 'A new look on every page: each one says what you start with, what you get and what’s waiting on you. Characters are large portraits, songs look like tracks, and the Dashboard’s Waiting for you fills in much faster. Shots sorts into Pick a take, Rendering, Finals tonight and Finished, and Audio has a home where you type what you want to hear and send it to Music, Sounds, Lines or Voices.' },

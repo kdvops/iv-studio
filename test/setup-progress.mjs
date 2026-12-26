@@ -148,6 +148,10 @@ ok('the warning, its button, the pause and the token prompt are wired', () => {
   assert.match(ui, /p\.slow && !p\.finishedAt && p\.provider === 'runpod' && <SlowDownload p=\{p\} \/>/)
   assert.match(ui, /window\.ivstudio\.cloud\.runpodPause\(\)/)
   assert.match(ui, /Stop the GPU, keep the download/)
+  assert.match(ui, /failed && <SetupStopped p=\{p\} onSetUp=\{onSetUp\} busy=\{busy\} \/>/)
+  // a click event must never arrive as the GPU to use
+  assert.doesNotMatch(src('../src/renderer/src/components/Cloud.jsx'), /onClick=\{setUpNow\}/)
+  assert.doesNotMatch(src('../src/renderer/src/components/CloudWizard.jsx'), /onClick=\{setUp\}/)
   const main = src('../src/main/index.js')
   assert.match(main, /handle\('cloud:runpodPause'/)
   assert.match(main, /runpod\.paused = true/)

@@ -95,7 +95,7 @@ const fast = { gpuFree, pollMs: 100 }
 // ---------- 1. Strata's desktop host: no unload route, and nothing claims success ----------
 reset()
 let r = await releaseWriterServer(cfg(), fast)
-check('#98 Strata host: /v1/unload (404) then /unload (200, its web page) is not an unload', !r.ok && !r.answered && r.noRoute && seen.filter((s) => s.at === 'host').map((s) => s.url).join() === '/v1/unload,/unload', JSON.stringify({ r, seen }))
+check('#98 Strata host: /v1/unload (404) then /unload (200, its web page) is not an unload', !r.ok && !r.answered && r.noRoute && seen.filter((s) => s.at === 'host' && s.method === 'POST').map((s) => s.url).join() === '/v1/unload,/unload', JSON.stringify({ r, seen }))
 check('#98 it says plainly the writer didn’t unload and the address has no unload route', /^The writer didn’t unload: this address has no unload route/.test(r.error) && /\/v1\/unload answered 404/.test(r.error) && /\/unload answered 200 with a web page/.test(r.error), r.error)
 check('#98 it points to the Unload address', /enter that as the Unload address/.test(r.error), r.error)
 check('#98 and the model really is still loaded (stand-in /health)', (await health()) === true)
@@ -241,10 +241,10 @@ const mcp = read('../src/mcp/server.js')
 const settingsJsx = read('../src/renderer/src/components/Settings.jsx')
 const llm = read('../src/service/llm.js')
 check('#98 the app: the Unload address and its key unsealed only for unloading, with this PC’s GPU reading', /const writerUnloadOf = \(s\) => \(\{ \.\.\.openaiServerOf\(s\), unloadUrl: s\.openaiUnloadUrl \|\| '', unloadKey: unseal\(s\.openaiUnloadKey\) \|\| '' \}\)/.test(main) && /const unloadGpuFree = gpuFreeReader\(\{ comfy: \(\) => studio\?\.comfy \}\)/.test(main))
-check('#98 the app: renders and Unload now make the same call', /studio\.releaseWriter = \(\) => releaseWriterServer\(writerUnloadOf\(readSettings\(BASE\)\), \{ gpuFree: unloadGpuFree \}\)/.test(main) && /handle\('prompts:openaiUnload', \(\) => releaseWriterServer\(\{ \.\.\.writerUnloadOf\(readSettings\(BASE\)\), unload: true \}, \{ gpuFree: unloadGpuFree \}\)\)/.test(main))
+check('#98 the app: renders and Unload now make the same call', /studio\.releaseWriter = \(\{ now = false \} = \{\}\) => \{\s*const w = writerUnloadOf\(readSettings\(BASE\)\)\s*return releaseWriterServer\(\{ \.\.\.w, unload: w\.unload \|\| \(now && w\.provider === 'openai'\) \}, \{ gpuFree: unloadGpuFree, onlyHere: now && !w\.unload \}\)/.test(main) && /handle\('prompts:openaiUnload', \(\) => releaseWriterServer\(\{ \.\.\.writerUnloadOf\(readSettings\(BASE\)\), unload: true \}, \{ gpuFree: unloadGpuFree \}\)\)/.test(main))
 check('#98 the app: the unload key is sealed, never sent to the window, never written in plain text', /patch\.openaiUnloadKey = seal\(k\)/.test(main) && /openaiUnloadKey, higgsfieldKey, openrouterKey, falKey, incognitoTicket: _it, \.\.\.rest \} = s/.test(main) && /hasOpenaiUnloadKey: !!openaiUnloadKey/.test(main) && /openaiUnloadKey: _ouk,/.test(main))
 check('#98 the app: the Unload address is tidied on save and a bad one refused in plain words', /safe\.openaiUnloadUrl = normalizeUnloadUrl\(safe\.openaiUnloadUrl\)/.test(main) && /That isn’t an address\. Use host:port or a full address, like 127\.0\.0\.1:8081/.test(main))
-check('#98 the MCP server: the Unload address from Settings, its key from IV_STUDIO_UNLOAD_KEY, the same GPU check', /unloadUrl: readSettings\(BASE\)\.openaiUnloadUrl \|\| '', unloadKey: process\.env\.IV_STUDIO_UNLOAD_KEY \|\| '' \}, \{ gpuFree: unloadGpuFree \}\)/.test(mcp) && /const unloadGpuFree = gpuFreeReader\(\{ comfy: \(\) => studio\.comfy \}\)/.test(mcp))
+check('#98 the MCP server: the Unload address from Settings, its key from IV_STUDIO_UNLOAD_KEY, the same GPU check', /unloadUrl: readSettings\(BASE\)\.openaiUnloadUrl \|\| '', unloadKey: process\.env\.IV_STUDIO_UNLOAD_KEY \|\| '' \}/.test(mcp) && /gpuFree: unloadGpuFree, onlyHere: now && !w\.unload/.test(mcp) && /const unloadGpuFree = gpuFreeReader\(\{ comfy: \(\) => studio\.comfy \}\)/.test(mcp))
 check('#98 Settings: Unload address and Unload key next to the switch', /label="Unload address"/.test(settingsJsx) && /label="Unload key"/.test(settingsJsx) && /save\(\{ openaiUnloadUrl: unloadAddr \}\)/.test(settingsJsx) && /secrets\(\{ unloadKey \}/.test(settingsJsx) && /type="password" value=\{unloadKey\}/.test(settingsJsx))
 check('#98 Settings: Unload now shows the honest result (Unloaded with what was freed, Nothing freed, Didn’t unload)', /`Unloaded · \$\{gb\(unloadTry\.freed\)\} freed`/.test(settingsJsx) && /<Pill tone="warn">Nothing freed<\/Pill>/.test(settingsJsx) && /<Pill tone="warn">Didn’t unload<\/Pill>/.test(settingsJsx))
 check('#98 llm.js never logs (no keys in any log)', !/console\./.test(llm))
@@ -252,6 +252,39 @@ check('#98 llm.js never logs (no keys in any log)', !/console\./.test(llm))
   const start = settingsJsx.indexOf('function OpenAiWriter(')
   const words = [settingsJsx.slice(start, settingsJsx.indexOf('\nfunction ', start + 10)), llm.slice(llm.indexOf('// Unload before renders'), llm.indexOf('// What each server accepted'))].join('\n')
   check('no long dashes in the new words', !/[—–]/.test(words))
+}
+
+// ---------- LM Studio (GitHub #77): no /unload route, its own API lists what is loaded and lets one go ----------
+{
+  let loaded = { 'qwen/qwen3-8b': ['qwen/qwen3-8b', 'qwen/qwen3-8b:2'], 'other/model': ['other/model'] }
+  let refuse = false
+  const asked = []
+  const lms = await listen((req, res, body) => {
+    asked.push(`${req.method} ${req.url} ${body}`.trim())
+    if (req.method === 'GET' && req.url === '/api/v1/models') return json(res, 200, { models: Object.entries(loaded).map(([key, ids]) => ({ key, loaded_instances: ids.map((id) => ({ id })) })) })
+    if (req.method === 'POST' && req.url === '/api/v1/models/unload') {
+      if (refuse) return json(res, 400, { error: { message: 'busy' } })
+      const { instance_id } = JSON.parse(body)
+      for (const k of Object.keys(loaded)) loaded[k] = loaded[k].filter((x) => x !== instance_id)
+      return json(res, 200, { instance_id })
+    }
+    json(res, 200, { error: `Unexpected endpoint or method. (${req.method} ${req.url})` })
+  })
+  const at = `http://127.0.0.1:${lms.address().port}/v1`
+  const w = (more = {}) => ({ provider: 'openai', url: at, model: 'qwen/qwen3-8b', key: '', unload: true, ...more })
+  r = await releaseWriterServer(w(), {})
+  check('#77 LM Studio: the writer’s model is let go, every copy of it', r.ok && r.models.join() === 'qwen/qwen3-8b,qwen/qwen3-8b:2' && !loaded['qwen/qwen3-8b'].length, JSON.stringify({ r, asked }))
+  check('#77 a model someone else loaded there stays', loaded['other/model'].length === 1)
+  r = await releaseWriterServer(w(), {})
+  check('#77 nothing of ours loaded: fine, and nothing is asked to go', r.ok && r.models.length === 0, JSON.stringify(r))
+  loaded['qwen/qwen3-8b'] = ['qwen/qwen3-8b']
+  refuse = true
+  r = await releaseWriterServer(w(), {})
+  check('#77 LM Studio says no: said plainly', !r.ok && /LM Studio didn’t unload qwen\/qwen3-8b/.test(r.error), JSON.stringify(r))
+  const calls = []
+  r = await releaseWriterServer(w({ url: 'http://192.168.50.20:1234/v1' }), { onlyHere: true, fetchFn: async (u) => (calls.push(u), new Response('{}')) })
+  check('#77 One thing at a time leaves a writer on another PC alone', r.skipped && !calls.length, JSON.stringify({ r, calls }))
+  lms.close()
 }
 
 host.close()

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { openFeedback } from './Feedback'
 
-// Report a problem (src/service/report.js): the exact text of the file, shown before anything is saved. IV Studio sends
-// nothing: Save file writes it where the person picks (then shows it in the file manager), Copy puts it on the
+// Report a problem (src/service/report.js): the exact text of the file, shown before anything is saved. Send it to us opens
+// Send feedback (Feedback.jsx) with it, for a few words and the Send button. Nothing goes by itself: Save file writes it where the person picks (then shows it in the file manager), Copy puts it on the
 // clipboard, and Open GitHub issues opens the new-issue page in the browser, where the person attaches the file.
 //
 // failure: { jobId, kind, error } from a failed-render box, or null (Settings) for the newest failed render.
@@ -60,7 +61,7 @@ export default function ReportProblem({ failure = null, onClose }) {
           </button>
         </div>
         <p className="small report-lead">
-          This is everything the file holds. Read it first: IV Studio sends nothing. Prompts, names, addresses, keys and your user folder are left out. Save it, then attach it to a new issue on GitHub.
+          This is everything the file holds. Read it first: nothing goes anywhere unless you send it. Prompts, names, addresses, keys and your user folder are left out. Send it to us with a few words, or save it and attach it to a new issue on GitHub.
         </p>
         <label className="report-switch small">
           <input type="checkbox" checked={noModels} onChange={(e) => setNoModels(e.target.checked)} disabled={busy} />
@@ -70,7 +71,17 @@ export default function ReportProblem({ failure = null, onClose }) {
           {busy ? <p className="small dim">Putting it together…</p> : error ? <p className="notice">{error}</p> : <pre className="report-text mono small">{text}</pre>}
         </div>
         <div className="modal-foot report-foot">
-          <button className="btn btn-small btn-primary" disabled={!ready} onClick={() => run(() => window.ivstudio.report.save(), (name) => `Saved as ${name}. It’s shown in its folder.`)}>
+          <button
+            className="btn btn-small btn-primary"
+            disabled={!ready}
+            onClick={() => {
+              openFeedback({ kind: 'bug', failure, leaveOutModels: noModels })
+              onClose()
+            }}
+          >
+            Send it to us
+          </button>
+          <button className="btn btn-small" disabled={!ready} onClick={() => run(() => window.ivstudio.report.save(), (name) => `Saved as ${name}. It’s shown in its folder.`)}>
             Save file
           </button>
           <button className="btn btn-small" disabled={!ready} onClick={() => run(() => window.ivstudio.report.copy(), 'Copied. Paste it into the issue, or save the file and attach it.')}>

@@ -1,6 +1,7 @@
 // Turns a render request (from the studio or an agent) into the groups and node values of the IV Studio
 // graph, and resolves the real pixel size, frame count and duration before anything runs.
 
+import { h3CastPatch } from './castloras.js'
 import { deropePatch, deropeScale } from './derope.js'
 import { CONTINUE_STEPS } from './speed.js'
 
@@ -182,6 +183,8 @@ export function planPreviews(request, characters) {
   for (let k = 1; k <= previews; k++) groups.push(`preview${k}`)
   if (r.voiceLine) groups.push('voice')
   if (refmods.length) groups.push('refmods')
+  // several characters, each with their own LoRA on their own body (castloras.js h3Cast)
+  const cast = r.castLoras ? h3CastPatch(r.castLoras) : null
 
   const values = {
     '87': r.prompt,
@@ -194,6 +197,7 @@ export function planPreviews(request, characters) {
     '81.seed': r.seed,
     '410.LoraLoaderState': loraState(r.extraLoras)
   }
+  if (cast) Object.assign(values, cast.values)
   if (r.textEncoder) values['2.clip_name'] = r.textEncoder
   if (r.vae) values['3.vae_name'] = r.vae
   // the photo's own shape: every node that reads 501's width and height gets the exact size instead
@@ -212,7 +216,7 @@ export function planPreviews(request, characters) {
   if (r.mode === 'continue' && pictures.length === 1) values['611.last_frame'] = ['603', 0]
   // one take through several keyframes: node 204 (H3's first/last frame) becomes H3 Multishot's H3Keyframes, fed by
   // the pictures in order at their frame positions; same outputs (conditioning, latent), so the rest of the graph stays
-  const patch = keyframes ? { 204: { class_type: 'H3Keyframes', remove: ['first_frame', 'last_frame'], inputs: { positions: keyframes.positions.map((n) => String(Math.round(n))).join(', '), ...Object.fromEntries(pictures.map((_, k) => [`image_${k + 1}`, ['203', k]])) } } } : null
+  const patch = cast ? cast.patch : keyframes ? { 204: { class_type: 'H3Keyframes', remove: ['first_frame', 'last_frame'], inputs: { positions: keyframes.positions.map((n) => String(Math.round(n))).join(', '), ...Object.fromEntries(pictures.map((_, k) => [`image_${k + 1}`, ['203', k]])) } } } : null
   if (refmods.length) {
     for (let k = 1; k <= 8; k++) {
       const m = refmods[k - 1]

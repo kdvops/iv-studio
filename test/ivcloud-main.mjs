@@ -300,7 +300,7 @@ await ok('downloads and the window’s pictures come through a fresh signed link
 await ok('the hold estimate comes from the person’s own cloud renders like it, else IV Cloud’s default', async () => {
   const jobs = path.join(scratch, 'jobs')
   fs.mkdirSync(jobs, { recursive: true })
-  const job = (i, seconds) => ({ id: `j${i}`, kind: 'previews', where: 'cloud', status: 'success', seconds, finishedAt: `2026-12-2${i}T00:00:00Z`, plan: { request: { megapixels: 1, seconds: 5, previews: 2, steps: 8 }, resolved: { width: 1024, height: 1024, frames: 121, previews: 2 } } })
+  const job = (i, seconds) => ({ id: `j${i}`, kind: 'previews', where: 'cloud', ivcloudGpu: 'rtx4090', status: 'success', seconds, finishedAt: `2026-12-2${i}T00:00:00Z`, plan: { request: { megapixels: 1, seconds: 5, previews: 2, steps: 8 }, resolved: { width: 1024, height: 1024, frames: 121, previews: 2 } } })
   fs.writeFileSync(path.join(jobs, 'a.json'), JSON.stringify(job(1, 200)))
   fs.writeFileSync(path.join(jobs, 'b.json'), JSON.stringify(job(2, 220)))
   fs.writeFileSync(path.join(jobs, 'c.json'), '{broken')

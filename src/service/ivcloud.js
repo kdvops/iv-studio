@@ -53,6 +53,7 @@ function ivCloudSentence(code, problems, status) {
   return SENTENCES[code] || `IV Cloud answered ${code || 'with an error'}${status ? ` (${status})` : ''}.`
 }
 
+const UPLOAD_FRESH_MS = 5 * 86400e3
 // What kind of upload a file is, from its extension (the API's kinds)
 const KINDS = {
   image: /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i,
@@ -269,10 +270,11 @@ export class IvCloudComfy extends Comfy {
     if (!job || RUNNING.has(job.status)) return {}
     this.remember(job)
     const outputs = this.tagged(job)
+    const gpu = job.gpu_class ? { gpu: job.gpu_class } : {}
     const start = ms(job.started_at)
     const end = ms(job.finished_at) || Date.now()
     const times = Number.isFinite(start) ? [['execution_start', { prompt_id: id, timestamp: start }]] : []
-    if (job.status === 'finished') return { [id]: { outputs, status: { status_str: 'success', completed: true, messages: [...times, ...(times.length ? [['execution_success', { prompt_id: id, timestamp: end }]] : [])] } } }
+    if (job.status === 'finished') return { [id]: { outputs, status: { status_str: 'success', completed: true, ...gpu, messages: [...times, ...(times.length ? [['execution_success', { prompt_id: id, timestamp: end }]] : [])] } } }
     if (job.status === 'cancelled') return { [id]: { outputs, status: { status_str: 'error', completed: false, messages: [...times, ['execution_interrupted', { prompt_id: id, node_id: null, node_type: null, executed: [], timestamp: end }]] } } }
     const why = (job.errors || []).map(errText).filter(Boolean).join('; ') || 'The render failed on IV Cloud.'
     return { [id]: { outputs, status: { status_str: 'error', completed: false, messages: [...times, ['execution_error', { prompt_id: id, node_id: null, node_type: 'IV Cloud', exception_message: why, timestamp: end }]] } } }
@@ -367,7 +369,7 @@ export class IvCloudComfy extends Comfy {
     if (into) subfolder = `${into}/${subfolder}`
     const saved = `${subfolder ? `${subfolder}/` : ''}${path.basename(filePath)}`
     const up = await this.api.uploadFile(filePath, uploadKind(filePath))
-    this.uploads.set(saved, up)
+    this.uploads.set(saved, { ...up, file: filePath, at: Date.now() })
     return saved
   }
 
@@ -381,6 +383,15 @@ export class IvCloudComfy extends Comfy {
       if (named) out.push({ upload_id: up.id, path: p })
     }
     return out
+  }
+
+  // IV Cloud deletes an upload 7 days after a render last used it. An app left open that long sends the file again.
+  async freshenUploads(prompt) {
+    for (const { path: saved } of this.inputsFor(prompt)) {
+      const up = this.uploads.get(saved)
+      if (!up?.file || Date.now() - up.at < UPLOAD_FRESH_MS || !fs.existsSync(up.file)) continue
+      this.uploads.set(saved, { ...(await this.api.uploadFile(up.file, uploadKind(up.file))), file: up.file, at: Date.now() })
+    }
   }
 
   // VHS_LoadVideoPath reads a file on the machine ComfyUI runs on: a video on this PC, named directly or through a
@@ -429,6 +440,7 @@ export class IvCloudComfy extends Comfy {
     await this.uploadVideoPaths(prompt)
     await this.prepareGraph(prompt, extra)
     await this.checkOwnModels(prompt)
+    await this.freshenUploads(prompt)
     const inputs = this.inputsFor(prompt)
     const guess = Number(await this.estimator?.(prompt, { extra, plan }))
     const estimateSeconds = Number.isFinite(guess) && guess > 0 ? Math.round(guess) : 600

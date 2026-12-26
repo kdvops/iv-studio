@@ -325,7 +325,7 @@
         "replace"
       ],
       "optional": true,
-      "optionalFor": "Replace",
+      "optionalFor": "Replace, and several characters in one picture",
       "sha256": "9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03"
     },
     {
@@ -1576,7 +1576,7 @@
       "url": "https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler",
       "dir": "Comfyui_Minimax_h3_latent_Upscaler",
       "git": "https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler",
-      "commit": "40316cf008b2fd8663263270669eb4da23f89d2c",
+      "commit": "f34cadb19f10fee7e36091b690cac39b4eb40573",
       "for": "Shots"
     },
     {
@@ -1676,7 +1676,7 @@
       "for": "Shots"
     },
     {
-      "label": "IV Studio nodes (latent cache, shot list, quiet shots)",
+      "label": "IV Studio nodes (latent cache, shot list, quiet shots, a LoRA per person)",
       "classes": [
         "IVLatentCache",
         "IVShotList",
@@ -1685,9 +1685,22 @@
       ],
       "dir": "ComfyUI-IV-Studio",
       "bundled": "comfy-nodes/ComfyUI-IV-Studio",
-      "version": 4,
+      "version": 6,
       "url": "https://github.com/hollisorg/iv-studio/tree/main/resources/comfy-nodes/ComfyUI-IV-Studio",
       "for": "Shots"
+    },
+    {
+      "label": "AusBoss nodes (Cast Canvas: a LoRA per person in a picture)",
+      "classes": [
+        "AUSBOSS_NODES_CastCanvasKrea2",
+        "AUSBOSS_NODES_CastCanvasMoss"
+      ],
+      "url": "https://github.com/ausboss/ComfyUI-AusBoss",
+      "dir": "ComfyUI-AusBoss",
+      "cloud": false,
+      "git": "https://github.com/ausboss/ComfyUI-AusBoss",
+      "commit": "a52eb5c035937cb9112192833b80993fc23b15ce",
+      "for": "Several characters in one picture (Krea 2, Moss)"
     },
     {
       "label": "H3 Multishot",

@@ -356,11 +356,34 @@ export async function ollamaStatus() {
   try {
     const r = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(2500) })
     const { models = [] } = await r.json()
-    return { url, local, running: true, installed: true, models: models.map((m) => ({ name: m.name, size: m.size, vision: /vl|vision|llava|gemma3/i.test(m.name) })) }
+    return { url, local, running: true, installed: true, models: models.map((m) => ({ name: m.name, size: m.size, digest: m.digest || '', vision: /vl|vision|llava|gemma3/i.test(m.name) })) }
   } catch {
     // An Ollama elsewhere counts as installed: IV Studio can't see or start it, only reach it.
     return { url, local, running: false, installed: !local || ollamaExe() != null, models: [] }
   }
+}
+
+// Which of the person's Ollama models can use tools (the chat works IV Studio through them): { name: true | false }.
+// Ollama says so per model; one it can't answer for is left out. Asked once per model file.
+const TOOLS = new Map()
+export async function ollamaTools(models = [], { fetchFn = fetch } = {}) {
+  const out = {}
+  await Promise.all(
+    models.map(async (m) => {
+      const key = m.digest || m.name
+      if (!TOOLS.has(key)) {
+        try {
+          const r = await fetchFn(`${ollamaUrl()}/api/show`, { method: 'POST', body: JSON.stringify({ model: m.name }), signal: AbortSignal.timeout(3000) })
+          const caps = r.ok ? (await r.json()).capabilities : null
+          if (Array.isArray(caps)) TOOLS.set(key, caps.includes('tools'))
+        } catch {
+          /* busy or gone: the chat says so if it's picked */
+        }
+      }
+      if (TOOLS.has(key)) out[m.name] = TOOLS.get(key)
+    })
+  )
+  return out
 }
 
 export function ollamaExe() {

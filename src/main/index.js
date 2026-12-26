@@ -22,7 +22,7 @@ import { Readable } from 'node:stream'
 import { writeImagePrompt } from '../service/imagewriter'
 import { guessCard } from '../service/refguess'
 import { readSwap } from '../service/swapread'
-import { comfyFolders, dataLocation, incognitoArgs, incognitoDir, newIncognitoTicket, readSettings, startIncognito, resourcesDir, videosFolderOf, PROMPT_WRITERS, writerFor, writerOf, writeSettings } from '../service/paths'
+import { comfyFolders, dataLocation, incognitoArgs, incognitoDir, newIncognitoTicket, programDir, readSettings, startIncognito, resourcesDir, videosFolderOf, PROMPT_WRITERS, writerFor, writerOf, writeSettings } from '../service/paths'
 import { cleanTopBar } from '../renderer/src/topbar'
 // the Incognito guard: hidden from screen capture, the lock, the panic key, leaving when idle (incognitoguard.js)
 import { createGuard } from './incognitoguard'
@@ -35,17 +35,17 @@ const cleanQuickFinals = (list) =>
     .filter((q) => q && typeof q === 'object' && /^mine-[\w-]{1,30}$/.test(q.id || ''))
     .slice(0, 8)
     .map((q) => ({ id: q.id, label: String(q.label || '').slice(0, 80), ...(typeof q.matchPhoto === 'boolean' ? { matchPhoto: q.matchPhoto } : {}), ...(typeof q.aspect === 'string' ? { aspect: q.aspect.slice(0, 8) } : {}), ...([1, 1.5, 2].includes(q.finalMp) ? { finalMp: q.finalMp } : {}), ...(['none', 'dlss', 'seedvr2'].includes(q.finalEnhancer) ? { finalEnhancer: q.finalEnhancer } : {}), ...(Number.isFinite(q.megapixels) ? { megapixels: q.megapixels } : {}), ...(Number.isFinite(q.steps) ? { steps: q.steps } : {}) }))
-import { chooseTarget, copyData, discardCopy, freeBytes, listData, movableEntries, oldCopy, removeOldCopy, verifyCopy, writePointer } from '../service/datafolder'
+import { chooseTarget, copyData, discardCopy, forgetPointer, freeBytes, inProgram, listData, movableEntries, oldCopy, programReason, recoverKept, removeOldCopy, verifyCopy, warnOnce, writePointer } from '../service/datafolder'
 import { codexWindow, EXTRA_BIN, findHarnesses, harnessStatus } from '../service/harness'
 import { AGENT_NAMES, startAgentRun } from '../service/agentrun'
 import { ACTIVITY_FOLDER, markUndone, pruneActivity, readActivity } from '../service/activity'
 import { AGENT_INFO, openSignIn, runInstall, signedIn } from '../service/agentinstall'
-import { findHermes } from '../service/hermesacp'
+import { findHermes, listHermesModels } from '../service/hermesacp'
 import { applyChatEvent, applyUsage, spokenText as spoken, ATTACH_EXTENSIONS, attachmentOf, listChats, loadChat, MAX_ATTACH, newChat, pruneChats, saveChat, startChatTurn, undoEditChange, withAttachments } from '../service/agentchat'
 import { pasteMessage, skillMarkdown, readGuide } from '../service/agent'
 import { Cloud, GPUS, MODAL_VERSION } from '../service/cloud'
 import { SetupProgress, about } from '../service/setupprogress'
-import { RunPod, GPUS as RUNPOD_GPUS, VOLUME_PER_GB_MONTH, diskFullWords } from '../service/runpod'
+import { RunPod, GPUS as RUNPOD_GPUS, VOLUME_PER_GB_MONTH, volumePerGbMonth, diskFullWords } from '../service/runpod'
 import { CloudPrep, cloudCatalog, roomOnVolume } from '../service/cloudprep'
 import { CloudVoiceEngine } from '../service/cloudvoice'
 import { MODEL_GROUPS, recommend, scanHardware } from '../service/hardware'
@@ -81,9 +81,9 @@ import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { ModelInstaller, hfLoginFrom, setSavedHfToken } from '../service/models'
 import { DEROPE_ID, DEROPE_LICENCE, DEROPE_MODEL_ID, deropeAccepted } from '../service/derope'
 import { UPSCALER_2D_ID, upscalerPick } from '../service/remote'
-import { bootLocalWriter, CONTEXT_IR_PRICE, localChat, localWriterModel, normalizeOllamaUrl, ollamaExe, ollamaIsLocal, ollamaLoaded, ollamaStatus, pullModel, setOllamaSource, unloadOllama } from '../service/prompter'
+import { bootLocalWriter, CONTEXT_IR_PRICE, localChat, localWriterModel, normalizeOllamaUrl, ollamaExe, ollamaIsLocal, ollamaLoaded, ollamaStatus, ollamaTools, pullModel, setOllamaSource, unloadOllama } from '../service/prompter'
 import { normalizeApiBase, normalizeUnloadUrl, openaiStatus, parseHeaders, releaseWriterServer, setLlmSource } from '../service/llm'
-import { checkOpenrouterKey, openrouterLlm, openrouterModels, OPENROUTER_KEYS_PAGE } from '../service/openrouter'
+import { chatModelsOf, checkOpenrouterKey, openrouterLlm, openrouterModels, OPENROUTER_KEYS_PAGE } from '../service/openrouter'
 import { Fal, FAL_KEYS_PAGE, normalizeFalKey } from '../service/fal'
 import { askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, writerName } from '../service/filmcraft'
 import { Studio, jobInFlight } from '../service/studio'
@@ -133,9 +133,10 @@ import { Usage } from '../service/usage'
 import { bulkDeleter, trashTo } from '../service/bulkdelete'
 import { Space } from '../service/space'
 import { createNewsletter, fileStore, NEWSLETTER_PAGE } from '../service/newsletter'
+import { createFeedback } from '../service/feedback'
 import { estimate, estimateLine, samples, shapeOfPlan } from '../service/timing'
 import { makeReport, REPORT_ISSUES_URL, reportFileName } from '../service/report'
-import { chatChoice, chatModelGroups, choicePatch } from '../service/chatmodels'
+import { chatChoice, chatModelGroups, choicePatch, codexModelsAt, readHermesModels, refreshCodexModels, saveHermesModels } from '../service/chatmodels'
 
 // An app opened from Finder gets a short PATH (/usr/bin:/bin:/usr/sbin:/sbin), so the tools IV Studio runs (Claude
 // Code, Codex, Ollama, git) and what they need (node) would not be found; add the usual install folders.
@@ -143,8 +144,16 @@ if (process.platform === 'darwin') process.env.PATH = [...new Set([...String(pro
 // Where the data folder is (paths.js): IV_STUDIO_DATA, a "data" folder beside IV Studio.exe (the portable zip),
 // the folder it was moved to in Settings, or the default. A portable copy keeps the window's own files there too,
 // so it leaves nothing behind in %APPDATA%.
-const LOCATION = dataLocation()
+let found = dataLocation()
+// an update that stopped part way left the moved folder set aside: put it back first
+if (found.missing && recoverKept(found.dir)) found = dataLocation()
+const LOCATION = found
 const PORTABLE = LOCATION.source === 'portable'
+// IV Studio's own program folder. Updates replace it, so nothing of the person's goes in there (datafolder.js), except
+// in a portable copy's data folder.
+const PROGRAM = programDir()
+const atRisk = (p) => inProgram(p, PROGRAM, { except: PORTABLE ? LOCATION.dir : null })
+const refuseProgram = (p) => (atRisk(p) ? programReason(PROGRAM) : null)
 if (process.env.IV_STUDIO_USER_DATA) app.setPath('userData', process.env.IV_STUDIO_USER_DATA)
 else if (PORTABLE) app.setPath('userData', path.join(LOCATION.dir, 'browser'))
 if (!app.requestSingleInstanceLock()) {
@@ -382,16 +391,6 @@ setLlmSource(() => llmOf(readSettings(BASE)))
 // (both come from platform.comfy.org).
 const comfyCloudKey = (s = readSettings(BASE)) => unseal(s.comfyCloudKey) || unseal(s.comfyApiKey)
 
-// Settings — ComfyUI — Manage its ComfyUI remotely: a ComfyUI on another of the person’s own PCs that has
-// ComfyUI-Manager installed. Manager there downloads the models and installs the node packs there, so IV Studio never
-// writes a file on this PC for it. Never for a cloud ComfyUI (cloudprep.js gets those models onto the pod).
-const remoteManageOn = (url = readSettings(BASE).comfyUrl, s = readSettings(BASE)) => s.target !== 'cloud' && s.comfyRemoteManage === true && !isLocalUrl(url)
-
-// Where ComfyUI and its node packs may be updated from here: this PC’s, or one on the network with remote manage on
-// (appupdate.js names this check isLocal). It goes through the ComfyUI-Manager API rather than the filesystem, so a
-// ComfyUI on another PC counts without any folder of its own being reachable from here.
-const comfyMine = (url) => readSettings(BASE).target !== 'cloud' && (isLocalUrl(url) || remoteManageOn(url))
-
 function makeStudio() {
   stopWatch?.()
   const s = readSettings(BASE)
@@ -413,8 +412,6 @@ function makeStudio() {
   studio.livePreview = () => !!readSettings(BASE).livePreview
   // Settings → Your PC → Free memory after a render (studio.freeAfterRun): on unless turned off
   studio.freeAfterRender = () => readSettings(BASE).freeAfterRender !== false
-  // Settings — ComfyUI — Manage its ComfyUI remotely: models and packs are that PC’s job, not this one’s
-  studio.remoteManage = () => remoteManageOn(studio.comfy.url)
   // Settings → Your PC → AMD crash guard (GitHub #94, amdcrash.js): on unless turned off; only acts on Windows with an AMD card
   studio.amdCrashGuard = () => readSettings(BASE).amdCrashGuard !== false
   // Settings → Your PC → Latent upscaler (remote.js upscalerPick): 2D when its model is here, else 3D
@@ -463,7 +460,11 @@ function makeStudio() {
   // nothing of IV Studio's own holds the GPU while ComfyUI renders (see Studio.makeRoom)
   studio.beforeRender = () => (describer?.pause(), voices?.release())
   // Unload before renders (GitHub #98): the OpenAI-compatible writer's server (Strata) lets its model go, if asked
-  studio.releaseWriter = () => releaseWriterServer(writerUnloadOf(readSettings(BASE)), { gpuFree: unloadGpuFree })
+  // now: One thing at a time asks after each turn of thinking, whether or not Unload before renders is on
+  studio.releaseWriter = ({ now = false } = {}) => {
+    const w = writerUnloadOf(readSettings(BASE))
+    return releaseWriterServer({ ...w, unload: w.unload || (now && w.provider === 'openai') }, { gpuFree: unloadGpuFree, onlyHere: now && !w.unload })
+  }
   // Seedance and other partner nodes: the person's Comfy.org key, read when a render needs it (never sent to the window)
   studio.partnerKey = () => unseal(readSettings(BASE).comfyApiKey)
   // MAGI-2 (magi.js): the person's Higgsfield API key, read only here when a render needs it (never sent to the window,
@@ -477,8 +478,8 @@ function makeStudio() {
   }
   // soft mouth on video references (softmouth.js), with Shinobi's Python and the face models
   studio.softMouth = (file) => (softMouth ? softMouth.make(file) : Promise.reject(new Error('Soft mouth isn’t ready yet.')))
-  if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, remoteManage: () => remoteManageOn(studio.comfy.url), onUpdate: (u) => send('models:update', u), optInOk: (n) => !!studio.optInOk?.(n) })
-  if (!recInstaller?.running) recInstaller = new ModelInstaller({ comfy: new Comfy(s.comfyUrl), manifest: recommendedManifest(), remoteManage: () => remoteManageOn(s.comfyUrl), onUpdate: (u) => send('recommended:update', u) })
+  if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, onUpdate: (u) => send('models:update', u), optInOk: (n) => !!studio.optInOk?.(n) })
+  if (!recInstaller?.running) recInstaller = new ModelInstaller({ comfy: new Comfy(s.comfyUrl), manifest: recommendedManifest(), onUpdate: (u) => send('recommended:update', u) })
   stopWatch = studio.watch((msg) => {
     if (msg.type === 'progress' || msg.type === 'executing' || msg.type === 'executed' || msg.type === 'execution_success' || msg.type === 'execution_error') pump()
     // a live preview step: to the window, keyed by the prompt (the shot page and the queue match it to their job)
@@ -554,6 +555,7 @@ function createWindow() {
     return { action: 'deny' }
   })
   win.once('ready-to-show', () => win.show())
+  win.webContents.once('did-finish-load', () => setTimeout(() => warnAboutProgramFolder().catch(() => {}), 1500))
   // A window whose page crashed, or whose graphics process did (seen as a blank window on a low-end PC), loads
   // itself again instead of staying blank; at most once in 30 s, so a crash that repeats doesn't loop. Each one is
   // noted in logs\window.log in the data folder.
@@ -719,6 +721,24 @@ function mcpCommand() {
 // folder for this run, or quit. Returns false when IV Studio is restarting or quitting.
 function missingDataFolder() {
   if (!LOCATION.missing) return true
+  // it was inside the program folder, where updates up to 1.3.1 deleted it: say so, and don't blame a drive
+  if (atRisk(LOCATION.dir)) {
+    const old = oldCopy(LOCATION.defaultDir, LOCATION.dir)
+    const pick = dialog.showMessageBoxSync({
+      type: 'warning',
+      title: 'IV Studio',
+      message: 'IV Studio’s data folder is gone',
+      detail: `Your projects, voices and settings were in\n${LOCATION.dir}\nThat’s inside the folder IV Studio is installed in, and an earlier update may have deleted it.\n\nIf you have a backup, copy it back to that place and press Try again. Then move it out of there in Settings → Data folder.\n\n${old ? `The copy from before you moved it is still in ${old.dir}. Use the default folder opens that one` : `Use the default folder starts from ${LOCATION.defaultDir}`} from now on.`,
+      buttons: ['Try again', 'Use the default folder', 'Quit'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true
+    })
+    if (pick === 1) forgetPointer(LOCATION.defaultDir)
+    if (pick !== 2) app.relaunch()
+    app.exit(0)
+    return false
+  }
   const r = dialog.showMessageBoxSync({
     type: 'warning',
     title: 'IV Studio',
@@ -733,6 +753,22 @@ function missingDataFolder() {
   if (r === 0) app.relaunch()
   app.exit(0)
   return false
+}
+
+// Data moved into the program folder (1.3.1 and earlier allowed it) is said once, with the way out.
+async function warnAboutProgramFolder() {
+  if (LOCATION.source !== 'moved' || LOCATION.missing || !atRisk(LOCATION.dir) || !warnOnce(LOCATION.defaultDir)) return
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    title: 'IV Studio',
+    message: 'Move your data folder somewhere safer',
+    detail: `Your projects, voices and settings are in\n${LOCATION.dir}\nThat’s inside the folder IV Studio is installed in. This version keeps it through updates, but going back to an older one could delete it.\n\nMove it to another folder in Settings → Data folder.`,
+    buttons: ['Open Settings', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  })
+  if (response === 0 && win && !win.isDestroyed()) win.webContents.send('app:open', { kind: 'settings', id: 'data' })
 }
 
 app.whenReady().then(async () => {
@@ -798,12 +834,10 @@ app.whenReady().then(async () => {
   const examplesDir = path.join(resourcesDir(path.join(app.getAppPath(), 'resources')), 'examples')
   handle('app:info', () => ({ examplesDir, version: app.getVersion(), platform: process.platform, dataDir: DATA, dataSource: LOCATION.missing ? 'default' : LOCATION.source, portable: PORTABLE, mcp: mcpCommand(), testCopy: TEST_COPY, incognito: INCOGNITO, localOnly: incogData.localOnly(), links }))
   // The window never sees the Comfy.org or Civitai key, only whether one is saved.
-  // CIVITAI_API_KEY in the environment (the container's .env) works when no key was saved in Settings
-  const civitaiEnvKey = () => String(process.env.CIVITAI_API_KEY || '').trim() || null
   const publicSettings = (s) => {
     // IV Cloud's sign-in token stays here too: the window sees only hasIvCloudToken
     const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, ivCloudToken, openaiKey, openaiHeaders, openaiUnloadKey, higgsfieldKey, openrouterKey, falKey, incognitoTicket: _it, ...rest } = s
-    return publicGuard({ ...rest, hasIvCloudToken: !!ivCloudToken, hasOpenrouterKey: !!openrouterKey, hasFalKey: !!falKey, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey || !!civitaiEnvKey(), civitaiKeyFromEnv: !civitaiKey && !!civitaiEnvKey(), hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders, hasOpenaiUnloadKey: !!openaiUnloadKey })
+    return publicGuard({ ...rest, hasIvCloudToken: !!ivCloudToken, hasOpenrouterKey: !!openrouterKey, hasFalKey: !!falKey, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders, hasOpenaiUnloadKey: !!openaiUnloadKey })
   }
   const comfyKey = () => unseal(readSettings(BASE).comfyApiKey)
   // Anonymous usage counting and the cloud beta signup (usage.js): both off until the person says yes. A test copy
@@ -1260,15 +1294,13 @@ app.whenReady().then(async () => {
   handle('images:saveMask', (dataUrl) => images.saveMask(dataUrl))
   handle('images:lastFrame', (opts) => images.lastFrame(opts))
   // ---------- LoRAs: Civitai's H3 LoRAs and the ones on this PC ----------
-  civitai = new Civitai({ dataDir: DATA, comfy: new Comfy(readSettings(BASE).comfyUrl), key: () => unseal(readSettings(BASE).civitaiKey) || civitaiEnvKey(), mature: () => !!readSettings(BASE).civitaiMature, onProgress: (u) => send('loras:progress', u), onScanProgress: (u) => send('loras:scanProgress', u) })
-  handle('loras:meta', () => ({ tags: LORA_TAGS, sorts: LORA_SORTS, families: LORA_FAMILIES, sites: CIVITAI_SITES, mature: !!readSettings(BASE).civitaiMature, hasKey: !!readSettings(BASE).civitaiKey || !!civitaiEnvKey() }))
+  civitai = new Civitai({ dataDir: DATA, comfy: new Comfy(readSettings(BASE).comfyUrl), key: () => unseal(readSettings(BASE).civitaiKey), mature: () => !!readSettings(BASE).civitaiMature, onProgress: (u) => send('loras:progress', u) })
+  handle('loras:meta', () => ({ tags: LORA_TAGS, sorts: LORA_SORTS, families: LORA_FAMILIES, sites: CIVITAI_SITES, mature: !!readSettings(BASE).civitaiMature, hasKey: !!readSettings(BASE).civitaiKey }))
   handle('loras:search', (opts) => civitai.search(opts))
   handle('loras:model', (id) => civitai.model(id))
   handle('loras:download', (opts) => civitai.download(opts))
   handle('loras:downloads', () => civitai.downloadState())
   handle('loras:yours', () => civitai.yours())
-  handle('loras:scan', () => civitai.scan())
-  handle('loras:scanState', () => civitai.scanState())
   handle('loras:identify', (name) => civitai.identify(name))
   handle('loras:prefs', (name, patch) => civitai.setPrefs(name, patch))
   // the Recommended shelf: tested H3 LoRAs, pinned, downloaded by the same installer as Setup's models
@@ -2165,7 +2197,9 @@ app.whenReady().then(async () => {
   }
   handle('cloud:uploadCharacters', () => cloudTask('uploading characters', async () => (await uploadModalCharacters()) || []))
   // ---------- cloud on RunPod (the user's own account; runpod.js) ----------
-  const runpod = new RunPod({ resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')), key: () => unseal(readSettings(BASE).runpodKey), onLog: (line) => send('cloud:log', line) })
+  // a test copy can talk to a stand-in RunPod instead of the real one (it costs money there)
+  const runpodApi = (TEST_COPY && process.env.IV_STUDIO_RUNPOD_API) || undefined
+  const runpod = new RunPod({ api: runpodApi, resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')), key: () => unseal(readSettings(BASE).runpodKey), onLog: (line) => send('cloud:log', line) })
   // character training on RunPod uses the same account
   if (trainings) trainings.runpod = runpod
   const saveRunpod = (patch) => writeSettings({ runpod: { ...(readSettings(BASE).runpod || {}), ...patch } }, BASE)
@@ -2174,7 +2208,7 @@ app.whenReady().then(async () => {
     const k = String(key || '').trim()
     if (!k) return (writeSettings({ runpodKey: null }, BASE), { hasKey: false })
     if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
-    await new RunPod({ resourcesDir: runpod.resourcesDir, key: () => k }).check() // a wrong key is refused before it's kept
+    await new RunPod({ api: runpodApi, resourcesDir: runpod.resourcesDir, key: () => k }).check() // a wrong key is refused before it's kept
     writeSettings({ runpodKey: seal(k) }, BASE)
     return { hasKey: true }
   })
@@ -2353,7 +2387,7 @@ app.whenReady().then(async () => {
       const r = readSettings(BASE).runpod || {}
       const vol = r.volumeId ? await runpod.volume(r.volumeId) : null
       if (!vol?.size) return null
-      return roomOnVolume({ sizeGb: vol.size, usedBytes: prep().usedBytes(), bytes, perGbMonth: VOLUME_PER_GB_MONTH })
+      return roomOnVolume({ sizeGb: vol.size, usedBytes: prep().usedBytes(), bytes, perGbMonth: volumePerGbMonth(vol) })
     },
     grow: (toGb) => runpod.growVolume(readSettings(BASE).runpod.volumeId, toGb)
   })
@@ -2779,7 +2813,7 @@ app.whenReady().then(async () => {
     // you and your agent (Settings → You and your agent)
     if (typeof agentName === 'string') patch.agentName = agentName.trim().slice(0, 40)
     if (typeof userName === 'string') patch.userName = userName.trim().slice(0, 40)
-    if (['claude', 'codex', 'hermes', 'local'].includes(chatEngine)) patch.chatEngine = chatEngine
+    if (['claude', 'codex', 'hermes', 'local', 'openrouter'].includes(chatEngine)) patch.chatEngine = chatEngine
     if (typeof plainWords === 'boolean') patch.plainWords = plainWords
     if (typeof highContrast === 'boolean') patch.highContrast = highContrast
     // the welcome setup's "When a render is ready" (renders.js READY_FX)
@@ -3058,6 +3092,7 @@ app.whenReady().then(async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Where finished videos go', defaultPath: videosDir(), properties: ['openDirectory', 'createDirectory'] })
     if (r.canceled || !r.filePaths[0]) return null
     const dir = r.filePaths[0]
+    if (refuseProgram(dir)) throw new Error(refuseProgram(dir))
     fs.mkdirSync(dir, { recursive: true })
     fs.accessSync(dir, fs.constants.W_OK)
     writeSettings({ videosFolder: dir }, BASE)
@@ -3068,12 +3103,12 @@ app.whenReady().then(async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Where to put ComfyUI', properties: ['openDirectory', 'createDirectory'] })
     return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
   })
-  handle('comfy:installCheck', async ({ folder, size } = {}) => checkFolder(folder, { size, freeOf: freeBytes }))
+  handle('comfy:installCheck', async ({ folder, size } = {}) => checkFolder(folder, { size, freeOf: freeBytes, refuse: refuseProgram }))
   handle('comfy:install', async ({ folder } = {}) => {
     const { build, asset } = await installPlan()
     if (!build.ok) throw new Error(build.reason)
     if (!asset || asset.error) throw new Error(asset?.error || 'Couldn’t find ComfyUI’s download.')
-    const problem = checkFolder(folder, { size: asset.size, freeOf: freeBytes })
+    const problem = checkFolder(folder, { size: asset.size, freeOf: freeBytes, refuse: refuseProgram })
     if (problem) throw new Error(problem)
     const dir = await comfyInstaller.install({ folder, asset })
     // IV Studio starts it the way it starts any ComfyUI: with the folder's run_nvidia_gpu.bat
@@ -3103,13 +3138,14 @@ app.whenReady().then(async () => {
       : LOCATION.source === 'env'
         ? 'IV_STUDIO_DATA sets the data folder on this PC, so it can’t be moved from here.'
         : 'The data folder can’t be moved from this copy.'
-  const target = (picked) => chooseTarget(picked, { from: BASE, defaultDir: LOCATION.defaultDir })
+  const target = (picked) => chooseTarget(picked, { from: BASE, defaultDir: LOCATION.defaultDir, program: PROGRAM })
   handle('data:info', () => ({
     dir: BASE,
     source: LOCATION.missing ? 'default' : LOCATION.source,
     defaultDir: LOCATION.defaultDir,
     moved: LOCATION.missing ? LOCATION.dir : null,
     portable: PORTABLE,
+    atRisk: !LOCATION.missing && atRisk(BASE),
     canMove: canMove(),
     whyNot: canMove() ? null : whyNot(),
     moving,
@@ -3172,7 +3208,7 @@ app.whenReady().then(async () => {
   const comfyChecker = new ComfyChecker({
     studio: liveStudio,
     comfyUp,
-    isLocal: comfyMine,
+    isLocal: (url) => readSettings(BASE).target !== 'cloud' && isLocalUrl(url),
     launcher: () => launcherFor(readSettings(BASE)),
     folder: comfyFolder,
     idle: async () => {
@@ -3389,15 +3425,17 @@ app.whenReady().then(async () => {
   // A test copy can stand in a Hermes ACP server too (IV_STUDIO_TEST_HERMES: a command line).
   // Local AI (localchat.js): Ollama on this PC, or an Ollama elsewhere set in Settings → Prompt writer
   const localFound = () => ollamaExe() || (!ollamaIsLocal() ? 'remote' : null)
+  // OpenRouter is there once its key is saved (Settings → Providers)
+  const openrouterFound = () => (readSettings(BASE).openrouterKey ? 'openrouter' : null)
   const chatFound = () => {
-    if (TEST_COPY && process.env.IV_STUDIO_TEST_CHAT) return { claude: process.env.IV_STUDIO_TEST_CHAT, codex: null, hermes: process.env.IV_STUDIO_TEST_HERMES || null, local: localFound() }
+    if (TEST_COPY && process.env.IV_STUDIO_TEST_CHAT) return { claude: process.env.IV_STUDIO_TEST_CHAT, codex: null, hermes: process.env.IV_STUDIO_TEST_HERMES || null, local: localFound(), openrouter: openrouterFound() }
     const { env, home } = agentHome()
-    return { ...agentsFound(), hermes: (TEST_COPY && process.env.IV_STUDIO_TEST_HERMES) || findHermes(env, home), local: localFound() }
+    return { ...agentsFound(), hermes: (TEST_COPY && process.env.IV_STUDIO_TEST_HERMES) || findHermes(env, home), local: localFound(), openrouter: openrouterFound() }
   }
   const chatPreferred = (found) => {
     const s = readSettings(BASE)
-    if (['claude', 'codex', 'hermes', 'local'].includes(s.chatEngine) && found[s.chatEngine]) return s.chatEngine
-    return ['claude', 'codex'].includes(s.promptEngine) && found[s.promptEngine] ? s.promptEngine : found.claude ? 'claude' : found.codex ? 'codex' : found.hermes ? 'hermes' : found.local ? 'local' : null
+    if (['claude', 'codex', 'hermes', 'local', 'openrouter'].includes(s.chatEngine) && found[s.chatEngine]) return s.chatEngine
+    return ['claude', 'codex'].includes(s.promptEngine) && found[s.promptEngine] ? s.promptEngine : found.claude ? 'claude' : found.codex ? 'codex' : found.hermes ? 'hermes' : found.local ? 'local' : found.openrouter ? 'openrouter' : null
   }
   // The spending limit (spending.js): the chat's MCP server asks this desk before a paid step, and borrows the
   // Comfy.org key from it, with a token that only lives as long as one chat turn.
@@ -3447,26 +3485,72 @@ app.whenReady().then(async () => {
   const chatEngine = (engine) => {
     const found = chatFound()
     const e = engine || chatPreferred(found)
-    if (!e || !AGENT_NAMES[e]) throw new Error('Install Claude, ChatGPT, Hermes or Ollama (for Local AI) first: the chat uses your own.')
-    if (!found[e]) throw new Error(`${AGENT_NAMES[e]} isn't installed on this PC.`)
+    if (!e || !AGENT_NAMES[e]) throw new Error('Install Claude, ChatGPT, Hermes or Ollama (for Local AI) first, or add an OpenRouter key in Settings → Providers: the chat uses your own.')
+    if (!found[e]) throw new Error(e === 'openrouter' ? 'Add your OpenRouter key in Settings → Providers first.' : `${AGENT_NAMES[e]} isn't installed on this PC.`)
     return e
   }
   handle('chat:status', () => {
     const found = chatFound()
     const s = readSettings(BASE)
-    return { installed: { claude: !!found.claude, codex: !!found.codex, hermes: !!found.hermes, local: !!found.local }, localModel: s.localChatModel || s.ollamaModel || '', preferred: chatPreferred(found), chat: chatView(), chats: listChats(chatsRoot).slice(0, 20), agentName: (s.agentName || '').trim(), userName: (s.userName || '').trim() }
+    return { installed: { claude: !!found.claude, codex: !!found.codex, hermes: !!found.hermes, local: !!found.local, openrouter: !!found.openrouter }, localModel: s.localChatModel || s.ollamaModel || '', preferred: chatPreferred(found), chat: chatView(), chats: listChats(chatsRoot).slice(0, 20), agentName: (s.agentName || '').trim(), userName: (s.userName || '').trim() }
   })
   // the chat's model picker (chatmodels.js): every model each agent on this PC can chat on, and what each is set to
+  const DAY = 24 * 60 * 60 * 1000
+  let orModels = { at: 0, list: [], error: '' } // OpenRouter's public list, kept an hour
+  const loadOrModels = async (force = false) => {
+    if (!force && orModels.list.length && Date.now() - orModels.at < 60 * 60 * 1000) return
+    try {
+      orModels = { at: Date.now(), list: chatModelsOf(await openrouterModels()), error: '' }
+    } catch (e) {
+      orModels = { ...orModels, error: e.message }
+    }
+  }
   const chatModelsNow = async () => {
     const found = chatFound()
     const installed = { claude: !!found.claude, codex: !!found.codex, hermes: !!found.hermes, local: !!found.local }
-    const ollama = installed.local ? await ollamaStatus().catch(() => null) : null
-    return chatModelGroups({ installed, ollamaModels: (ollama?.models || []).map((m) => m.name) })
+    const [ollama] = await Promise.all([installed.local ? ollamaStatus().catch(() => null) : null, found.openrouter ? loadOrModels() : null])
+    const tools = ollama?.models?.length ? await ollamaTools(ollama.models) : {}
+    return chatModelGroups({
+      installed,
+      ollamaModels: (ollama?.models || []).map((m) => ({ name: m.name, tools: tools[m.name] })),
+      hermes: readHermesModels(BASE),
+      openrouter: { hasKey: !!found.openrouter, models: orModels.list }
+    })
   }
-  handle('chat:models', async () => {
+  // The lists that agents keep themselves, asked again in the background when they're a day old (force: the person
+  // pressed Refresh models). Hermes takes up to half a minute; the picker shows what it has and fills in when it's told.
+  // Not in Incognito's Local only (both ask online), and a test copy with stand-in agents leaves the real ones alone.
+  const listing = { hermes: null, codex: null }
+  const listingError = { hermes: '' }
+  let hermesTried = 0 // a Hermes that can't list isn't asked again for ten minutes unless the person asks
+  const refreshLists = (force = false) => {
+    if (incogData.localOnly()) return
+    const found = chatFound()
+    const told = () => send('chat:modelsChanged', { listing: { hermes: !!listing.hermes, codex: !!listing.codex } })
+    if (found.hermes && !listing.hermes && (force || (Date.now() - (readHermesModels(BASE)?.at || 0) > DAY && Date.now() - hermesTried > 10 * 60 * 1000))) {
+      hermesTried = Date.now()
+      const cwd = path.join(chatsRoot, 'hermes-list')
+      fs.mkdirSync(cwd, { recursive: true })
+      listing.hermes = listHermesModels({ exe: found.hermes, cwd })
+        .then((h) => (saveHermesModels(BASE, h), (listingError.hermes = '')), (e) => (listingError.hermes = e.message))
+        .finally(() => ((listing.hermes = null), told()))
+    }
+    const { env, home } = agentHome()
+    if (found.codex && !process.env.IV_STUDIO_TEST_CHAT && !listing.codex && (force || Date.now() - codexModelsAt(env, home) > DAY)) {
+      listing.codex = refreshCodexModels(found.codex, { env }).finally(() => ((listing.codex = null), told()))
+    }
+  }
+  const openrouterFor = (model, key) => {
+    const m = orModels.list.find((x) => x.id === model)
+    return { key, see: !!m?.vision, window: m?.context || null }
+  }
+  handle('chat:models', async ({ refresh = false } = {}) => {
+    refreshLists(!!refresh)
+    // ChatGPT's answer comes in a second or two: worth waiting for when the person asked
+    if (refresh) await Promise.all([listing.codex, readSettings(BASE).openrouterKey ? loadOrModels(true) : null])
     const s = readSettings(BASE)
     const groups = await chatModelsNow()
-    return { groups, choices: Object.fromEntries(groups.map((g) => [g.engine, chatChoice(s, g.engine)])), localDefault: s.ollamaModel || '' }
+    return { groups, listing: { hermes: !!listing.hermes, codex: !!listing.codex }, errors: { hermes: listingError.hermes, openrouter: orModels.error }, choices: Object.fromEntries(groups.map((g) => [g.engine, chatChoice(s, g.engine)])), localDefault: s.ollamaModel || '' }
   })
   // a pick from the picker: checked against what the model really takes, then kept for the next message (the same
   // conversation goes on with a new model; another agent starts a new chat in ChatPanel first)
@@ -3510,7 +3594,7 @@ app.whenReady().then(async () => {
     if (agentRun && agentRun.state().status === 'running') throw new Error(`${agentRun.state().name} is making the Dashboard idea. Wait for it, or stop it there.`)
     if (!chat) chat = newChat({ id: chatId(), engine: chatEngine(engine) })
     const exe = chatFound()[chat.engine]
-    if (!exe) throw new Error(`${chat.name} isn't installed on this PC.`)
+    if (!exe) throw new Error(chat.engine === 'openrouter' ? 'Add your OpenRouter key in Settings → Providers first.' : `${chat.name} isn't installed on this PC.`)
     const current = chat
     // Codex doesn't report its window: its models cache does (harness.js codexWindow)
     if (current.engine === 'codex') {
@@ -3560,6 +3644,8 @@ app.whenReady().then(async () => {
       context: fullContext,
       mcp: mcpCommand(),
       model: current.engine === 'local' ? s.localChatModel || s.ollamaModel || '' : chatChoice(s, current.engine).model,
+      home: current.engine === 'hermes' ? readHermesModels(BASE)?.current || '' : '',
+      cloud: current.engine === 'openrouter' ? openrouterFor(chatChoice(s, 'openrouter').model, unseal(s.openrouterKey)) : null,
       // the effort and speed picked in the chat's model picker (Claude Code and Codex only)
       effort: chatChoice(s, current.engine).effort,
       speed: chatChoice(s, current.engine).speed,
@@ -3568,6 +3654,8 @@ app.whenReady().then(async () => {
       names: { agentName: s.agentName, userName: s.userName },
       extraEnv,
       onEvent: (e) => {
+        // Hermes lists its models with every message: the picker keeps the newest
+        if (e.type === 'models') return void saveHermesModels(BASE, e)
         // show_in_app: the window goes there and lights it up (App.jsx)
         if (e.type === 'show') send('chat:show', e.show)
         applyChatEvent(current, e)
@@ -4284,7 +4372,7 @@ app.whenReady().then(async () => {
   })
   // Report a problem (src/service/report.js): one small text file for a GitHub issue, scrubbed of anything private. The
   // window shows the exact text first; Save and Copy use that same text, kept here, so what is saved is what was read.
-  // Nothing is sent anywhere: Open GitHub issues only opens the new-issue page in the browser.
+  // None of these send anything: Open GitHub issues only opens the new-issue page in the browser. Send feedback, below, does.
   let lastReport = null
   handle('report:make', async ({ failure = null, leaveOutModels = false } = {}) => {
     const hardware = await scanHardware({ electronGpu: await app.getGPUInfo('complete').catch(() => null) }).catch(() => null)
@@ -4305,6 +4393,14 @@ app.whenReady().then(async () => {
     if (!lastReport) throw new Error('Make the report first.')
     clipboard.writeText(lastReport)
     return true
+  })
+  // Send feedback (src/service/feedback.js): emailed to IV Studio's maker when the person presses Send. The report that goes
+  // along is the one the window showed (lastReport), never one made here unseen. A test copy only ever sends to
+  // IV_FEEDBACK_URL (a local stand-in).
+  const feedback = createFeedback({ app: 'iv-studio', version: app.getVersion(), platform: `${process.platform} ${os.release()}`, url: TEST_COPY ? process.env.IV_FEEDBACK_URL || 'http://127.0.0.1:9/iv-app-feedback' : undefined })
+  handle('feedback:send', ({ kind, message, email, withReport = false } = {}) => {
+    if (incogData.localOnly()) return { ok: false, error: 'Local only is on, so nothing leaves this PC. Turn it off to send this.' }
+    return feedback.send({ kind, message, email }, withReport ? lastReport : null)
   })
   handle('report:openIssues', () => {
     shell.openExternal(REPORT_ISSUES_URL)
@@ -4394,7 +4490,7 @@ app.whenReady().then(async () => {
     launcher: () => launcherFor(readSettings(BASE)),
     folder: () => readSettings(BASE).comfyFolder || null,
     comfyUp,
-    isLocal: comfyMine,
+    isLocal: (url) => readSettings(BASE).target !== 'cloud' && isLocalUrl(url),
     busy,
     install: () => updater.install(),
     dataDir: DATA,
@@ -4460,8 +4556,7 @@ app.whenReady().then(async () => {
     loadPage,
     leave: () => switchIncognito(false),
     busy: () => [...busy(), pending.size && 'a render is running', (trainings?.active || trainQueue.busy()) && 'a character is training'].filter(Boolean),
-    handle,
-    send // the guard's events cross the sinks too: desktop windows and the browser (src/service/webbridge.js)
+    handle
   })
   createWindow()
   // Start ComfyUI when IV Studio opens (Settings → ComfyUI), only for a ComfyUI on this PC that isn't up yet.

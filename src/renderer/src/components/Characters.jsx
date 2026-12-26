@@ -1533,7 +1533,7 @@ function Train({ t, act, meta, log, go, trainingId, next, pcCanTrain, notify }) 
                   {w === 'local'
                     ? 'On your graphics card. A few hours; don’t render meanwhile.'
                     : w === 'runpod'
-                      ? 'Your RunPod account, by the second. Its storage costs about $5.60 a month while it’s kept.'
+                      ? 'Your RunPod account, by the second. Its storage costs about $7 to $11 a month while it’s kept.'
                       : 'Your Modal account, by the second. Theo trained here in 56 minutes for about $4.10.'}
                 </p>
               </button>

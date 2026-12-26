@@ -79,7 +79,7 @@ export const PROVIDER_ORDER = ['comfy', 'hf-plan', 'hf-key', 'fal', 'openrouter'
 // list it, 2026-12-08). Kling 4.5 (service/kling.js) and Muse Video 2 (service/muse.js), 2026-12-17: the Higgsfield plan
 // or a fal.ai key (Higgsfield's API and Comfy's partner nodes don't offer them).
 export const MODELS = [
-  { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', good: 'Any shot, with your own characters’ faces and voices', sample: { file: 'model-h3.mp4', what: 'Two people over a letter, the camera easing in (a real H3 take on this PC).' }, local: true, characters: 'lora', routes: [] },
+  { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', good: 'Any shot, with your own characters’ faces and voices', sample: { file: 'model-h3.mp4', what: 'A camper van jumps a desert dune (a real H3 take on this PC).' }, local: true, characters: 'lora', routes: [] },
   {
     id: 'magi2',
     name: 'MAGI-2',
@@ -137,7 +137,7 @@ export const MODELS = [
     name: 'Muse Video 2',
     note: 'Meta’s model: 720p with sound, 4 to 30 s, carries clips on and edits them',
     good: 'Carrying a clip on, with sound, and swapping people in a clip',
-    sample: { file: 'model-muse2.mp4', what: 'Tess runs in from the rain and orders two coffees (a real Muse Video 2 take, carrying on the Seedance one, 720p).' },
+    sample: { file: 'model-muse2.mp4', what: 'A woman in a red jacket turns to the light and back with a smile (a real Muse Video 2 take, 720p).' },
     characters: 'pictures',
     routes: [
       { payer: 'plan', provider: 'hf-plan' },

@@ -4,6 +4,8 @@
 // own LoRAs and RefMods wait for IV Cloud to take them as uploads (server Task B6). Anything else goes to IV Cloud,
 // whose graph check answers for itself (graph_rejected, its problems in words: ivcloud.js).
 
+import { castLoraNames } from './castloras.js'
+
 export const OWN_LORAS_ON_IVCLOUD = "Your own LoRAs and RefMods don't run on IV Cloud yet. Use this PC or your own cloud."
 export const COMFY_CREDITS_ON_IVCLOUD = "Comfy credits (partner nodes) don't run on IV Cloud. Use this PC or your own cloud."
 
@@ -45,6 +47,8 @@ export function ownModelsIn(graph, listed = [], stock = new Set()) {
       else if (!/Apply/.test(cls)) refmods = true
       continue
     }
+    // several characters, each with their own LoRA (castloras.js)
+    if (cls === 'IVH3Cast' || /CastCanvas/.test(cls)) loras.push(...castLoraNames(node.inputs).filter((n) => !known(n)))
     for (const [k, v] of Object.entries(node?.inputs || {})) {
       if (typeof v !== 'string') continue
       if (LORA_LOADERS.has(cls) && k === 'lora_name' && !NONE.has(v) && !known(v)) loras.push(v)

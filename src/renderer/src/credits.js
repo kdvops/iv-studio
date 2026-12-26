@@ -30,7 +30,7 @@ export const CREDITS = [
       { name: 'MiniMax H3 Image', covers: ['h3image', 'h3image_vae', 'image:h3image'], by: 'MiniMax', use: 'Big pictures (4 to 16 MP) and edits with up to 16 pictures', licence: 'MiniMax-H3-Image Community License', url: 'https://huggingface.co/MiniMaxAI/MiniMax-H3-Image', note: 'ComfyUI’s packaging by Comfy Org.' },
       { name: 'ChatGPT Images', covers: ['image:chatgpt'], by: 'OpenAI', use: 'Pictures and picture edits made by ChatGPT on your own ChatGPT plan', licence: 'OpenAI’s terms and usage policies', url: 'https://chatgpt.com/codex' },
       { name: 'Krea 2', covers: ['image:krea2', 'krea2_unet', 'qwen3vl_4b_te'], by: 'Krea', use: 'Pictures and picture edits', url: 'https://www.krea.ai' },
-      { name: 'Qwen Image 2.1', covers: ['image:qwen21', 'qwen21_unet', 'qwen21_vae'], by: 'Qwen (Alibaba)', use: 'Picture edits, place angles and reframing pictures', licence: 'Apache-2.0', url: 'https://huggingface.co/Qwen' },
+      { name: 'Qwen Image 2.1', covers: ['image:qwen21', 'qwen21_unet', 'qwen21_vae'], by: 'Qwen (Alibaba)', use: 'Picture edits, place angles and reframing pictures', licence: 'Qwen Research License (non-commercial)', url: 'https://huggingface.co/Qwen/Qwen-Image-2.1' },
       { name: 'QMA camera angles LoRA', covers: ['qma'], by: 'gribbliest', use: 'More angles of a place in Projects', licence: 'Apache-2.0', url: 'https://huggingface.co/gribbliest/qwen-image-2.1-qma-camera-angles' },
       { name: 'Qwen Image 2.1 outpaint LoRA', by: 'ausboss', use: 'Reframing a picture to a new shape', url: 'https://huggingface.co/ausboss' },
       { name: 'Z-Image Turbo', covers: ['zimage', 'zimage_te', 'zimage_vae', 'image:zimage'], use: 'Character design stills and pictures', licence: 'Apache-2.0', url: 'https://huggingface.co/Comfy-Org/Z-Image-Turbo' },
@@ -110,7 +110,8 @@ export const CREDITS = [
       { name: 'Viggle Remake nodes and prompt guide', by: 'Viggle AI', use: 'Replace (Remake)', licence: 'Apache-2.0', url: 'https://huggingface.co/Viggle/Viggle-Remake/tree/main/comfyui/ComfyUI-Viggle-Remake' },
       { name: 'ComfyUI-LTXVideo', by: 'Lightricks', use: 'Dub, VFX and SDR to HDR', url: 'https://github.com/Lightricks/ComfyUI-LTXVideo' },
       { name: 'ComfyUI-H3-ContactSheet', by: 'matlowai', use: 'Turnaround sheets: packs five pictures into one H3 run and decodes them', licence: 'GPL-3.0', url: 'https://github.com/matlowai/ComfyUI-H3-ContactSheet' },
-      { name: 'IV Studio nodes', by: 'Infinite Variance', use: 'The latent cache, picks that survive restarts, the shot list', licence: 'MIT', url: 'https://github.com/hollisorg/iv-studio/tree/main/resources/comfy-nodes/ComfyUI-IV-Studio' }
+      { name: 'ComfyUI-AusBoss', by: 'ausboss', use: 'Cast Canvas: several characters in one Krea 2 or Moss picture, each with their own LoRA. Its idea and stand-in layer are also behind the same thing for H3', licence: 'MIT', url: 'https://github.com/ausboss/ComfyUI-AusBoss' },
+      { name: 'IV Studio nodes', by: 'Infinite Variance', use: 'The latent cache, picks that survive restarts, the shot list, a LoRA per person in an H3 shot', licence: 'MIT', url: 'https://github.com/hollisorg/iv-studio/tree/main/resources/comfy-nodes/ComfyUI-IV-Studio' }
     ]
   },
   {

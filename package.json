@@ -1,7 +1,7 @@
 {
   "name": "iv-studio",
   "productName": "IV Studio",
-  "version": "1.3.0",
+  "version": "1.3.2",
   "description": "Infinite Variance studio for MiniMax H3: hunt previews, pick one, finish at 2 MP with DLSS. Built on ComfyUI, with an MCP server for agents.",
   "author": "Infinite Variance",
   "license": "MIT",
@@ -12,9 +12,6 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "web": "electron-vite build && node scripts/run-web.cjs",
-    "web:build": "electron-vite build",
-    "web:start": "node scripts/run-web.cjs",
     "test": "node test/graph-parity.mjs",
     "dist": "electron-vite build && electron-builder --win --x64 --publish never",
     "dist:win-release": "node scripts/windows-release.cjs",
@@ -22,7 +19,10 @@
     "dist:win-release:portable": "node scripts/windows-release.cjs --portable",
     "release": "node scripts/windows-release.cjs --publish",
     "dist:linux": "electron-vite build && electron-builder --linux --x64 --publish never",
-    "dist:mac": "node scripts/mac-ffmpeg.mjs && electron-vite build && electron-builder --mac --publish never"
+    "dist:mac": "node scripts/mac-ffmpeg.mjs && electron-vite build && electron-builder --mac --publish never",
+    "web": "electron-vite build && node scripts/run-web.cjs",
+    "web:build": "electron-vite build",
+    "web:start": "node scripts/run-web.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -47,7 +47,7 @@
   "build": {
     "appId": "ai.infinitevariance.studio",
     "productName": "IV Studio",
-    "copyright": "Â© 2026 Infinite Variance",
+    "copyright": "\u00c2\u00a9 2026 Infinite Variance",
     "directories": {
       "output": "dist",
       "buildResources": "build"

@@ -29,6 +29,7 @@ const settle = async (k = 5) => {
 }
 
 // a stand-in ComfyUI (its queue, and every free asked of it) and a film with three shots: 1 and 3 free, 2 paid
+const released = [] // every ask for a writer's own server (LM Studio) to let its model go
 function film({ on = true, engine = 'local', remote = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-lowmem-'))
   const log = []
@@ -45,6 +46,7 @@ function film({ on = true, engine = 'local', remote = false } = {}) {
   films.directorEvery = 60000
   films.idleEvery = 5
   films.unloadWriter = async () => log.push('unload')
+  studio.releaseWriter = async (o) => void released.push(o)
   let p = films.create({ name: 'Morning Kiln', script: 'EXT. POTTERY YARD - DAWN\n\nTess opens the kiln.\n' })
   const sc = p.scenes[0]
   let prev = null
@@ -221,6 +223,10 @@ await ok('wired: the setting is off by default, in Settings → Your PC, and the
   assert.match(main, /oneAtATime: \(\) => !!readSettings\(BASE\)\.oneAtATime/)
   assert.match(main, /productions\.thinking \? 'Waiting while the director thinks/)
   assert.match(read('../src/mcp/server.js'), /new Productions\(\{ oneAtATime: \(\) => !!readSettings\(BASE\)\.oneAtATime/)
+})
+
+await ok('after a turn of thinking, a writer on its own server (LM Studio) is asked to let go too (#77)', () => {
+  assert.ok(released.length && released.every((o) => o?.now === true), JSON.stringify(released))
 })
 
 console.log(`\n${n - failed}/${n} passed`)

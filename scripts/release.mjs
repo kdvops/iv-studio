@@ -11,7 +11,9 @@
 //   3. Every CI test here (scripts/ci-linux.sh's list) and the cloud tests.
 //   4. The exact commit goes to a candidate branch, and GitHub builds and checks it on Linux and Mac
 //      (the workflows with no release tag: build and check only). Meanwhile the Windows installer and portable zip are
-//      built here, opened (every page, no errors) and their MCP server started.
+//      built here, opened (every page, no errors) and their MCP server started. A disposable GitHub Windows machine
+//      installs released versions, updates them with this commit's Setup.exe and checks nobody's files are lost
+//      (windows.yml, scripts/setup-upgrade-check.mjs).
 //   5. Only when all of that passed: main moves to the commit, v<version> is published as Latest with the Windows
 //      files, and Linux and Mac build the same commit again into the release.
 //   6. Every public file is downloaded and checked against its update feed.
@@ -21,6 +23,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { HAND_UPDATE_HEADING, OLD_PORTABLE_FEED, PORTABLE_FEED, parseFeed } from '../src/service/portableupdate.js'
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..')
 const REPO = 'hollisorg/iv-studio'
@@ -97,6 +100,8 @@ git('fetch', '-q', 'origin')
 if (!run('git', ['merge-base', '--is-ancestor', 'origin/main', 'HEAD'], { quiet: true, allowFail: true }).ok) die('This branch does not fast-forward from origin/main: merge origin/main first.')
 if (run('gh', ['release', 'view', TAG, '--repo', REPO], { quiet: true, allowFail: true }).ok) die(`${TAG} is already released.`)
 if (!fs.existsSync(notes)) die(`No release notes at ${notes}.`)
+// portable copies up to 1.3.1 are sent to these notes to update by hand (portableupdate.js OLD_PORTABLE_FEED)
+if (!fs.readFileSync(notes, 'utf8').includes(HAND_UPDATE_HEADING)) die(`The release notes don't have the portable steps: paste docs/portable-by-hand.md at the top of ${notes}.`)
 if (!fs.readFileSync(path.join(ROOT, 'src/renderer/src/news.js'), 'utf8').includes(`version: '${version}'`)) die(`news.js has no What's new entry for ${version}.`)
 
 // ---------- 2. the version
@@ -126,7 +131,7 @@ console.log(`✓ ${ciList.length + 3} tests passed`)
 report.tests = ciList.length + 3
 
 // ---------- 4. Linux and Mac check the exact commit, while Windows builds here
-step('Linux and Mac check this commit (nothing published)')
+step('Linux, Mac and Windows updates check this commit (nothing published)')
 const CANDIDATE = `release-candidate/${TAG}`
 git('push', '-q', '-f', 'origin', `HEAD:refs/heads/${CANDIDATE}`)
 // a check already running or passed for this commit (an earlier try of this release) is used again, not repeated
@@ -143,15 +148,17 @@ const checkOn = async (workflow) => {
 }
 const linuxCheck = await checkOn('linux.yml')
 const macCheck = await checkOn('mac.yml')
-console.log(`Linux run ${linuxCheck}, Mac run ${macCheck}`)
+const winCheck = await checkOn('windows.yml')
+console.log(`Linux run ${linuxCheck}, Mac run ${macCheck}, Windows updates run ${winCheck}`)
 
 step('Windows installer and portable zip')
 npm('run', 'dist:win-release')
 npm('run', 'dist:win-release:portable')
 const dist = path.join(ROOT, 'dist')
-const winFiles = ['IV-Studio-Setup.exe', 'IV-Studio-Setup.exe.blockmap', 'latest.yml', 'IV-Studio-Portable-win-x64.zip', 'latest-portable.yml'].map((f) => path.join(dist, f))
+const winFiles = ['IV-Studio-Setup.exe', 'IV-Studio-Setup.exe.blockmap', 'latest.yml', 'IV-Studio-Portable-win-x64.zip', PORTABLE_FEED, OLD_PORTABLE_FEED].map((f) => path.join(dist, f))
 for (const f of winFiles) if (!fs.existsSync(f)) die(`Missing ${f}`)
-for (const y of ['latest.yml', 'latest-portable.yml']) if (!fs.readFileSync(path.join(dist, y), 'utf8').includes(`version: ${version}`)) die(`${y} isn't ${version}`)
+for (const y of ['latest.yml', PORTABLE_FEED, OLD_PORTABLE_FEED]) if (!fs.readFileSync(path.join(dist, y), 'utf8').includes(`version: ${version}`)) die(`${y} isn't ${version}`)
+if (parseFeed(fs.readFileSync(path.join(dist, OLD_PORTABLE_FEED), 'utf8')).files.length) die(`${OLD_PORTABLE_FEED} names a file: versions up to 1.3.1 would install it by themselves and delete people's folders.`)
 report.windows = { installer: sha256(winFiles[0]), portable: sha256(winFiles[3]) }
 
 step('The packaged app opens every page, and its MCP server starts')
@@ -168,10 +175,11 @@ const tools = Number(/tools \((\d+)\)/.exec(mcp)?.[1] || 0)
 console.log(`✓ ${smoke.pages.length} pages, 0 errors; MCP ${tools} tools`)
 report.smoke = { pages: smoke.pages.length, tools }
 
-step('Waiting for Linux and Mac')
+step('Waiting for Linux, Mac and the Windows updates')
 await waitRun(linuxCheck, 'Linux check')
 await waitRun(macCheck, 'Mac check')
-report.checks = { linux: linuxCheck, mac: macCheck }
+await waitRun(winCheck, 'Windows update check')
+report.checks = { linux: linuxCheck, mac: macCheck, windows: winCheck }
 
 if (DRY) {
   fs.writeFileSync(path.join(dist, `release-${version}.json`), JSON.stringify(report, null, 2))
@@ -194,7 +202,8 @@ const pub = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-public-'))
 const base = `https://github.com/${REPO}/releases/latest/download`
 if (sha256(await download(`${base}/IV-Studio-Setup.exe`, path.join(pub, 'setup.exe'))) !== report.windows.installer) die('The public installer is not the one built here.')
 if (sha256(await download(`${base}/IV-Studio-Portable-win-x64.zip`, path.join(pub, 'portable.zip'))) !== report.windows.portable) die('The public portable zip is not the one built here.')
-console.log('✓ Windows installer and portable zip match')
+if (parseFeed(await (await fetch(`${base}/${OLD_PORTABLE_FEED}`)).text()).files.length) die(`The public ${OLD_PORTABLE_FEED} names a file. Replace it now: older portable copies install it by themselves.`)
+console.log('✓ Windows installer and portable zip match; older portable copies are sent to the notes')
 
 step('Waiting for the Linux and Mac release builds')
 await waitRun(linuxRel, 'Linux release')

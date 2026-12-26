@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 // The chat's model picker (src/service/chatmodels.js): the model in the message box, opening a list of every model
 // each agent on this PC can chat on, grouped by the plan it runs on, with a search box. A model's arrow opens its own
 // options, only the ones it really has: Claude's effort, each ChatGPT model's own efforts and speeds. A new model keeps
-// the conversation going; another agent starts a new chat (onEngine).
+// the conversation going; another agent starts a new chat (onEngine). Hermes and OpenRouter can have hundreds: a long
+// group shows a few and opens in place, and the search looks through all of them.
 const GROUPS = {
   claude: { name: 'Claude', plan: 'your Claude plan' },
   codex: { name: 'ChatGPT', plan: 'your ChatGPT plan' },
-  hermes: { name: 'Hermes', plan: 'the model set in Hermes' },
-  local: { name: 'Local AI', plan: 'on this PC, free and private' }
+  hermes: { name: 'Hermes', plan: 'every model set up in your Hermes' },
+  local: { name: 'Local AI', plan: 'your Ollama, free and private' },
+  openrouter: { name: 'OpenRouter', plan: 'your own key, price in / out per million tokens' }
 }
+// a longer group than this opens on request, starting with FEW
+const LONG = 14
+const FEW = 4
+// how many rows a search shows from one group
+const FOUND = 40
 const EFFORT = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
 
 const badgesOf = (choice, model) => {
@@ -40,22 +47,35 @@ export default function ChatModelPicker({ engine, hasChat, busy, onEngine, notif
   const [only, setOnly] = useState('')
   const [sub, setSub] = useState(null) // `${engine}:${id}` whose options are open
   const [subAt, setSubAt] = useState({ top: 0 })
+  const [wide, setWide] = useState(() => new Set()) // long groups opened in full
   const boxRef = useRef(null)
   const popRef = useRef(null)
   const searchRef = useRef(null)
-  const load = () =>
-    window.ivstudio.chat.models().then(setData, (err) => {
-      setData({ groups: [], choices: {} })
+  const [refreshing, setRefreshing] = useState(false)
+  const load = (refresh = false) =>
+    window.ivstudio.chat.models({ refresh }).then(setData, (err) => {
+      setData((d) => d || { groups: [], choices: {} })
       notify?.(err.message)
     })
   useEffect(() => {
     load()
+    // Hermes answers in its own time: the list fills in when it has
+    const off = window.ivstudio.chat.onModels?.(() => load())
+    // a key saved in Settings adds OpenRouter's models
+    const saved = () => load()
+    window.addEventListener('iv:settings', saved)
+    return () => (off?.(), window.removeEventListener('iv:settings', saved))
   }, [])
   useEffect(() => {
     if (!open) return
     setQuery('')
     setSub(null)
-    setTimeout(() => searchRef.current?.focus(), 0)
+    setWide(new Set())
+    setTimeout(() => {
+      searchRef.current?.focus()
+      // opened at the model in use, however far down it is
+      popRef.current?.querySelector('.cmp-row.on')?.scrollIntoView({ block: 'center' })
+    }, 0)
     const away = (ev) => !boxRef.current?.contains(ev.target) && setOpen(false)
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
@@ -87,10 +107,21 @@ export default function ChatModelPicker({ engine, hasChat, busy, onEngine, notif
   }
 
   const q = query.trim().toLowerCase()
+  const words = q.split(/\s+/).filter(Boolean)
   const shown = groups
     .filter((g) => !only || g.engine === only)
-    .map((g) => ({ ...g, models: g.models.filter((m) => !q || `${m.name} ${GROUPS[g.engine].name}`.toLowerCase().includes(q)) }))
-    .filter((g) => g.models.length)
+    .map((g) => ({ ...g, models: g.models.filter((m) => !q || words.every((w) => `${m.name} ${m.by || ''} ${m.id} ${GROUPS[g.engine].name}`.toLowerCase().includes(w))) }))
+    .filter((g) => g.models.length || (g.needsKey && !q))
+    .map((g) => {
+      // a long group: the one in use and the first few, until it's opened; a search shows its best few dozen
+      const c = choices[g.engine] || {}
+      const all = g.models
+      if (q) return { ...g, models: all.slice(0, FOUND), more: Math.max(0, all.length - FOUND) }
+      if (all.length <= LONG || wide.has(g.engine)) return { ...g, sorted: true }
+      const few = all.slice(0, FEW)
+      const mine = c.model && !few.some((m) => m.id === c.model) ? all.find((m) => m.id === c.model) : null
+      return { ...g, models: mine ? [...few, mine] : few, total: all.length }
+    })
 
   const options = (g, m) => {
     const c = choices[g.engine] || {}
@@ -188,18 +219,30 @@ export default function ChatModelPicker({ engine, hasChat, busy, onEngine, notif
                 <div className="cmp-group-h">
                   {GROUPS[g.engine].name} <em>· {GROUPS[g.engine].plan}</em>
                 </div>
-                {g.models.map((m) => {
+                {g.needsKey && (
+                  <div className="cmp-key">
+                    <span className="small dim">One key reaches hundreds of models. Each message costs what that model charges.</span>
+                    <button className="btn btn-small" onClick={() => (setOpen(false), openSettings?.('providers'))}>
+                      Add a key
+                    </button>
+                  </div>
+                )}
+                {g.models.map((m, i) => {
+                  // opened in full, a group with several makers says whose each run of models is
+                  const head = g.sorted && g.engine === 'hermes' && m.by && m.by !== g.models[i - 1]?.by ? m.by : ''
                   const key = `${g.engine}:${m.id}`
                   const c = choices[g.engine] || {}
                   const on = g.engine === engine && (c.model || '') === m.id
                   const switching = g.engine !== engine && busy
                   return (
-                    <div key={key} className={`cmp-item ${sub === key ? 'subbed' : ''}`}>
+                    <Fragment key={key}>
+                    {head && <div className="cmp-by">{head}</div>}
+                    <div className={`cmp-item ${sub === key ? 'subbed' : ''}`}>
                       <div className={`cmp-row ${on ? 'on' : ''}`}>
                         <button
                           className="cmp-pick"
-                          disabled={switching}
-                          title={switching ? 'Wait for the answer to finish, or stop it, to change agents' : g.engine !== engine && hasChat ? `Starts a new chat with ${GROUPS[g.engine].name}` : undefined}
+                          disabled={switching || !!m.off}
+                          title={m.off ? `${m.name}: ${m.off}` : switching ? 'Wait for the answer to finish, or stop it, to change agents' : g.engine !== engine && hasChat ? `Starts a new chat with ${GROUPS[g.engine].name}` : undefined}
                           onClick={async () => {
                             await choose(g.engine, m)
                             setOpen(false)
@@ -207,6 +250,7 @@ export default function ChatModelPicker({ engine, hasChat, busy, onEngine, notif
                         >
                           <span className="cmp-dot" aria-hidden="true" />
                           <span className={`cmp-row-name ${m.id ? '' : 'dim'}`}>{g.engine === 'local' && !m.id && data?.localDefault ? `${m.name} (${data.localDefault})` : m.name}</span>
+                          {(m.off || m.price || (m.by && !head && !g.sorted)) && <span className="cmp-row-side">{m.off || m.price || m.by}</span>}
                           {on && <Badges list={badgesOf(c, m)} />}
                           {on && (
                             <span className="cmp-check" aria-label="in use">
@@ -238,8 +282,18 @@ export default function ChatModelPicker({ engine, hasChat, busy, onEngine, notif
                       </div>
                       {inline && sub === key && options(g, m)}
                     </div>
+                    </Fragment>
                   )
                 })}
+                {g.total > 0 && (
+                  <button className="cmp-all" onClick={() => setWide((s) => new Set(s).add(g.engine))}>
+                    Show all {g.total} {GROUPS[g.engine].name} models
+                  </button>
+                )}
+                {g.more > 0 && <p className="cmp-note small dim">{g.more} more match. Keep typing to narrow it.</p>}
+                {g.engine === 'hermes' && data?.listing?.hermes && <p className="cmp-note small dim">Asking Hermes for its models. This can take half a minute.</p>}
+                {g.engine === 'hermes' && !data?.listing?.hermes && data?.errors?.hermes && <p className="cmp-note small dim">Hermes didn’t list its models: {data.errors.hermes}</p>}
+                {g.engine === 'openrouter' && !g.needsKey && !q && data?.errors?.openrouter && <p className="cmp-note small dim">{data.errors.openrouter}</p>}
               </div>
             ))}
           </div>
@@ -251,11 +305,19 @@ export default function ChatModelPicker({ engine, hasChat, busy, onEngine, notif
               return m ? <div style={subAt} className="cmp-sub-at">{options(g, m)}</div> : null
             })()}
           <div className="cmp-foot">
-            <button className="cmp-foot-row" onClick={() => (setData(null), load())}>
+            <button
+              className="cmp-foot-row"
+              disabled={refreshing}
+              onClick={async () => {
+                setRefreshing(true)
+                await load(true)
+                setRefreshing(false)
+              }}
+            >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" />
               </svg>
-              Refresh models
+              {refreshing ? 'Refreshing…' : 'Refresh models'}
             </button>
             {openSettings && (
               <button className="cmp-foot-row" onClick={() => (setOpen(false), openSettings())}>

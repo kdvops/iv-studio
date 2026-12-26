@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="IV Studio: AI films with recurring actors, on your own PC" width="100%">
+  <img src="docs/images/banner.png" alt="IV Studio: AI films with recurring actors, on your own PC, beside its Dashboard" width="100%">
 </p>
 
 <p align="center">
@@ -36,22 +36,88 @@ own [ComfyUI](https://github.com/comfyanonymous/ComfyUI).
 - **Your PC first.** Nothing leaves your machine unless you choose the cloud. No strong graphics card? Render on a
   GPU in your own [RunPod](https://www.runpod.io), [Modal](https://modal.com) or Comfy Cloud account, billed by the
   second (see [Cloud](#cloud)).
-- **More models when you want them.** MAGI-2, Seedance 2.5 and LTX 2.5 on your own Comfy, Higgsfield or fal.ai
-  account, with the price shown before every take.
-- **Your agent can drive it.** 250 MCP tools, so Claude Code, Codex or Hermes can make, edit and fix things for
+- **22 models in one picker.** Seven for video (MiniMax H3, LTX 2.5, Kling 4.5, Seedance 2.5, MAGI-2, HappyWan and
+  Muse Video 2) and 15 for pictures. Some run free on your PC; the rest use your own Comfy, Higgsfield, fal.ai or
+  ChatGPT account, with any price shown first.
+- **Fix one thing, keep the rest.** Paint over part of a picture and say what it becomes, or find a broken frame in a
+  video and redraw just that.
+- **Your agent can drive it.** 254 MCP tools, so Claude Code, Codex or Hermes can make, edit and fix things for
   you, in the app's own chat or from outside it.
 
 **Runs on** Windows 10 or 11 (signed installer), Linux and macOS 12 or newer (Macs render in the cloud). Best with an
 NVIDIA card with 24 GB of VRAM; 16 GB works. See [What you need](#what-you-need), then
-[what's new in 1.2](#whats-new-in-12).
+[what's new in 1.3](#whats-new-in-13).
 
 IV Studio is **Powered by MiniMax H3**. Using H3 through it means agreeing to the
 [IV Studio terms of use](TERMS.md), which carry MiniMax's use restrictions: IV Studio asks once, before your first
 H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infinitevariance.ai).
 
 <p align="center">
-  <img src="docs/images/create.png" alt="Create: MiniMax H3 picked, and More models open with MAGI-2, Seedance 2.5 and LTX 2.5, each saying where it runs and how it carries your characters" width="100%">
+  <img src="docs/images/create.png" alt="Create: five picture tiles for what you start with (words, a picture, pictures of who and where, a video to carry on, a video to change), with MiniMax H3 picked, free on this PC" width="100%">
 </p>
+
+## What's new in 1.3
+
+### Fix one thing, keep the rest
+
+- **Paint over a part.** Brush over what you want to change in a picture and say what it becomes. IV Studio redraws a
+  close-up of that part and blends it back into the full-size picture, so the rest stays as it was. Change what's
+  there, put something new there, or take something out, with Flux 3 Klein, Qwen Image 2.1, Flux.2 Klein, Krea 2 or
+  MiniMax H3 Image.
+- **Repair frames.** Finds broken frames in a video (flicker, a lost face, merged fingers), and you choose which to
+  redraw. Only the damaged patch goes out, with the nearest clean frame beside it to match, and it comes back with
+  soft edges on just the frames you picked. The scan runs on your PC. Redraws use ChatGPT through Codex, or Nano
+  Banana 3 on your Higgsfield plan, a fal.ai key or Comfy credits, with the price first.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/paint.png" alt="Paint over a part: a yellow camper by a lake with its front hubcap brushed over in red, ready to be changed"></td>
+    <td width="50%"><img src="docs/images/repair.png" alt="Repair frames: drop a video, or pick one of your newest videos, and see what the scan will check"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Paint over the part to change</sub></td>
+    <td align="center"><sub>Find and redraw broken frames</sub></td>
+  </tr>
+</table>
+
+### Easier to find your way
+
+- **Every page rebuilt.** Each page says what you start with, what you get and what's waiting on you. The Dashboard
+  opens on **Waiting for you** and **Start something**, and its **What if?** box types ideas until you do.
+- **Create starts with pictures.** Tiles show what each choice does: five ways to start a video, eight for a picture.
+- **One model picker.** Create, Anime and Repair frames share one searchable picker that says what each model does,
+  what it costs and whether it runs on your PC. Nearly every model shows something it really made.
+- **Workflows, grouped** by what you have: a video, a photo, several pictures, a song, an idea or a website.
+- **Projects that hold your files.** Films, commercials, music videos, website promos and empty projects in one list,
+  each with a **Files** tab.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/picker.png" alt="Pick a model: seven video models with sample clips, MiniMax H3 and LTX 2.5 free on this PC, the others online with the price shown first"></td>
+    <td width="50%"><img src="docs/images/workflows.png" alt="Workflows grouped into Change a video, Bring pictures to life and Make something new, each with what goes in and what comes out"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Every video model in one place</sub></td>
+    <td align="center"><sub>Workflows, by what you have</sub></td>
+  </tr>
+</table>
+
+### Your cast and your agent
+
+- **A LoRA for each picture model.** A character can keep its own LoRA, strength and trigger word for each open
+  picture model. Without one, IV Studio uses their face picture, or their description.
+- **More models in the chat.** Claude (Opus 5.6, Sonnet 5.6, Fable 5.2 and earlier), ChatGPT, any model set up in your
+  Hermes, any OpenRouter model that can use tools, on your own key, or a model in Ollama.
+- **A redesigned chat,** with starters, steps folded into one line and a clearer **Allow** card.
+
+### Sturdier
+
+- **Finishes that ended with no video** (#145) now pick an upscaler your ComfyUI has, and say so when nothing was saved.
+- **RunPod setup says when it has stopped,** and lists the GPUs that are free with their prices.
+- **Send feedback** from the bottom of the sidebar. Nothing goes until you press Send.
+- **Qwen Image 2.1's licence is corrected:** it's non-commercial. Versions before 1.3.1 listed it as Apache-2.0.
+
+Everything in each version is in the [release notes](https://github.com/hollisorg/iv-studio/releases).
 
 ## What's new in 1.2
 
@@ -98,20 +164,20 @@ H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infi
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/providers.png" alt="Settings → Providers: Add a provider, with the Comfy account, Higgsfield plan, Higgsfield API key, fal.ai and OpenRouter"></td>
-    <td width="50%"><img src="docs/images/director.png" alt="The crew on Kiln Dusk's storyboard: the director done with the cut on Watch, the art department's places, props and clothes, one music track, and the take reviewer"></td>
+    <td width="50%"><img src="docs/images/providers.png" alt="Add a provider: Comfy account, Higgsfield plan, Higgsfield API key, fal.ai and OpenRouter, each saying what it runs"></td>
+    <td width="50%"><img src="docs/images/director.png" alt="A film's storyboard: Tess and Theo's drive across the red desert and by a mountain lake, a sketch and spoken line for each shot, with the crew notes above"></td>
   </tr>
   <tr>
     <td align="center"><sub>Add the providers you use</sub></td>
     <td align="center"><sub>The crew and the director, on a short film</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/projects.png" alt="Projects: Start new (short film, commercial, music video) and Continue, with Kiln Dusk and Morning Kiln on their own covers"></td>
-    <td width="50%"><img src="docs/images/edit.png" alt="The editor: Kiln Dusk's rough cut, one monitor with Source and Program, the clip's card with Colour Matched or As shot, the tools with their keys and a tall V1"></td>
+    <td width="50%"><img src="docs/images/projects.png" alt="Projects: start a short film, a commercial, a music video, a website promo or an empty project, with your projects below"></td>
+    <td width="50%"><img src="docs/images/edit.png" alt="The editor on Desert Drive: the project bin, one monitor with Source and Program, the edit's settings, and the camper van's shots over a music track"></td>
   </tr>
   <tr>
     <td align="center"><sub>Projects: start something new, or carry on</sub></td>
-    <td align="center"><sub>The editor's new look</sub></td>
+    <td align="center"><sub>The editor</sub></td>
   </tr>
 </table>
 
@@ -186,7 +252,7 @@ H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infi
   It answers to that name in the chat, on the Dashboard ("Let Nova make it") and in the activity log.
 
 <p align="center">
-  <img src="docs/images/chat.png" alt="The chat beside the Dashboard: Claude writing the script for The Keeper's Dog, a 30-second lighthouse film, after creating the film with IV Studio's tools" width="100%">
+  <img src="docs/images/chat.png" alt="The chat beside the Dashboard, with four starters and Claude picked, saying it asks before it deletes, spends or changes a setting" width="100%">
 </p>
 
 ### Make more
@@ -237,16 +303,16 @@ H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infi
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/seedance.png" alt="Create with Seedance 2.5 picked: the four kinds of shot, Tess as a face picture, and the price waiting until you add a provider"></td>
-    <td width="50%"><img src="docs/images/effects.png" alt="Effects on a clip in the editor: Dub, Clean plate, Day to night, Add water, SDR to HDR, Remove background and Smooth or slow motion, each saying which models it still needs"></td>
+    <td width="50%"><img src="docs/images/picker.png" alt="Pick a model: seven video models with sample clips, MiniMax H3 and LTX 2.5 free on this PC, the others online with the price shown first"></td>
+    <td width="50%"><img src="docs/images/effects.png" alt="Effects on a clip in the editor: Dub, Clean plate, Day to night, Add water, SDR to HDR, Remove background and Smooth or slow motion"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Seedance 2.5 beside MiniMax H3, priced before you hunt</sub></td>
+    <td align="center"><sub>Seedance 2.5 and the rest, priced before you run</sub></td>
     <td align="center"><sub>Right-click a clip for Effects</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/compare.png" alt="Compare in Grid: three takes and the finished version of Kiln Dusk's pottery yard shot, paused on the same frame"></td>
-    <td width="50%"><img src="docs/images/library-details.png" alt="The Library viewer: the finished take of Kiln Dusk's pottery yard shot, with model, kind, size, length, character, seed, steps, finish, render time, cost, the prompt and its four versions"></td>
+    <td width="50%"><img src="docs/images/compare.png" alt="Compare in Grid: three takes of the camper van in the desert, paused on the same frame"></td>
+    <td width="50%"><img src="docs/images/library-details.png" alt="The Library viewer: a camper van take with its model, size, length, seed, steps, sampler, render time, cost, prompt and versions"></td>
   </tr>
   <tr>
     <td align="center"><sub>Compare up to four versions in sync</sub></td>
@@ -343,8 +409,8 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/make-it-yours.png" alt="The welcome's Make it yours step: your name Alex, your agent Nova running on Claude (or ChatGPT, Hermes or a local AI), and the five colours with Red the default"></td>
-    <td width="50%"><img src="docs/images/cinematography.png" alt="The Cinematography menu: the same café scene shot as Editorial, Documentary, Fashion, Street and more, with Fashion and Kodak Portra 400 chosen"></td>
+    <td width="50%"><img src="docs/images/make-it-yours.png" alt="The welcome's first question: how much do you know about making AI video and pictures? New to it, tried a little, or know it well"></td>
+    <td width="50%"><img src="docs/images/cinematography.png" alt="The Cinematography menu: the same café scene as Editorial, Documentary, Fashion, Street and more, with film stocks below"></td>
   </tr>
   <tr>
     <td align="center"><sub>Name your agent, tell it yours and pick a colour</sub></td>
@@ -356,6 +422,9 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 
 - **Updates on a Mac.** Mac copies now download and install new versions themselves, like Windows and Linux:
   **Restart to update**, or it installs when you quit. (IV Studio needs to be in your Applications folder.)
+- **Feedback.** Send feedback, at the bottom of the sidebar and in Settings → About, emails a bug, an idea or a kind word
+  to the person who makes IV Studio. Nothing goes until you press Send; a bug can carry the problem report, which you can
+  read first (no prompts, names, addresses or keys).
 - **Privacy.** Settings → Privacy: IV Studio sends nothing about how you use it unless you turn on **Help improve
   IV Studio**, which counts only opens and renders, never prompts, pictures or files. Incognito never counts.
 - **Training on Fizgig 9.** Character training uses Fizgig 9.3.2, on this PC, Modal and RunPod. RunPod training
@@ -402,8 +471,8 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 
 ## What it does
 
-- **Dashboard.** IV Studio opens on one-click starts for everything it makes, your latest renders and
-  your cast. Every page has its own banner art and its own **How it works** tour.
+- **Dashboard.** IV Studio opens on what's waiting for you, one-click starts for everything it makes and a box to
+  type an idea in. Every page has its own banner art and its own **How it works** tour.
 - **Projects.** A short film as a six-step wizard for anyone: an idea, a script (written for you or your
   own), the cast and places, a storyboard of drawn sketches you can play as an animatic, filming every
   panel, and the finished film. Faces and rooms stay the same from shot to shot.
@@ -417,9 +486,9 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
   takes ranked by words heard, likeness and sharpness, side-by-side Compare, a **Review** that names each
   problem with its seconds and one fix, and a top-down staging board that becomes exact screen directions
   or a moving grey previs.
-- **Images.** Create switches between **Video** and **Image**: make or edit pictures with eight image
-  model families (Flux.2 Klein, Flux 3 Klein, Krea 2, Moss, Qwen Image 2.1, Z-Image Turbo, SDXL and H3
-  stills with your H3 characters), then use one as a shot's first frame.
+- **Pictures.** Create switches between **Video** and **Picture**. Make one from words or your own pictures, or change
+  one: say what to change, paint over a part, change the light, cut out the background, make it bigger or make a
+  depth map. Nine kinds of model run on your PC and more online, and any picture can become a shot's first frame.
 - **LoRAs.** Browse Civitai's MiniMax H3 LoRAs as tall picture cards whose clips play on hover, open one
   for a full-size gallery of its examples, and download it straight into ComfyUI. Your own LoRAs show as
   pictures too, and Create's LoRA tray adds them to a shot with a strength slider.
@@ -438,8 +507,8 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
   at a set loudness. Right-click to make new footage on the timeline (extend, bridge, fill a gap, retake a
   stretch), cut out a person or thing with see-through edges, or reframe a shot to a new shape with H3
   drawing what lies beyond its edges.
-- **Workflows.** Five tools, each opening on its own animated stage. **Sequences:** several shots as one
-  continuous video. **Sizzle** turns a website into a promo film: your agent storyboards it from the real
+- **Workflows.** Tools grouped by what you have. **Repair frames** finds broken frames and redraws them.
+  **Sequences** makes several shots one continuous video. **Sizzle** turns a website into a promo film: your agent storyboards it from the real
   site, then H3 shots, pictures, music and the site's own screens are cut together on the beat. **Reel**
   cuts pictures or clips to a song's beat. **Replace** swaps a person or changes the scene in a video while
   the camera, motion and sound stay. **Shinobi** lets an agent cut a whole edit in code.
@@ -452,14 +521,14 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 - **Cloud.** Render shots and sequences on your own RunPod or Modal account, or on Comfy Cloud, set up with a
   guided wizard, with a running time and cost meter in the title bar and a **Shut down GPU** button.
 - **Incognito.** A private space whose work never shows in the normal app.
-- **Agents.** A local MCP server with 250 tools and a start menu gives Claude Code or any MCP client nearly
+- **Agents.** A local MCP server with 254 tools and a start menu gives Claude Code or any MCP client nearly
   everything a person can do in the window.
 - **Updates.** IV Studio updates itself: one click installs a new version and reopens.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/dashboard.png" alt="Dashboard: Start something, Recent and Your cast as rows of poster cards, with The Keeper's Dog renders and Tess and Theo"></td>
-    <td width="50%"><img src="docs/images/tour.png" alt="How it works: the Create tour lighting up What happens, with its card and Next"></td>
+    <td width="50%"><img src="docs/images/dashboard.png" alt="Dashboard: the What if? box typing an idea, Waiting for you with takes to pick, and Start something"></td>
+    <td width="50%"><img src="docs/images/tour.png" alt="How it works: the Create tour lighting up What are you starting with?, with its card and Next"></td>
   </tr>
   <tr>
     <td align="center"><sub>Start anything from the Dashboard</sub></td>
@@ -467,78 +536,70 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/welcome.png" alt="Check my PC: this PC can do everything, with the graphics card, memory, processor, free space and prompt writer rated"></td>
-    <td width="50%"><img src="docs/images/hunt.png" alt="Kiln Dusk's pottery yard shot: three preview takes of Tess, each scored, with Review, Mark and Pick, and Claude's review of take 1 below"></td>
+    <td width="50%"><img src="docs/images/hunt.png" alt="A shot page: three preview takes of the camper van side by side, each with Review, Mark and Pick"></td>
   </tr>
   <tr>
     <td align="center"><sub>Check my PC sets IV Studio up for your computer</sub></td>
     <td align="center"><sub>Hunt a few takes, review them, pick one and finish it</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/shots.png" alt="Shots: Start new (from words, from a picture, with references) and Continue, with each shot on its own frame"></td>
-    <td width="50%"><img src="docs/images/projects.png" alt="Projects: Start new (short film, commercial, music video) and Continue, with Kiln Dusk and Morning Kiln on their own covers"></td>
+    <td width="50%"><img src="docs/images/shots.png" alt="Shots: Pick a take, Rendering, Finals tonight and Finished, with the takes waiting for you first"></td>
+    <td width="50%"><img src="docs/images/projects.png" alt="Projects: start a short film, a commercial, a music video, a website promo or an empty project, with your projects below"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Every shot, ready to carry on</sub></td>
+    <td align="center"><sub>Takes waiting for your pick come first</sub></td>
     <td align="center"><sub>Films, commercials and music videos, step by step</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/image.png" alt="Create in Image mode: the picture models on your PC, ChatGPT Images, and fal.ai's Nano Banana 2.1, Seedream 5.5, FLUX 3, GPT Image 2.6 and Ideogram 4.6"></td>
-    <td width="50%"><img src="docs/images/staging-board.png" alt="The staging board, now its own pop-up on Create: Tess and Theo on a top-down floor, a wide lens and an arc left, and the staging words it writes"></td>
+    <td width="50%"><img src="docs/images/image.png" alt="Pick a picture model: models on this PC and online, with ChatGPT Images picked and a picture it made"></td>
+    <td width="50%"><img src="docs/images/staging-board.png" alt="The staging board: a person on a top-down floor, a lens, a camera height and a move"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Pictures too: generate, edit or fix on nine model families</sub></td>
+    <td align="center"><sub>Pictures too: 15 models in one picker</sub></td>
     <td align="center"><sub>Stage the shot on a board; it becomes exact directions or a previs clip</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/characters.png" alt="Characters: Tess and Theo, and Train your own with Train a LoRA (free on your PC) and Make a RefMod"></td>
-    <td width="50%"><img src="docs/images/training.png" alt="Training a character: the recipe presets, and where it trains: free on this PC, RunPod or Modal"></td>
+    <td width="50%"><img src="docs/images/characters.png" alt="Characters: Tess, Theo and Mara as large portraits, each saying whether they use their LoRA, their face picture or words"></td>
+    <td width="50%"><img src="docs/images/training.png" alt="Make them better: train a LoRA, make a RefMod or train a style, with what goes in and what comes out"></td>
   </tr>
   <tr>
     <td align="center"><sub>Recurring characters, ready-made or your own</sub></td>
     <td align="center"><sub>Train free on your PC, or rent a cloud GPU</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/loras.png" alt="LoRAs: a model bar for every family, and a Civitai search for paint styles shown as tall picture cards"></td>
-    <td width="50%"><img src="docs/images/lora-details.png" alt="A LoRA's pop-up: Rough Sketch Nature's example clips, maker, trigger words, licence, file and tags"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>LoRAs for every model, found on Civitai</sub></td>
-    <td align="center"><sub>Every LoRA's examples, trigger words and licence</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/voices.png" alt="Voices: Tess's and Theo's voices with their waveforms, each given to a character, and a voice designer"></td>
-    <td width="50%"><img src="docs/images/music.png" alt="Music: MiniMax Music 3 or ACE-Step, a style and lyrics with sections"></td>
+    <td width="50%"><img src="docs/images/voices.png" alt="Voices: Mara, Theo and Tess with their waveforms, each given to a character"></td>
+    <td width="50%"><img src="docs/images/music.png" alt="Music: a song in a style, your lyrics, or a song to remix, with MiniMax Music 3 or ACE-Step"></td>
   </tr>
   <tr>
     <td align="center"><sub>A voice for every character</sub></td>
     <td align="center"><sub>Songs and scores, made on your PC</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/edit.png" alt="The editor: Kiln Dusk's rough cut, one monitor with Source and Program, the clip's card with Colour Matched or As shot, the tools with their keys and a tall V1"></td>
-    <td width="50%"><img src="docs/images/library.png" alt="Library: everything you made, with filters for when, where from, kind, who, shape and model, and Kiln Dusk's and Morning Kiln's shots, pictures and rough cuts"></td>
+    <td width="50%"><img src="docs/images/edit.png" alt="The editor on Desert Drive: the project bin, one monitor with Source and Program, the edit's settings, and the camper van's shots over a music track"></td>
+    <td width="50%"><img src="docs/images/library.png" alt="Library: everything you made, grouped by kind, with what you can use the picked one for beside it"></td>
   </tr>
   <tr>
     <td align="center"><sub>A Premiere-style editor, with your agent cutting alongside</sub></td>
     <td align="center"><sub>Everything you've made, in one place</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/workflows.png" alt="Workflows: Replace, Sequences, Sizzle, Effects, Reel, Music video and more as cards with their own art"></td>
-    <td width="50%"><img src="docs/images/sizzle.png" alt="Sizzle: a wall of flames behind the web address bar, centered on its stage"></td>
+    <td width="50%"><img src="docs/images/workflows.png" alt="Workflows grouped into Change a video, Bring pictures to life and Make something new, each with what goes in and what comes out"></td>
+    <td width="50%"><img src="docs/images/sizzle.png" alt="Sizzle: a web address goes in and a promo film from the real site comes out"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Seven tools for after a render</sub></td>
+    <td align="center"><sub>Workflows, grouped by what you have</sub></td>
     <td align="center"><sub>Sizzle: a website, made into a promo film</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/reel.png" alt="Reel: beat bars and a drop bar for pictures and a song, then numbered steps and the Your reel card"></td>
-    <td width="50%"><img src="docs/images/cloud.png" alt="Cloud: render on this PC or the cloud, RunPod, Modal or Comfy Cloud, a guided setup, the RunPod account and the GPU choice"></td>
+    <td width="50%"><img src="docs/images/reel.png" alt="Reel: pictures and a song go in, and a cut on the beat comes out"></td>
+    <td width="50%"><img src="docs/images/cloud.png" alt="Cloud: render on this PC or in the cloud with RunPod, Modal or Comfy Cloud, in numbered steps, with what a shot costs beside them"></td>
   </tr>
   <tr>
     <td align="center"><sub>Reel: pictures and a song, cut to the beat</sub></td>
     <td align="center"><sub>No big GPU? Render on your own cloud account</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/settings.png" alt="Settings: a section index, and Your PC with the four speed presets"></td>
+    <td width="50%"><img src="docs/images/settings.png" alt="Settings: the numbered list down the left, and Your PC with this computer's rating and the speed presets"></td>
     <td width="50%"><img src="docs/images/setup.png" alt="Settings → Setup: a ready status card with Restart ComfyUI, and folding sections for models, node packs and optional tools"></td>
   </tr>
   <tr>
@@ -658,10 +719,10 @@ its data folder, checks it, and swaps the program files in place, keeping the da
 
 ## Dashboard
 
-IV Studio opens on the **Dashboard**: one-click starts for a shot, a picture, a short film, an edit, a song,
-a voice line, a website film or a new character; your most recent renders; and your cast, each with their
-face, their voice, and **New shot** to start a shot with them already picked. After an update, a strip at the
-top says what's new in that version (Settings → Updates keeps the last few).
+IV Studio opens on the **Dashboard**. Type an idea in **What if?**, or press **Try it** on one it types for you.
+**Waiting for you** holds the takes to pick and the projects to carry on with, and **Start something** has a card for
+everything IV Studio makes, saying what goes in, what comes out and what it runs on. After an update, a strip says
+what's new in that version (Settings → Updates keeps the last few).
 
 Every page opens on its own banner, drawn in the Infinite Variance eye style: a clapperboard for Shots,
 scissors for Edit, a storm cloud for Cloud, a record player for Music, and so on. On wide windows the art
@@ -851,8 +912,8 @@ write goes to the right member of the crew.
 
 ## Images
 
-**Create** switches between **Video** (a shot) and **Image** at the top. Image makes pictures on your PC with
-the image models you have in ComfyUI:
+**Create** switches between **Video** (a shot) and **Picture** at the top. Picture tiles show what you can do: make one
+from words or from your pictures, or change one you have. These models run on your PC, in ComfyUI:
 
 | Family | Generate | Edit | Licence |
 |---|---|---|---|
@@ -860,7 +921,7 @@ the image models you have in ComfyUI:
 | Flux 3 Klein | ✓ | ✓ | FLUX Kommunity |
 | Krea 2 | ✓ | ✓ with the Krea 2 Identity Edit LoRA and the comfyui-krea2edit nodes | see Krea 2's model page |
 | Moss | ✓ | needs a newer ComfyUI | Apache-2.0 |
-| Qwen Image 2.1 | ✓ | ✓ up to three references | Apache-2.0 |
+| Qwen Image 2.1 | ✓ | ✓ up to three references | Qwen Research License (non-commercial) |
 | Z-Image Turbo | ✓ | ✗ | Apache-2.0 |
 | SDXL (and any SDXL fine-tune: Juggernaut, RealVis, Pony, Illustrious…) | ✓ | ✗ | CreativeML Open RAIL++-M (base); fine-tunes have their own |
 | MiniMax H3 (a still) | ✓ with your H3 character LoRAs | ✗ | MiniMax H3 Community License |
@@ -1103,11 +1164,15 @@ the folders above, and LoRAs trained in Incognito land in ComfyUI's LoRAs folder
 
 ## Workflows
 
-Seven tools for what comes after a render: Sequences, Sizzle, Effects, Reel, Shinobi, Replace and Rebuild. Each
-opens on its own animated stage with its main bar centered (a wall of fire for Sizzle, a beat for Reel, running
-film for Sequences, blade cuts for Shinobi, a scanning swap for Replace), then works in numbered steps; the
-stages pause when they're off screen and stay still if your system asks for reduced motion. Sequences is
-described [above](#sequences), and Effects in [what's new in 1.1](#whats-new-in-11).
+Workflows starts with **I'm starting with** (a video, a photo, several pictures, a song, an idea or a website) and
+groups its tools into **Change a video**, **Bring pictures to life** and **Make something new**. Each card shows what goes
+in and what comes out, whether it's free on your PC, on your Claude or ChatGPT, or paid with the price first, and
+whether it's ready. Sequences is described [above](#sequences), and Effects in [what's new in 1.1](#whats-new-in-11).
+
+**Repair frames** finds broken frames in a video (flicker, a lost face, merged fingers) and redraws the ones you choose.
+It's also in Edit when you right-click a clip. Only a crop around the damage is redrawn, with the nearest clean frame sent
+along to match. The crop's edges fade into the original picture and only the frames you picked change. Frames that hold
+the same pose share one redraw so they stay steady. Apply saves a new video, and Undo puts the old one back.
 
 **Rebuild** takes a video you made apart and remakes it: IV Studio reads it shot by shot, your agent (Claude Code
 or Codex) plans how each shot is remade, you approve the plan and the frames, H3 renders the new shots on this PC,
@@ -1178,7 +1243,7 @@ Shinobi isn't affiliated with OpenKatana or with Higgsfield, whose Katana inspir
 ## Help on every page
 
 <p align="center">
-  <img src="docs/images/tour.png" alt="How it works: the Create tour lighting up What happens, with its card and Next" width="100%">
+  <img src="docs/images/tour.png" alt="How it works: the Create tour lighting up What are you starting with?, with its card and Next" width="100%">
 </p>
 
 Every page has a **How it works** button by its title (and in the editor's top bar). Click it and the page
@@ -1228,7 +1293,7 @@ IV Studio is a front end for your own ComfyUI; every picture, video and song is 
   | --- | --- | --- |
   | [ComfyUI-MiniMaxH3Mod (RefMods)](https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod) | Shots | Comfy Registry 0.2.9 |
   | [Fantastic MiniMaxH3 PromptBuilder (media loader)](https://github.com/Adudeguyman/ComfyUI-Fantastic-MiniMaxH3-PromptBuilder) | Shots | commit `22e719f` |
-  | [MiniMax H3 latent upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler) | Shots (ComfyUI before 0.44) | commit `40316cf` |
+  | [MiniMax H3 latent upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler) | Shots (ComfyUI before 0.44) | commit `f34cadb` |
   | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | Shots | commit `4d907be` |
   | [DLSS5 Enhancer v15 (Strix-3D)](https://github.com/Strix-3D/ComfyUI-DLSS5-Enhancer-v15) | Shots (Windows only) | Comfy Registry 1.3.1 |
   | [rgthree-comfy](https://github.com/rgthree/rgthree-comfy) | Shots | commit `d7297b4` |
@@ -1299,7 +1364,7 @@ RunPod pods don't sleep by themselves, so the pod's gate (`resources/cloud/gate.
 Studio's token on every request) deletes the pod after your idle time with an empty queue. The volume keeps
 ComfyUI, the models and every render. The next render starts a new pod; if your GPU is taken in that data
 center, IV Studio starts the next H3-ready one that's free. The volume is billed by RunPod while it exists
-(about $7 a month for 100 GB); delete it on RunPod's Storage page when you're done with the cloud.
+(about $9 to $14 a month for 100 GB, depending on the data center); delete it on RunPod's Storage page when you're done with the cloud.
 
 ### On Modal
 
@@ -1335,8 +1400,8 @@ models the first time you use it there: IV Studio lists them with their size and
 published SHA-256 and kept for next time. Picture families use one pinned model each in the cloud (Flux.2
 Klein 9B, Flux 3 Klein, Krea 2 Turbo, Moss, Qwen Image 2.1, Z-Image Turbo and SDXL base); on a PC your own
 files are used. If a download won't fit on your RunPod volume, IV Studio says how much bigger it must be and
-what that adds a month, and grows it only if you agree (RunPod volumes can grow, never shrink; about $0.07 per
-GB a month). Modal's storage is free up to 1 TiB.
+what that adds a month, and grows it only if you agree (RunPod volumes can grow, never shrink; about $0.09 to
+$0.14 per GB a month). Modal's storage is free up to 1 TiB.
 
 **Gated models.** Flux.2 Klein 9B, Flux 3 Klein and the LTX effects (Dub, Clean plate, Day to night, Add
 water, SDR to HDR, Transformations and Transitions) are behind a licence on Hugging Face. To use them in the
@@ -1361,7 +1426,7 @@ Seedance finish, and New angle. Training a character runs on your PC, RunPod or 
 
 ## Agents (MCP)
 
-IV Studio includes a local MCP server (stdio) with 250 tools. It uses the same projects, characters, voices
+IV Studio includes a local MCP server (stdio) with 254 tools. It uses the same projects, characters, voices
 and songs as the window, so Claude Code or any MCP client can render shots and sequences, make pictures,
 speak lines, make music, cut them together and export. **Settings → Agents** has the command for your
 install, a message to paste into any agent, and a button that adds the IV Studio skill to Claude Code.

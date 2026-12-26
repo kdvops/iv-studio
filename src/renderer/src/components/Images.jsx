@@ -19,6 +19,8 @@ import { RefCard } from './RefCard'
 import { hasCard } from '../../../service/refcards'
 import { QUICK_ROLES, maxRefsFor, picturePrice, saysSomething, takesRefs } from '../../../service/imagerefs'
 import { pictureModel, showFor } from '../../../service/bible'
+import { PICTURE_CAST_MAX, CAST_NODES, CAST_NOTES } from '../../../service/castloras'
+import CastStage from './CastStage'
 import { openCharacterProfile } from './Characters'
 import { openProviders } from './Providers'
 import MicButton from './MicButton'
@@ -81,7 +83,7 @@ const DONE = ['success', 'error', 'cancelled']
 // (createmem.js, per data folder; Incognito's isn't written down). The old copy may hold an Incognito prompt, so it's
 // thrown away, never carried over.
 const OLD_FORM_KEY = 'iv.imageForm'
-const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', sampler: '', scheduler: '', textEncoder: '', vae: '', refs: [], cards: {}, character: '' })
+const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', sampler: '', scheduler: '', textEncoder: '', vae: '', refs: [], cards: {}, character: '', with: [], boxes: null })
 const FRESH = JSON.stringify(fresh())
 async function rememberedForm() {
   try {
@@ -211,13 +213,23 @@ function FamilySetup({ f, remote, notify, go, onReady }) {
 // Who's in the picture: one of the characters, shown the way the picked model can (bible.js showFor): their own LoRA
 // for this model (loaded with the tray's LoRAs, {char} in the prompt becomes them), else their face picture as a
 // reference, else their look in words. images.js does the same when the set is made.
-function CharacterPick({ form, set, fam, codex, characters, loraNames, go }) {
+function CharacterPick({ form, set, fam, codex, characters, loraNames, go, ratio }) {
   const c = characters.find((x) => x.id === form.character) || null
   const same = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase()
   const exists = (n) => !loraNames || loraNames.some((l) => same(l, n))
   const pm = fam && pictureModel(fam.id)
   let line = null
-  if (c && fam) {
+  // more people with that one (castloras.js): Krea 2 and Moss, a new picture from words, each with their own LoRA
+  const castable = !!(c && fam && CAST_NODES[fam.id] && form.mode === 'generate')
+  const others = castable ? (form.with || []).map((id) => characters.find((x) => x.id === id)).filter((x) => x && x.id !== c.id) : []
+  const everyone = c ? [c, ...others] : []
+  const left = characters.filter((x) => !everyone.some((y) => y.id === x.id))
+  const setOthers = (ids) => set({ with: ids, boxes: null })
+  const loraOf = (x) => pm && showFor(fam.id, x, { exists, canRef: false })?.way === 'lora'
+  if (others.length) {
+    const without = everyone.filter((x) => !loraOf(x)).map((x) => x.name.split(/\s+/)[0])
+    line = without.length ? `${without.join(' and ')} ${without.length > 1 ? 'have' : 'has'} no ${fam.label} LoRA here, so ${fam.label} reads their look in words.${without.length < everyone.length ? ' Everyone else keeps their own LoRA.' : ''}` : `Everyone keeps their own ${fam.label} LoRA. A picture takes about two to four times as long as with one person.`
+  } else if (c && fam) {
     const first = c.name.split(/\s+/)[0]
     if (codex) line = `${fam.label} takes no LoRAs, so it reads ${first}'s name and look in words.`
     else {
@@ -233,7 +245,7 @@ function CharacterPick({ form, set, fam, codex, characters, loraNames, go }) {
   return (
     <div className="create-field image-character">
       <span className="create-label mono">Character</span>
-      <select value={c ? c.id : ''} onChange={(e) => set({ character: e.target.value })} aria-label="Character in the picture">
+      <select value={c ? c.id : ''} onChange={(e) => set({ character: e.target.value, with: (form.with || []).filter((id) => e.target.value && id !== e.target.value), boxes: null })} aria-label="Character in the picture">
         <option value="">No one</option>
         {characters.map((x) => (
           <option key={x.id} value={x.id}>
@@ -242,6 +254,42 @@ function CharacterPick({ form, set, fam, codex, characters, loraNames, go }) {
           </option>
         ))}
       </select>
+      {others.map((x) => (
+        <div className="image-character-more" key={x.id}>
+          <select value={x.id} onChange={(e) => setOthers(others.map((y) => (y.id === x.id ? e.target.value : y.id)))} aria-label="Another character in the picture">
+            {[x, ...left].map((y) => (
+              <option key={y.id} value={y.id}>
+                {y.name}
+                {y.models?.[pm.id]?.loras?.length ? ` · ${pm.label} LoRA` : ''}
+              </option>
+            ))}
+          </select>
+          <button className="btn btn-small" aria-label={`Take ${x.name} out`} onClick={() => setOthers(others.filter((y) => y.id !== x.id).map((y) => y.id))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      {castable && left.length > 0 && everyone.length < PICTURE_CAST_MAX && fam.cast?.ready && (
+        <button className="btn btn-small image-character-add" onClick={() => setOthers([...others.map((x) => x.id), (left.find(loraOf) || left[0]).id])}>
+          Add another person
+        </button>
+      )}
+      {castable && fam.cast?.ready && CAST_NOTES[fam.id] && (left.length > 0 || others.length > 0) && (
+        <p className="small image-character-note image-character-exp" role="note">
+          {CAST_NOTES[fam.id]}
+        </p>
+      )}
+      {castable && fam.cast && !fam.cast.ready && (
+        <p className="small dim image-character-note">
+          {fam.label} can keep several characters apart, each with their own LoRA, once ComfyUI has {fam.cast.need.join(' and ')}.{' '}
+          {go && (
+            <button className="link-btn mono small" onClick={() => go('setup')}>
+              Settings → Setup
+            </button>
+          )}
+        </p>
+      )}
+      {others.length > 0 && fam.cast?.ready && <CastStage people={everyone.map((x) => ({ id: x.id, name: x.name, trigger: showFor(fam.id, x, { exists, canRef: false })?.trigger, face: x.picture, lora: loraOf(x) }))} prompt={form.prompt} ratio={ratio} boxes={form.boxes} onChange={(boxes) => set({ boxes })} />}
       {line && (
         <p className="small dim image-character-note">
           {line}{' '}
@@ -370,7 +418,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
       set({ mode: 'tools' })
     } else if (v.mode === 'frame') set({ mode: 'edit', refs: v.files || [] })
     // Edit and Reference sets bring their pictures back with their cards (who or what each is, its role)
-    else set({ mode: v.mode, family: v.family, model: v.model, prompt: v.prompt, negative: v.negative || '', loras: v.loras || [], aspect: v.aspect || '1:1', megapixels: v.megapixels || 1, count: v.count, seed: keepSeed && v.seed != null ? v.seed : '', ...(v.steps != null ? { steps: v.steps } : {}), ...(v.cfg != null ? { cfg: v.cfg } : {}), sampler: v.sampler || '', scheduler: v.scheduler || '', textEncoder: v.textEncoder || '', vae: v.vae || '', character: v.character || '', refs: v.refs || [], cards: Object.fromEntries((v.refs || []).map((r, i) => [r, v.cards?.[i] ? { ...v.cards[i], auto: false } : null]).filter(([, c]) => c)) })
+    else set({ mode: v.mode, family: v.family, model: v.model, prompt: v.prompt, negative: v.negative || '', loras: v.loras || [], aspect: v.aspect || '1:1', megapixels: v.megapixels || 1, count: v.count, seed: keepSeed && v.seed != null ? v.seed : '', ...(v.steps != null ? { steps: v.steps } : {}), ...(v.cfg != null ? { cfg: v.cfg } : {}), sampler: v.sampler || '', scheduler: v.scheduler || '', textEncoder: v.textEncoder || '', vae: v.vae || '', character: v.character || '', with: v.with || [], boxes: v.boxes || null, refs: v.refs || [], cards: Object.fromEntries((v.refs || []).map((r, i) => [r, v.cards?.[i] ? { ...v.cards[i], auto: false } : null]).filter(([, c]) => c)) })
   }
   useEffect(() => {
     if (!incomingAgain || !status || !memReady) return
@@ -432,10 +480,9 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
     if (form.refs.length + paths.length > max) notify(`${fam?.label || 'This model'} takes up to ${max} picture${max > 1 ? 's' : ''}.`, 'info')
     set({ refs: next })
   }
-  async function drop(e) {
+  function drop(e) {
     e.preventDefault()
-    const dropped = await Promise.all([...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)))
-    const files = dropped.filter((p) => /\.(png|jpe?g|webp|bmp)$/i.test(p || ''))
+    const files = [...(e.dataTransfer?.files || [])].map((f) => window.ivstudio.media.pathFor(f)).filter((p) => /\.(png|jpe?g|webp|bmp)$/i.test(p || ''))
     if (files.length) addRefs(files)
   }
 
@@ -511,7 +558,9 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
     setBusy(true)
     try {
       // each picture's card goes with it, in order (kept on the set for Use these settings and Re-roll)
-      const rec = await I().create({ ...form, cards: form.refs.map((r) => form.cards?.[r] || null), ...(spend ? { spend } : {}), seed: form.seed === '' ? null : Number(form.seed), steps: form.steps === '' ? null : Number(form.steps), cfg: form.cfg === '' ? null : Number(form.cfg) })
+      // the others in the picture go along only where the model keeps them apart (castloras.js)
+      const castable = !!fam?.cast?.ready && form.mode === 'generate' && form.character
+      const rec = await I().create({ ...form, with: castable ? form.with || [] : [], boxes: castable ? form.boxes || null : null, cards: form.refs.map((r) => form.cards?.[r] || null), ...(spend ? { spend } : {}), seed: form.seed === '' ? null : Number(form.seed), steps: form.steps === '' ? null : Number(form.steps), cfg: form.cfg === '' ? null : Number(form.cfg) })
       setSets((all) => [rec, ...all])
       // the render pop-up and the ready drop (RenderHub.jsx); and the new set, in view and lit, where it's being made
       startRender({ kind: 'image', set: rec, name: rec.name })
@@ -709,7 +758,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
               <LoraTray loras={form.loras} onChange={(loras) => set({ loras })} items={yours} reload={reloadYours} notify={notify} go={go} removeTitle="Take it off" addDisabled={!fam} onAdd={() => setPicking(true)} onFind={() => setFinding(true)} />
             </div>
             )}
-            {characters.length > 0 && <CharacterPick form={form} set={set} fam={fam} codex={codex} characters={characters} loraNames={loraNames} go={go} />}
+            {characters.length > 0 && <CharacterPick form={form} set={set} fam={fam} codex={codex} characters={characters} loraNames={loraNames} go={go} ratio={w / h} />}
             {picking && <LoraPicker family={fam?.id || 'h3'} notify={notify} go={go} onClose={() => setPicking(false)} onPick={addLora} />}
             {finding && <LoraFinder lockFamily family={fam?.id || 'h3'} context={form.prompt.trim()} onAdd={(l) => (setFinding(false), addLora(l))} onClose={() => setFinding(false)} go={go} notify={notify} />}
           </section>

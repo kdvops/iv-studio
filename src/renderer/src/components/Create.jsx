@@ -35,6 +35,8 @@ import { nearestAspect, photoRatio } from '../../../service/plan'
 import { InOut } from './PageKit'
 import StartTiles from './StartTiles'
 import ModelPicker from './ModelPicker'
+import CastStage from './CastStage'
+import { h3CastProblem } from '../../../service/castloras'
 
 // the preview pass's tested sampler and scheduler (plan.js DEFAULTS)
 const SAMPLER_DEFAULT = 'er_sde'
@@ -240,7 +242,9 @@ const FRESH_FORM = {
   audio: true,
   mode: 'text',
   character: 'none',
-  with: [], // others in the shot (GitHub #30): they come along as their face pictures (cast.js withCast)
+  with: [], // others in the shot (GitHub #30): each with their own LoRA (castloras.js), or as their face pictures (cast.js withCast)
+  boxes: null, // where each stands, { id: [left, top, right, bottom] }; null is side by side
+  ownLoras: true, // false: the others come in as their face pictures even when everyone has a LoRA
   prompt: '',
   aspect: '16:9',
   megapixels: 0.4,
@@ -664,8 +668,11 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       engine: asked?.engine || q.engine || 'h3',
       tier: asked?.tier || q.tier || f.tier,
       audio: asked?.audio ?? q.audio ?? true,
-      character: q.character ?? 'none',
+      // a shot where each had their own LoRA renders with no lead of its own; what was asked says who led
+      character: (asked?.with?.length ? asked.character : q.character) ?? 'none',
       with: asked?.with || q.with || [],
+      boxes: asked?.boxes || null,
+      ownLoras: asked?.ownLoras !== false,
       prompt: asked?.prompt ?? q.prompt,
       aspect: q.aspect || f.aspect,
       megapixels: q.megapixels || f.megapixels,
@@ -715,7 +722,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   // "New shot" with a character from the dashboard
   useEffect(() => {
     if (!incomingCharacter) return
-    set({ character: incomingCharacter, with: [] })
+    set({ character: incomingCharacter, with: [], boxes: null })
     clearIncomingCharacter?.()
   }, [incomingCharacter])
 
@@ -902,11 +909,18 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const pickCast = (id) => {
     if (web) return set({ character: id, with: [] })
     const others = form.with || []
-    if (form.character === id) return set({ character: others[0] || 'none', with: others.slice(1) })
-    if (others.includes(id)) return set({ with: others.filter((x) => x !== id) })
+    // the boxes were drawn for the people picked then
+    if (form.character === id) return set({ character: others[0] || 'none', with: others.slice(1), boxes: null })
+    if (others.includes(id)) return set({ with: others.filter((x) => x !== id), boxes: null })
     if (form.character === 'none' || !characters.some((c) => c.id === form.character)) return set({ character: id })
-    set({ with: [...others, id] })
+    set({ with: [...others, id], boxes: null })
   }
+  // Each with their own LoRA on their own body (castloras.js): when everyone picked has one and the shot is made from
+  // words. castWhy says why not; the plan knows whether this ComfyUI has the node.
+  const together = h3 && form.with?.length ? [form.character, ...form.with].map((id) => characters.find((c) => c.id === id)).filter(Boolean) : []
+  const hasLora = (n) => !loraNames.length || loraNames.some((x) => x.replace(/\\/g, '/').toLowerCase() === String(n).replace(/\\/g, '/').toLowerCase())
+  const castWhy = together.length > 1 ? h3CastProblem({ ...form, ownLoras: true }, characters, { exists: hasLora, node: setup?.caps ? !!setup.caps.h3Cast : true }) : null
+  const castOwn = together.length > 1 && !castWhy && form.ownLoras !== false
   // The prompt checker (src/service/lint.js) on every edit; its errors hold back the hunt unless rendered anyway.
   // Seedance's references, in the order the graph attaches them (seedance.js): the person's own, then the
   // character's face, then the voice line
@@ -1093,10 +1107,10 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 const main = form.character === c.id
                 const also = !web && (form.with || []).includes(c.id)
                 return (
-                  <button key={c.id} aria-pressed={main || also} className={`cast-chip ${main || also ? 'on' : ''} ${also ? 'also' : ''}`} title={main && !web ? `${c.name} leads the shot` : also ? `${c.name} comes along as their face picture` : undefined} onClick={() => pickCast(c.id)}>
+                  <button key={c.id} aria-pressed={main || also} className={`cast-chip ${main || also ? 'on' : ''} ${also ? 'also' : ''}`} title={castOwn && (main || also) ? `${c.name} is in the shot with their own LoRA` : main && !web ? `${c.name} leads the shot` : also ? `${c.name} comes along as their face picture` : undefined} onClick={() => pickCast(c.id)}>
                     <span className="cast-chip-face">{faceOf(c) ? <img src={fileUrl(faceOf(c))} alt="" /> : c.name.slice(0, 1)}</span>
                     <span className="cast-chip-name">{c.name.split(' ')[0]}</span>
-                    {main && !web && form.with?.length > 0 && <span className="cast-chip-tag mono">lead</span>}
+                    {main && !web && form.with?.length > 0 && !castOwn && <span className="cast-chip-tag mono">lead</span>}
                   </button>
                 )
               })}
@@ -1107,10 +1121,21 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             </div>
             )}
             {h3 && characters.length > 1 && !form.with?.length && <p className="dim small engine-note" data-plain="Click more than one to put them in the shot together.">Click more than one character to put them in the shot together.</p>}
-            {h3 && form.with?.length > 0 && <CastNote lead={char} others={form.with.map((id) => characters.find((c) => c.id === id)).filter(Boolean)} mode={form.mode} faceOf={faceOf} />}
+            {together.length > 1 && !castWhy && (
+              <label className="cast-own">
+                <input type="checkbox" checked={form.ownLoras !== false} onChange={(e) => set({ ownLoras: e.target.checked })} />
+                <span>
+                  <b>Everyone keeps their own LoRA</b>
+                  <span className="dim small">{castOwn ? 'Each LoRA, look and voice stays with its own person.' : `Off: ${together[0].name.split(' ')[0]} leads with their LoRA and the others come along as face pictures.`}</span>
+                </span>
+              </label>
+            )}
+            {castOwn && <CastStage h3 people={together.map((c) => ({ id: c.id, name: c.name, trigger: c.trigger, face: faceOf(c), lora: true }))} prompt={form.prompt} ratio={photo ? photo.width / photo.height : ratioOf(form.aspect)} boxes={form.boxes} onChange={(boxes) => set({ boxes })} />}
+            {together.length > 1 && castWhy && <p className="dim small engine-note cast-why">Sharing the shot without a LoRA each. {castWhy}</p>}
+            {h3 && form.with?.length > 0 && !castOwn && <CastNote lead={char} others={form.with.map((id) => characters.find((c) => c.id === id)).filter(Boolean)} mode={form.mode} faceOf={faceOf} />}
             {web && <p className="dim small engine-note">{webName} takes a character as their pictures (face, three-quarter and full body) and their look in words. LoRAs and RefMods are for H3 only.</p>}
             {/* what the picked model gets of the character, from their bible (bible.js) */}
-            {!lx && char && (() => {
+            {!lx && char && !castOwn && (() => {
               const s = showFor(web ? 'seedance' : 'h3', char, { exists: (l) => !loraNames.length || loraNames.some((x) => x.replace(/\\/g, '/').toLowerCase() === String(l).replace(/\\/g, '/').toLowerCase()) })
               return (
                 <p className={`small engine-note bible-uses ${s.way === 'words' ? 'pink' : ''}`}>
@@ -1979,6 +2004,10 @@ function ShotFrame({ aspect, media, mode, char, face, seconds }) {
 }
 
 // Who leads and who comes along, under "Who's in it" (GitHub #30).
+const ratioOf = (aspect) => {
+  const [w, h] = String(aspect || '16:9').split(':').map(Number)
+  return w > 0 && h > 0 ? w / h : 16 / 9
+}
 function CastNote({ lead, others, mode, faceOf }) {
   const first = (c) => c.name.split(' ')[0]
   const list = (cs) => (cs.length > 1 ? `${cs.slice(0, -1).map(first).join(', ')} and ${first(cs[cs.length - 1])}` : first(cs[0]))

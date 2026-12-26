@@ -19,3 +19,14 @@ export function writerMissing(id, settings, status) {
   if (id === 'openrouter') return !settings.hasOpenrouterKey || !settings.openrouterModel
   return !!status && !status.harnesses?.[id]?.installed
 }
+
+// The writer picker's words (WriterPicker.jsx): what each one does, in a line, and what it uses.
+export const WRITER_INFO = {
+  local: { line: 'Quick and private. Your idea never leaves this PC.', uses: 'Free', runs: 'free' },
+  claude: { line: 'Your own Claude Code. Sees your pictures.', uses: 'Your plan', runs: 'agent' },
+  codex: { line: 'Your own Codex. Sees your pictures.', uses: 'Your plan', runs: 'agent' },
+  hermes: { line: 'The model you set in Hermes.', uses: 'Your plan', runs: 'agent' },
+  openai: { line: 'The server you set up in Settings.', uses: 'Your server', runs: 'agent' },
+  openrouter: { line: 'The OpenRouter model you chose in Settings.', uses: 'Your key', runs: 'paid' },
+  contextir: { line: 'MiniMax’s own prompt writer. You pay for each prompt.', uses: 'Paid', runs: 'paid' }
+}

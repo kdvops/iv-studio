@@ -64,11 +64,23 @@ export function modelsOf(list = []) {
       id: m.id,
       name: m.name || m.id,
       vision: (m.architecture?.input_modalities || []).includes('image'),
+      tools: (m.supported_parameters || []).includes('tools'),
+      created: Number(m.created) || 0,
       context: m.context_length || null,
       inPrice: perM(m.pricing?.prompt),
       outPrice: perM(m.pricing?.completion)
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+// The ones the chat can run on: they take tools (the chat works IV Studio through them) and answer straight away (batch
+// ones answer hours later). Newest first.
+export const chatModelsOf = (models = []) => models.filter((m) => m.tools && !/:batch$/.test(m.id)).sort((a, b) => b.created - a.created)
+
+// The same in a row: "$4 / $20" (in / out per million tokens), "Free", or ''
+export function priceShort(m) {
+  const w = priceWords(m)
+  return w.replace(' in / ', ' / ').replace(' out per million tokens', '')
 }
 
 // A model's price in words: "$0.30 / $2.50 per million tokens", "Free", or '' when unknown.

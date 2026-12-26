@@ -322,7 +322,7 @@ function RunPodSteps({ st, busy, run, notify, refresh, links, gpus, gpu, setGpu,
           <button className="btn btn-primary" disabled={!!busy || !rp.hasKey || st.target === 'cloud'} onClick={() => run('Setting up RunPod', () => window.ivstudio.cloud.runpodSetUp({ gpu, idleSeconds: idle }))}>
             {rp.ready ? 'Set up again' : 'Set up RunPod'}
           </button>
-          <span className="small dim">About 60 GB of models into a 100 GB volume. The first time takes 20 to 40 minutes of GPU. RunPod bills the volume while it exists, about $7 a month.</span>
+          <span className="small dim">About 60 GB of models into a 100 GB volume. The first time takes 20 to 40 minutes of GPU. RunPod bills the volume while it exists, about $9 to $14 a month.</span>
         </div>
         {rp.volumeId && (
           <p className="mono small dim">
@@ -335,7 +335,7 @@ function RunPodSteps({ st, busy, run, notify, refresh, links, gpus, gpu, setGpu,
 }
 
 // Comfy Cloud: Comfy's hosted ComfyUI. A key, then a check of what IV Studio can do there (it can't take node packs).
-function ComfyCloudSteps({ st, busy, run, notify, refresh }) {
+function ComfyCloudSteps({ st, busy, run, notify, refresh, links }) {
   const cc = st.comfycloud || {}
   const survey = cc.survey
   async function saveKey(k) {
@@ -362,13 +362,20 @@ function ComfyCloudSteps({ st, busy, run, notify, refresh }) {
         >
           {cc.hasKey && !cc.ownKey && <p className="small dim">Using the Comfy.org key you saved for the prompt writer. Save one here to use another.</p>}
           <p className="small dim">
-            <button className="link-btn" onClick={() => window.ivstudio.links.open('https://platform.comfy.org/profile/api-keys')}>
-              Make an API key
+            New to Comfy Cloud?{' '}
+            <button className="link-btn" onClick={() => window.ivstudio.links.open(links?.comfyCloudSignup || 'https://www.comfy.org')}>
+              Create an account
             </button>{' '}
-            ·{' '}
+            and pick a{' '}
             <button className="link-btn" onClick={() => window.ivstudio.links.open('https://www.comfy.org/cloud/pricing')}>
-              Plans and pricing
+              paid plan
             </button>
+            , then{' '}
+            <button className="link-btn" onClick={() => window.ivstudio.links.open('https://platform.comfy.org/profile/api-keys')}>
+              make an API key
+            </button>
+            .
+            {links?.comfyCloudSignup && <span className="cloud-support"> This is IV Studio’s referral link: signing up through it supports the app.</span>}
           </p>
         </KeyRow>
       </StepBox>
@@ -726,7 +733,11 @@ export default function Cloud({ notify, recheck, setup, info }) {
   const status = busy ? `${busy}…` : onCloud ? (wake && wake !== 'waking' ? wake : `Rendering on ${service.label}`) : 'Rendering on this PC'
   // the one button on Your cloud: set it up, switch to it, or (on it) shut the GPU down
   const canSetUp = comfyCloud || ivCloud ? false : runpod ? !!st.runpod?.hasKey && !onCloud : !!st.workspace
-  const setUpNow = () => (runpod ? run('Setting up RunPod', () => window.ivstudio.cloud.runpodSetUp({ gpu: rpGpu, idleSeconds: rpIdle || 300 })) : setUp())
+  const setUpNow = (again = null) => {
+    if (!runpod) return setUp()
+    if (again) setRpGpu(again)
+    return run('Setting up RunPod', () => window.ivstudio.cloud.runpodSetUp({ gpu: again || rpGpu, idleSeconds: rpIdle || 300 }))
+  }
 
   return (
     <div className="cloud cloud-pk">
@@ -755,9 +766,9 @@ export default function Cloud({ notify, recheck, setup, info }) {
       </Stage>
 
       {/* the hosted cloud beta's waitlist (Privacy.jsx); only there while a signup address exists */}
-      {beta?.betaOpen && (
+      {beta?.betaOpen && !st.ivcloudOn && (
         <section className="block cloud-beta">
-          <strong className="cloud-beta-title">Rather not set anything up?</strong>
+          <strong className="cloud-beta-title">Rather not set anything up? IV Cloud is coming.</strong>
           <BetaJoin status={beta} setStatus={setBeta} notify={notify} />
         </section>
       )}
@@ -784,7 +795,7 @@ export default function Cloud({ notify, recheck, setup, info }) {
       <div className="cloud-work">
         <div className="cloud-steps">
           {ivCloud && <IvCloudSteps st={st} busy={busy} run={run} notify={notify} refresh={refresh} />}
-          {comfyCloud && <ComfyCloudSteps st={st} busy={busy} run={run} notify={notify} refresh={refresh} />}
+          {comfyCloud && <ComfyCloudSteps st={st} busy={busy} run={run} notify={notify} refresh={refresh} links={info?.links} />}
           {runpod && <RunPodSteps st={st} busy={busy} run={run} notify={notify} refresh={refresh} links={info?.links} gpus={gpuList} gpu={rpGpu} setGpu={setRpGpu} idle={rpIdle || 300} setIdle={setRpIdle} />}
           {!runpod && !comfyCloud && !ivCloud && (
             <>
@@ -830,7 +841,7 @@ export default function Cloud({ notify, recheck, setup, info }) {
           )}
 
           {progress && progress.provider === (st.provider || 'modal') && (!progress.finishedAt || Date.now() - progress.finishedAt < 30 * 60 * 1000) ? (
-            <SetupProgress progress={progress} log={log} />
+            <SetupProgress progress={progress} log={log} onSetUp={canSetUp ? setUpNow : null} busy={!!busy} />
           ) : (
             (log.length > 0 || busy) && (
               <pre className="code cloud-log" ref={logEl}>
@@ -902,7 +913,7 @@ export default function Cloud({ notify, recheck, setup, info }) {
             <span className="small dim">Sign in to IV Cloud first (step 1). Then switch Render on to The cloud.</span>
           ) : !setUpDone && !comfyCloud ? (
             <>
-              <button className="btn btn-primary pk-yours-go" disabled={!!busy || !canSetUp} onClick={setUpNow}>
+              <button className="btn btn-primary pk-yours-go" disabled={!!busy || !canSetUp} onClick={() => setUpNow()}>
                 {runpod ? 'Set up RunPod' : 'Set up the cloud'}
               </button>
               <span className="small dim">{canSetUp ? 'Then switch Render on to The cloud.' : runpod ? 'Save your RunPod key first (step 1).' : 'Sign in to Modal first (step 2).'}</span>

@@ -1292,6 +1292,18 @@ export class Productions {
     const s = showFor(fam.id, ch, { exists: (n) => !have || have.some((l) => same(l, n)) })
     return s.way === 'lora' ? { loras: s.loras, trigger: s.trigger || '', name: ch.name } : none
   }
+  // A sketch of two to four characters who each have their own LoRA for the film's picture model, when that model can
+  // keep every LoRA to its own person (castloras.js: Krea 2 and Moss, with Cast Canvas set up). -> their ids, or null
+  sketchCast(p, sh, fam, have = null) {
+    if (!fam?.cast?.ready) return null
+    const idOf = (n) => p.cast.find((c) => c.characterId && (first(c.as) === first(n) || first(this.character(c.characterId)?.name) === first(n)))?.characterId
+    const names = [sh.speaker, ...(sh.characters || [])].filter(Boolean)
+    const ids = [...new Set([sh.character, ...names.map(idOf)].filter((x) => x && x !== 'none'))]
+    if (ids.length < 2 || ids.length > fam.cast.max || names.some((n) => !idOf(n))) return null
+    const same = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase()
+    const all = ids.every((id) => this.character(id) && showFor(fam.id, this.character(id), { exists: (n) => !have || have.some((l) => same(l, n)) }).way === 'lora')
+    return all ? ids : null
+  }
   // A made-up person's cast entry (someone no character preset plays), or null.
   madeUp(p, name) {
     return (p.cast || []).find((c) => !c.characterId && first(c.as) === first(name)) || null
@@ -1766,13 +1778,16 @@ export class Productions {
         const words = { moment: st?.texts[0], staging: st?.texts[1], time: st?.texts[2], camera: st?.texts[3], place: enPlace(loc), props, cast }
         const why = [st, en.get(`location:${loc?.id}`), ...shotProps(p.props, sh).map((x) => en.get(`prop:${x.id}`)), ...this.castIn(p, sh).map((c) => en.get(`cast:${c.as}`))].find((t) => t?.error)?.error
         const sketchEnNote = why ? `Drawn from the original words: they couldn’t be put into English (${why.replace(/[.\s]+$/, '')}).` : null
-        const plan = this.sketchPlan(p, sc, sh, { editor, drawer, loc, words })
+        // two characters or more with their own LoRAs for the film's model: drawn from words, each LoRA on its own person
+        const castFam = [drawer, editor].find((f) => this.sketchCast(p, sh, f, haveLoras))
+        const together = castFam ? this.sketchCast(p, sh, castFam, haveLoras) : null
+        const plan = together ? this.sketchPlan(p, sc, sh, { editor: null, drawer: castFam, loc, words }) : this.sketchPlan(p, sc, sh, { editor, drawer, loc, words })
         // one shot that can't be drawn is marked and skipped; the others are still drawn (GitHub #116)
         try {
           const own = this.characterLoras(p, sh, plan.fam, haveLoras)
           const loras = [...own.loras, ...lorasFor(plan.fam, sh).filter((l) => !own.loras.some((x) => x.name === l.name))]
           const prompt = own.trigger && !plan.prompt.toLowerCase().includes(own.trigger.toLowerCase()) ? `${own.trigger}, ${plan.prompt}` : plan.prompt
-          const rec = await images.create({ mode: plan.refs.length ? 'edit' : 'generate', model: plan.fam.models[0], prompt, loras, aspect: p.aspect, megapixels: sketchMegapixels(plan.fam), count: 1, refs: plan.refs, keepAspect: true, name: `${p.name} · ${sc.location || 'scene'} · ${i + 1}`, tag: `film:${p.id}` })
+          const rec = await images.create({ ...(together ? { character: together[0], with: together.slice(1) } : {}), mode: plan.refs.length ? 'edit' : 'generate', model: plan.fam.models[0], prompt, loras, aspect: p.aspect, megapixels: sketchMegapixels(plan.fam), count: 1, refs: plan.refs, keepAspect: true, name: `${p.name} · ${sc.location || 'scene'} · ${i + 1}`, tag: `film:${p.id}` })
           this.patch(id, (q) => Object.assign(this.find(q, sh.id).sh, { sketchSet: rec.id, sketch: null, sketchStale: false, sketchError: null, sketchEnNote, sketchLeftOut: plan.leftOut.length ? { names: plan.leftOut, family: plan.fam.label, max: plan.max } : null }))
           made.push({ shot: sh.id, set: rec.id })
         } catch (err) {
@@ -2929,6 +2944,8 @@ export class Productions {
       } finally {
         this.thinking--
         await Promise.resolve(this.unloadWriter()).catch(() => {})
+        // a writer on another server on this PC (LM Studio, llama-swap) keeps its model until it's asked (GitHub #77)
+        await Promise.resolve(this.studio().releaseWriter?.({ now: true })).catch(() => {})
       }
     } finally {
       done()

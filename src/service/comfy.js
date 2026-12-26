@@ -248,6 +248,10 @@ export class Comfy {
     })
     // the files it will save, so a render whose history is gone can still be found (volumerescue.js)
     this.lastSaves = { promptId: r.prompt_id, saves: savesOf(prompt) }
+    // ComfyUI takes a graph when any of its outputs is valid, ignores the rest and still calls the run a success. What it
+    // refused is only said here, so the job keeps it (studio.js settleJob, GitHub #145)
+    const refused = refusedNodes(r.node_errors)
+    this.lastRefused = refused ? { promptId: r.prompt_id, text: refused } : null
     if (price?.paid) Comfy.onPaid?.({ comfy: this, promptId: r.prompt_id, price })
     // what that cost (the job records it; the Library shows it)
     this.lastPrice = price?.paid ? { usd: price.max, label: price.label, rate: !!price.rate } : null
@@ -354,6 +358,14 @@ export const COMFY_CLOUD_ERRORS = {
   401: 'Comfy Cloud refused the API key. Make a new one at platform.comfy.org and paste it on the Cloud page.',
   402: 'Your Comfy Cloud credits have run out. Add credits at comfy.org.',
   429: 'Comfy Cloud’s API needs an active paid subscription (comfy.org/cloud/pricing).'
+}
+
+// The nodes ComfyUI refused in a graph it otherwise took, in one line: "NodeType #21: Required input is missing (scale)"
+function refusedNodes(errs) {
+  return Object.entries(errs || {})
+    .map(([id, e]) => `${e.class_type} #${id}: ${(e.errors || []).map((x) => `${x.message}${x.details ? ` (${x.details})` : ''}`).join('; ')}`)
+    .join(' ')
+    .slice(0, 700)
 }
 
 function summariseNodeErrors(errs) {

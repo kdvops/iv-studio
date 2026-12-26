@@ -356,7 +356,7 @@ export function buildReport(facts, { home = '', user = '', secrets = [], leaveOu
   const top = [
     'IV Studio problem report',
     `Made ${f.createdAt || new Date().toISOString()} by IV Studio’s Report a problem button.`,
-    'IV Studio sends nothing. The person who made this file read it first and chose to share it.',
+    'IV Studio never sends this by itself. The person who made it could read it first and chose to share it.',
     LEFT_OUT
   ]
   return [...top, ...L, ''].join('\n')

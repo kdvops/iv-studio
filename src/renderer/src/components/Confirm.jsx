@@ -24,11 +24,14 @@ export function ConfirmHost() {
     if (req.input) setTimeout(() => inputRef.current?.select(), 0)
     else okRef.current?.focus()
     const onKey = (e) => {
-      if (e.key === 'Escape') answer(false)
-      else if (e.key === 'Enter') answer(true)
+      // Escape and the arrows belong to this question, not to the viewer it was asked from
+      if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), answer(false))
+      else if (e.key.startsWith('Arrow') && !req.input) e.stopPropagation()
+      // Enter on Cancel is Cancel; anywhere else it's yes
+      else if (e.key === 'Enter' && !(e.target.tagName === 'BUTTON' && e.target !== okRef.current)) (e.preventDefault(), e.stopPropagation(), answer(true))
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [req])
   function answer(yes) {
     const words = (inputRef.current?.value || '').trim()

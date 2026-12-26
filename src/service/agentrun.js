@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-export const AGENT_NAMES = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Local AI' }
+export const AGENT_NAMES = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'Local AI', openrouter: 'OpenRouter' }
 export const RUN_LIMIT_MS = 45 * 60 * 1000
 export const SERVER = 'iv-studio'
 

@@ -109,6 +109,9 @@ export async function openaiStatus(cfg = llmConfig()) {
 //      desktop app (1.2.7, #98) answers 404 on /v1/unload and 200 with its own web page (text/html) on every other
 //      path, /unload too; 1.2.7 took that page for an unload while the model stayed on the GPU. A web page, plain text
 //      or an empty answer is "no unload route here", as is a 404 or 405, and the next address is tried.
+//      LM Studio has no /unload route (it answers 200 with {"error": "Unexpected endpoint or method"}): its own API
+//      lists what is loaded (GET /api/v1/models, LM Studio 0.4.0+) and lets one go (POST /api/v1/models/unload). Only
+//      the writer's own model is asked for.
 //   3. The check: with gpuFree (bytes free on this PC's GPUs, or null when they can't be read) and an address on this
 //      PC, the GPU's free memory is read before asking and again after the JSON answer, until it settles, for at most
 //      a few seconds. Nothing freed means not unloaded ("the writer answered but no GPU memory was freed").
@@ -116,7 +119,7 @@ export async function openaiStatus(cfg = llmConfig()) {
 //   answered: the server said yes in JSON. gpu: 'freed', 'none' (nothing freed), 'unread' (no reading) or
 //   'skipped' (not on this PC, or no gpuFree). freed: bytes. fetchFn, pollMs: for tests.
 export const MIN_FREED = 256 * 1024 ** 2
-export async function releaseWriterServer(cfg = llmConfig(), { timeoutMs = 15000, fetchFn = fetch, gpuFree = null, pollMs = 500 } = {}) {
+export async function releaseWriterServer(cfg = llmConfig(), { timeoutMs = 15000, fetchFn = fetch, gpuFree = null, pollMs = 500, onlyHere = false } = {}) {
   if (!cfg?.unload || !(cfg.url || cfg.unloadUrl)) return { ok: false, skipped: true }
   let urls
   try {
@@ -124,6 +127,7 @@ export async function releaseWriterServer(cfg = llmConfig(), { timeoutMs = 15000
   } catch {
     return { ok: false, url: cfg.unloadUrl || cfg.url, error: cfg.unloadUrl ? 'The Unload address can’t be read.' : 'That address can’t be read.' }
   }
+  if (onlyHere && !onThisPc(urls[0])) return { ok: false, skipped: true }
   const own = !!String(cfg.unloadUrl || '').trim()
   const who = own ? `The unload address ${urls[0]}` : 'The writer'
   const headers = own ? { 'content-type': 'application/json', accept: 'application/json', ...(cfg.unloadKey ? { authorization: `Bearer ${cfg.unloadKey}` } : {}) } : { accept: 'application/json', ...headersOf(cfg) }
@@ -146,7 +150,7 @@ export async function releaseWriterServer(cfg = llmConfig(), { timeoutMs = 15000
       if (!check) return done
       return { ...done, ...(await gpuCheck(gpuFree, before, { started, timeoutMs, pollMs, who: own ? 'The unload address' : 'The writer' })) }
     }
-    if (r.ok && a.json) return { ok: false, url, status: r.status, error: `${who} said it didn’t unload${a.message ? `: ${a.message}` : '.'}` }
+    if (r.ok && a.json && !NO_ENDPOINT.test(a.message)) return { ok: false, url, status: r.status, error: `${who} said it didn’t unload${a.message ? `: ${a.message}` : '.'}` }
     // a page, plain text, nothing, or no such route: try the next address
     if (r.ok || r.status === 404 || r.status === 405) {
       last = { ok: false, url, status: r.status, noRoute: true }
@@ -154,8 +158,47 @@ export async function releaseWriterServer(cfg = llmConfig(), { timeoutMs = 15000
     }
     return { ok: false, url, status: r.status, error: r.status === 409 ? `${who} is busy answering, so it kept the model.` : a.message || `It answered ${r.status}.` }
   }
+  if (!own) {
+    const lm = await lmStudioUnload(new URL(urls[0]).origin, cfg, { fetchFn, headers, ms: Math.max(1000, timeoutMs - (Date.now() - started)) })
+    if (lm?.error) return { ok: false, url: lm.url, error: lm.error }
+    if (lm) {
+      const done = { ok: true, url: lm.url, status: 200, answered: true, gpu: 'skipped', freed: null, models: lm.models }
+      if (!check || !lm.models.length) return done
+      return { ...done, ...(await gpuCheck(gpuFree, before, { started, timeoutMs, pollMs, who: 'LM Studio' })) }
+    }
+  }
   const seen = tried.map((t) => `${t.url} answered ${t.what}`).join(', and ')
   return { ...last, error: `${who} didn’t unload: this address has no unload route (${seen}).${own ? '' : ' If your server unloads somewhere else, like Strata’s model server, enter that as the Unload address.'}` }
+}
+
+// LM Studio's answer to a path it doesn't have: 200, {"error": "Unexpected endpoint or method. (POST /v1/unload)"}
+const NO_ENDPOINT = /unexpected endpoint|unknown endpoint/i
+
+// LM Studio's own API: what it has loaded, and the writer's model let go. null when this server isn't LM Studio (or is
+// older than 0.4.0); { url, models: [ids let go] } or { url, error }. Other models someone loaded there stay.
+async function lmStudioUnload(origin, cfg, { fetchFn, headers, ms }) {
+  let list
+  try {
+    const r = await fetchFn(`${origin}/api/v1/models`, { headers, signal: AbortSignal.timeout(ms) })
+    list = r.ok ? await r.json() : null
+  } catch {}
+  if (!Array.isArray(list?.models) || !list.models.some((m) => Array.isArray(m?.loaded_instances))) return null
+  const url = `${origin}/api/v1/models/unload`
+  const want = String(cfg.model || '').trim()
+  const key = want.split('@')[0] // "model@q8_0" names one variant of "model"
+  const ids = list.models.flatMap((m) => (m.loaded_instances || []).filter((i) => i?.id && (!want || i.id === want || m.key === want || m.key === key || i.id.split(':')[0] === key)).map((i) => i.id))
+  const gone = []
+  for (const id of ids) {
+    try {
+      const r = await fetchFn(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ instance_id: id }), signal: AbortSignal.timeout(ms) })
+      const a = await unloadAnswer(r)
+      if (!r.ok || !a.json || a.refused) return { url, error: `LM Studio didn’t unload ${id}${a.message ? `: ${a.message}` : ` (${r.status}).`}` }
+      gone.push(id)
+    } catch (err) {
+      return { url, error: err?.name === 'TimeoutError' ? 'LM Studio didn’t unload in time.' : `Nothing answered at ${url}.` }
+    }
+  }
+  return { url, models: gone }
 }
 
 // The addresses releaseWriterServer asks, in order (see above). Throws on an address it can't read.

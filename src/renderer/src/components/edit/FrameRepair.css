@@ -38,3 +38,10 @@
 .frame-repair .fr-number { grid-template-columns: 1fr 95px; align-items: center; gap: 4px; }
 .frame-repair .fr-number input[type=number] { padding: 5px 8px; }
 .frame-repair .fr-number input[type=range] { grid-column: 1 / -1; }
+.frame-repair .fr-beside { display: grid; grid-template-columns: 64px 1fr 22px; align-items: center; gap: 12px; padding: 8px; min-height: 44px; border: 1px solid var(--line-strong); cursor: pointer; }
+.frame-repair .fr-beside img { display: block; width: 64px; height: 64px; object-fit: cover; }
+.frame-repair .fr-beside span { display: grid; gap: 3px; min-width: 0; }
+.frame-repair .fr-beside b { color: var(--paper); font-size: 14px; }
+.frame-repair .fr-beside small { color: var(--paper-dim); line-height: 1.35; }
+.frame-repair .fr-beside input { width: 18px; height: 18px; }
+.frame-repair .fr-beside:has(input:not(:checked)) img { opacity: .4; }
