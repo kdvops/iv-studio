@@ -6,6 +6,7 @@ import { isHarness } from '../service/harness.js'
 import { addSink, broadcast, invokeChannel, registerChannel } from '../service/api.js'
 import { startWebBridge } from '../service/webbridge.js'
 import { envFlag } from '../shared/env-flag.js'
+import { applyEnvSettings } from '../shared/env-settings.js'
 import { createKeyStore } from '../service/keystore'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
 import { attachContextMenu } from './contextmenu'
@@ -774,6 +775,10 @@ async function warnAboutProgramFolder() {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   if (!missingDataFolder()) return
+  // The container's .env can pin ComfyUI and the LLM (address, model, engine); an env value
+  // wins at every start, ahead of any service reading settings. Keys are read where they are used.
+  const envPinned = applyEnvSettings(readSettings(BASE))
+  if (envPinned.changed) writeSettings(envPinned.settings, BASE)
   incogData = incognitoData({
     BASE,
     DATA,
